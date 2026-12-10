@@ -67,7 +67,8 @@ jobs:
 
       - name: Build Windows installer
         if: runner.os == 'Windows'
-        run: npx electron-builder --win nsis --x64 --publish never -c.npmRebuild=false
+        shell: bash
+        run: node node_modules/electron-builder/cli.js --win nsis --x64 --publish never --config.npmRebuild=false
 
       - uses: actions/upload-artifact@v4
         with:
