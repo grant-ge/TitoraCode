@@ -1,6 +1,6 @@
 import { _electron as electron, expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -17,7 +17,8 @@ test('a fresh Mac workspace runs both bundled CLIs without installing tools', as
     const page = await app.firstWindow()
     await expect(page.locator('[data-setup-phase="ready"]')).toBeVisible()
     const resources = await app.evaluate(() => process.resourcesPath)
-    expect(await app.evaluate(({ app }) => app.getPath('userData'))).toBe(directory)
+    const userData = await app.evaluate(({ app }) => app.getPath('userData'))
+    expect(await realpath(userData)).toBe(await realpath(directory))
     for (const engine of ['claude', 'codex'] as const) {
       const info = await page.evaluate(engine => window.api.cli.getInfo(engine), engine)
       expect(info.installed).toBe(true)
