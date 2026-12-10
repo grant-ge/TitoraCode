@@ -1,19 +1,28 @@
 # TitoraCode
 
+**English** · [简体中文](README.zh-CN.md)
+
 [![Build TitoraCode](https://github.com/grant-ge/TitoraCode/actions/workflows/build.yml/badge.svg)](https://github.com/grant-ge/TitoraCode/actions/workflows/build.yml)
 
-TitoraCode 是一个可直接打开本地项目的桌面终端工作台，支持 Claude Code 和 Codex。打开工作台无需注册，使用模型服务时由相应的 CLI 完成认证。
+TitoraCode is a desktop terminal workspace for Claude Code and Codex on macOS and Windows. Open a local project, switch between terminal tabs, and revisit earlier sessions. You can use the workspace without a TitoraCode account. Each CLI handles authentication for its own service.
 
-## 使用
+## Download
 
-- 打开项目目录后，可以创建多个终端，切换会话和查看历史。
-- 默认使用系统网络。在设置中填写自有线路和地区后，可以保存到本机并启用。已有终端会显示旧环境提示，新终端会应用新的网络、语言和时区。
-- macOS 公开构建内置 Codex。Claude Code 可通过应用的 CLI 安装入口获取。Windows 版按需下载 CLI。CLI 版本和开发工具下载使用应用已有的镜像服务。
-- 本项目使用独立的应用标识和用户数据目录。可在 TitoraCode 中重新打开已有项目并设置线路。
+**v1.4.13 preview** · [macOS · Apple Silicon (.dmg)](https://github.com/grant-ge/TitoraCode/releases/download/v1.4.13/TitoraCode-1.4.13-macOS-arm64.dmg) · [Windows · x64 (.exe)](https://github.com/grant-ge/TitoraCode/releases/download/v1.4.13/TitoraCode-1.4.13-Windows-x64.exe)
 
-## 本地开发
+The macOS preview is ad-hoc signed and has not been notarized. The Windows installer is unsigned. [Release notes and checksums](https://github.com/grant-ge/TitoraCode/releases/tag/v1.4.13)
 
-使用 Node.js 22.21.1 或兼容的 Node.js 22 版本。在 macOS 上安装 Xcode 命令行工具，在 Windows 上安装包含 C++ 工具的 Visual Studio Build Tools。
+## Getting started
+
+1. Download the preview above. On macOS, open the DMG and drag TitoraCode into Applications. On Windows, run the installer.
+2. Open a project folder and start a terminal. Public macOS builds include Codex, and you can install Claude Code from the app. Windows downloads both CLIs on demand. CLI and developer tool downloads use the existing mirror services.
+3. To use your own proxy, open **Settings → Network**, enter the proxy address, choose a region, and enable the profile. TitoraCode saves it on your machine. Terminals use the system network by default.
+
+After a network change, existing terminals stay open and show a **Previous environment** indicator. Open a new terminal to use the new network, language, and time zone. If you are moving from Inkess Code, reopen your project folders and configure your network profile in TitoraCode, which uses its own application ID and data directory.
+
+## Local development
+
+Use Node.js 22.21.1 or a compatible Node.js 22 release. Install the Xcode Command Line Tools on macOS or Visual Studio Build Tools with C++ support on Windows.
 
 ```sh
 cd code
@@ -21,14 +30,30 @@ npm ci
 npm run dev
 ```
 
-运行 `npm test` 执行单元测试，运行 `npx tsc --noEmit` 检查类型，运行 `npm run build` 编译 Electron 主进程、预加载脚本和界面。在 macOS 上可用 `npx playwright test tests/e2e/accountless.test.ts` 验证终端切换网络的流程。
+Run these checks from `code/`.
 
-## 构建安装包
+| Command | What it checks |
+| --- | --- |
+| `npm test` | Runs the unit tests. |
+| `npx tsc --noEmit` | Checks TypeScript types. |
+| `npm run build` | Compiles the Electron main process, preload scripts, and renderer. |
+| `npx playwright test tests/e2e/accountless.test.ts` | After building on macOS, verifies that switching networks preserves the existing terminal session. |
 
-推送到 main、提交拉取请求或手动运行工作流时，GitHub Actions 会构建 Apple Silicon 的 DMG 和 Windows x64 的 NSIS 安装包。成功后可在对应运行的 Artifacts 下载，保留 14 天。CI 使用临时签名构建 macOS 测试包，Windows 测试包未签名。[查看构建记录](https://github.com/grant-ge/TitoraCode/actions/workflows/build.yml)
+## Building installers
 
-在本机制作签名 DMG 时，先安装 Rust 的 `aarch64-apple-darwin` 和 `x86_64-apple-darwin` 目标，在仓库根目录运行 `bash scripts/build-helper.sh`，再进入 `code/` 运行 `npm run dist:mac:local`。本地构建使用钥匙串中的 Developer ID，可通过 `CSC_NAME` 指定身份。公开打包时设置 `TITORACODE_PUBLIC_BUILD=1`；个人本地构建默认同时下载 Codex 和 Claude Code 并校验归档。
+GitHub Actions builds both installers on pushes to `main`, on pull requests, and on manual runs. Signed-in GitHub users can also download development builds from the Artifacts section of a successful run for 14 days. The macOS CI build uses an ad-hoc signature. The Windows CI build is unsigned.
 
-## 许可证
+To build a Developer ID–signed DMG locally, install the Rust targets and build the helper from the repository root, then package the app.
 
-TitoraCode 自有源码使用 [MIT 许可证](LICENSE)。Codex 使用 [Apache-2.0](code/resources/licenses/codex/LICENSE)，其[版权声明](code/resources/licenses/codex/NOTICE)随 macOS 安装包提供。Claude Code、Electron、网络规则集和其他第三方组件遵循各自的许可。[Claude Code 官方条款](https://code.claude.com/docs/en/legal-and-compliance)
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+bash scripts/build-helper.sh
+cd code
+npm run dist:mac:local
+```
+
+The signing step uses a Developer ID Application certificate from your macOS keychain. Set `CSC_NAME` to select an identity. Set `TITORACODE_PUBLIC_BUILD=1` to match the CLI selection in public builds. Personal macOS builds download both Codex and Claude Code and verify the archives before bundling them.
+
+## License
+
+TitoraCode's own source code is available under the [MIT License](LICENSE). The macOS installer includes Codex's [Apache 2.0 license](code/resources/licenses/codex/LICENSE) and [notices](code/resources/licenses/codex/NOTICE). Claude Code, Electron, network rule sets, and other third-party components retain their own terms. [Claude Code terms](https://code.claude.com/docs/en/legal-and-compliance)

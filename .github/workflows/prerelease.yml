@@ -1,0 +1,62 @@
+name: Publish prerelease
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select verified build
+        run: |
+          set -euo pipefail
+          [[ "$TAG" == "v$(jq -r .version code/package.json)" ]]
+          build=$(gh run list --workflow build.yml --branch main --event push --status success \
+            --limit 1 --json databaseId,headSha)
+          sha=$(jq -er '.[0].headSha' <<<"$build")
+          git merge-base --is-ancestor "$sha" HEAD
+          git diff --exit-code "$sha" HEAD -- code scripts .github/workflows/build.yml
+          echo "BUILD_ID=$(jq -er '.[0].databaseId' <<<"$build")" >> "$GITHUB_ENV"
+
+      - name: Prepare installers and checksums
+        run: |
+          set -euo pipefail
+          gh run download "$BUILD_ID" --name TitoraCode-macOS-arm64 --dir mac
+          gh run download "$BUILD_ID" --name TitoraCode-Windows-x64 --dir win
+          shopt -s nullglob
+          dmg=(mac/*.dmg)
+          exe=(win/*.exe)
+          [[ ${#dmg[@]} == 1 && ${#exe[@]} == 1 ]]
+          mkdir assets
+          mv "${dmg[0]}" "assets/TitoraCode-${TAG#v}-macOS-arm64.dmg"
+          mv "${exe[0]}" "assets/TitoraCode-${TAG#v}-Windows-x64.exe"
+          (cd assets && sha256sum *.dmg *.exe > SHA256SUMS.txt)
+
+      - name: Publish GitHub prerelease
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          Download the **DMG** for an Apple Silicon Mac or the **EXE** for 64-bit Windows. The macOS build is ad-hoc signed and has not been notarized. The Windows installer is unsigned.
+
+          Apple Silicon Mac 请下载 **DMG**，Windows x64 请下载 **EXE**。macOS 版使用临时签名，未经 Apple 公证。Windows 版未签名。
+
+          [Verified build / 构建记录](https://github.com/$GITHUB_REPOSITORY/actions/runs/$BUILD_ID) · [SHA-256 checksums](https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/SHA256SUMS.txt)
+          EOF
+          gh release create "$TAG" assets/* --verify-tag --prerelease \
+            --title "TitoraCode $TAG (Preview)" --notes-file notes.md
