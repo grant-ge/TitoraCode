@@ -1,0 +1,21 @@
+node_modules/
+out/
+release/
+dist/
+.worktrees/
+.env
+.env.*
+!.env.example
+!scripts/.env.example
+scripts/.env
+*.dmg
+*.exe
+*.blockmap
+.DS_Store
+Thumbs.db
+
+# Generated Rust and packaging outputs
+code/helper/target/
+code/build/helper/
+*.p12
+*.pfx

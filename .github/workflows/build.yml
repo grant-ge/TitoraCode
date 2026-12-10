@@ -1,0 +1,79 @@
+name: Build TitoraCode
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: macOS-arm64
+          - runner: windows-2022
+            target: Windows-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: code
+    env:
+      TITORACODE_PUBLIC_BUILD: '1'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.21.1
+          cache: npm
+          cache-dependency-path: code/package-lock.json
+
+      # node-pty ships N-API prebuilds for both target architectures.
+      - run: npm ci --ignore-scripts --registry=https://registry.npmjs.org
+      - run: node node_modules/electron/install.js
+      - run: npx --no-install tsc --noEmit
+      - run: npm run build
+
+      - name: Test desktop and build macOS helper
+        if: runner.os == 'macOS'
+        run: |
+          chmod +x node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper
+          npm test
+          npx playwright test tests/e2e/accountless.test.ts
+          cargo test --locked --manifest-path helper/Cargo.toml
+          cargo build --release --locked --manifest-path helper/Cargo.toml
+          mkdir -p build/helper
+          cp helper/target/release/titoracode-helper build/helper/
+
+      - name: Build macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          npx electron-builder --mac dmg --arm64 --publish never -c.npmRebuild=false -c.mac.identity=- -c.mac.notarize=false
+          codesign --verify --deep --strict release/mac-arm64/TitoraCode.app
+          release/mac-arm64/TitoraCode.app/Contents/Resources/cli/codex/vendor/aarch64-apple-darwin/bin/codex --version
+          hdiutil verify release/*.dmg
+
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        run: npx electron-builder --win nsis --x64 --publish never -c.npmRebuild=false
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TitoraCode-${{ matrix.target }}
+          path: |
+            code/release/*.dmg
+            code/release/*.exe
+          if-no-files-found: error
+          retention-days: 14
