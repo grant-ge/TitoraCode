@@ -30,7 +30,6 @@ jobs:
       run:
         working-directory: code
     env:
-      TITORACODE_PUBLIC_BUILD: '1'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +61,9 @@ jobs:
         run: |
           npx electron-builder --mac dmg --arm64 --publish never -c.npmRebuild=false -c.mac.identity=- -c.mac.notarize=false
           codesign --verify --deep --strict release/mac-arm64/TitoraCode.app
+          release/mac-arm64/TitoraCode.app/Contents/Resources/cli/claude/claude --version
           release/mac-arm64/TitoraCode.app/Contents/Resources/cli/codex/vendor/aarch64-apple-darwin/bin/codex --version
+          TITORACODE_TEST_APP="$PWD/release/mac-arm64/TitoraCode.app" npx playwright test tests/e2e/bundled-clis.test.ts
           hdiutil verify release/*.dmg
 
       - name: Build Windows installer

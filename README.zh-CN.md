@@ -10,13 +10,13 @@ TitoraCode 是一个可直接打开本地项目的桌面终端工作台，支持
 
 **v1.4.13 预发布版** · [macOS · Apple Silicon (.dmg)](https://github.com/grant-ge/TitoraCode/releases/download/v1.4.13/TitoraCode-1.4.13-macOS-arm64.dmg) · [Windows · x64 (.exe)](https://github.com/grant-ge/TitoraCode/releases/download/v1.4.13/TitoraCode-1.4.13-Windows-x64.exe)
 
-macOS 版使用临时签名，未经 Apple 公证。Windows 版未签名。[发布说明和校验文件](https://github.com/grant-ge/TitoraCode/releases/tag/v1.4.13)
+v1.4.13 macOS 版已使用 Developer ID 签名并通过 Apple 公证。Windows 版未签名。[发布说明和校验文件](https://github.com/grant-ge/TitoraCode/releases/tag/v1.4.13)
 
 ## 使用
 
 - 打开项目目录后，可以创建多个终端，切换会话和查看历史。
 - 默认使用系统网络。在设置中填写自有线路和地区后，可以保存到本机并启用。已有终端会显示旧环境提示，新终端会应用新的网络、语言和时区。
-- macOS 公开构建内置 Codex。Claude Code 可通过应用的 CLI 安装入口获取。Windows 版按需下载 CLI。CLI 版本和开发工具下载使用应用已有的镜像服务。
+- 从 v1.4.14 起，Apple Silicon 安装包内置 Claude Code 和 Codex，首次打开终端即可运行 `claude` 或 `codex`。Windows 版会在初始化时下载缺少的 CLI 和开发工具。
 - 本项目使用独立的应用标识和用户数据目录。可在 TitoraCode 中重新打开已有项目并设置线路。
 
 ## 本地开发
@@ -35,7 +35,7 @@ npm run dev
 
 推送到 main、提交拉取请求或手动运行工作流时，GitHub Actions 会构建 Apple Silicon 的 DMG 和 Windows x64 的 NSIS 安装包。登录 GitHub 后可在成功运行的 Artifacts 下载，保留 14 天。CI 使用临时签名构建 macOS 测试包，Windows 测试包未签名。[查看构建记录](https://github.com/grant-ge/TitoraCode/actions/workflows/build.yml)
 
-在本机制作签名 DMG 时，先安装 Rust 的 `aarch64-apple-darwin` 和 `x86_64-apple-darwin` 目标，在仓库根目录运行 `bash scripts/build-helper.sh`，再进入 `code/` 运行 `npm run dist:mac:local`。本地构建使用钥匙串中的 Developer ID，可通过 `CSC_NAME` 指定身份。公开打包时设置 `TITORACODE_PUBLIC_BUILD=1`；个人本地构建默认同时下载 Codex 和 Claude Code 并校验归档。
+在本机制作签名 DMG 时，先安装 Rust 的 `aarch64-apple-darwin` 和 `x86_64-apple-darwin` 目标，在仓库根目录运行 `bash scripts/build-helper.sh`，再进入 `code/` 运行 `npm run dist:mac:local`。本地构建使用钥匙串中的 Developer ID，可通过 `CSC_NAME` 指定身份。Apple Silicon 构建会校验两套 CLI 的上游归档，并保留原始二进制和许可文件。
 
 ## 许可证
 

@@ -24,7 +24,6 @@ module.exports = async function bundleCli(resources) {
   const temp = mkdtempSync(join(tmpdir(), 'inkess-cli-'))
   try {
     for (const { engine, version, url, sha512, bin } of packages) {
-      if (engine === 'claude' && process.env.TITORACODE_PUBLIC_BUILD === '1') continue
       const archive = join(process.env.INKESS_CLI_ARCHIVES || temp, engine + '.tgz')
       if (!process.env.INKESS_CLI_ARCHIVES) {
         execFileSync('curl', ['-fsSL', '--retry', '3', url, '-o', archive])

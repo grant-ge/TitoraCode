@@ -34,7 +34,8 @@ export const zh: Record<TranslationKey, string> = {
 
   // Setup
   'setup.checking': '检查环境中...',
-  'setup.settingUp': '正在安装 Claude Code',
+  'setup.settingUp': '正在准备工作区',
+  'setup.bundleMissing': '应用包缺少 CLI，请使用 macOS 安装镜像重新安装 TitoraCode。',
   'setup.verifying': '正在验证 Claude Code',
   'setup.firstTime': '首次安装 — 只需片刻',
   'setup.checkEnv': '检查环境',

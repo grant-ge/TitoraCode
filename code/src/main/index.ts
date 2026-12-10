@@ -137,6 +137,7 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: true,
       additionalArguments: [
+        ...(app.isPackaged && process.platform === 'darwin' && process.arch === 'arm64' ? ['--bundled-clis'] : []),
         `--platform=${process.platform}`,
         `--homedir=${os.homedir()}`
       ]

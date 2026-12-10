@@ -11,6 +11,7 @@ const api = {
   homedir,
 
   cli: {
+    bundled: args.includes('--bundled-clis'),
     getInfo: (engine?: 'claude' | 'codex') => ipcRenderer.invoke('cli:getInfo', engine) as Promise<{
       installed: boolean; path: string; version: string | null; engine: 'claude' | 'codex'
     }>,

@@ -32,7 +32,8 @@ export const en = {
 
   // Setup
   'setup.checking': 'Checking environment...',
-  'setup.settingUp': 'Setting up Claude Code',
+  'setup.settingUp': 'Preparing workspace',
+  'setup.bundleMissing': 'A bundled CLI is missing. Reinstall TitoraCode from the macOS disk image.',
   'setup.verifying': 'Verifying Claude Code',
   'setup.firstTime': 'First-time setup — this only takes a moment',
   'setup.checkEnv': 'Checking environment',

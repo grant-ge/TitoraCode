@@ -16,7 +16,7 @@ import { ChatDrawer } from './views/chat/ChatDrawer'
 import { ChatErrorBoundary } from './views/chat/ChatErrorBoundary'
 import { useChatStream } from './views/chat/hooks/useChatStream'
 import { useChatList } from './views/chat/hooks/useChatList'
-import { useI18n } from './i18n'
+import { getT, useI18n } from './i18n'
 
 const DEFAULT_CWD = window.api?.homedir || '/'
 const isMac = window.api?.platform === 'darwin'
@@ -280,27 +280,22 @@ export function TerminalApp() {
   }, [environment.phase, expectedIp, t])
 
   const checkCliAndProceed = useCallback(async () => {
-    console.log('[checkCli] start')
-    const info = await window.api.cli.getInfo()
-    console.log('[checkCli] cli:', info.installed, info.version)
+    const { setInstallError, setInstallSteps } = useAppStore.getState()
+    setPhase('checking')
+    setInstallError(null)
+    setInstallSteps([])
+    const info = await window.api.cli.getInfo('claude')
     setCliInfo(info.installed, info.version)
 
-    if (!info.installed) {
-      console.log('[checkCli] installing CLI...')
-      await startInstall()
-      const newInfo = await window.api.cli.getInfo()
-      if (!newInfo.installed) { console.log('[checkCli] CLI install failed'); return }
-    } else {
-      const toolsInstalled = await window.api.tools.isAllInstalled()
-      console.log('[checkCli] tools installed:', toolsInstalled)
-      if (!toolsInstalled) {
-        console.log('[checkCli] installing tools...')
-        await startToolsInstall()
-        console.log('[checkCli] tools install done')
-      }
+    if (window.api.cli.bundled) {
+      const codex = await window.api.cli.getInfo('codex')
+      if (!info.installed || !codex.installed) throw new Error(getT()('setup.bundleMissing'))
+      setPhase('ready')
+      return
     }
 
-    console.log('[checkCli] → ready')
+    if (!info.installed && !await startInstall()) return
+    if (!await window.api.tools.isAllInstalled() && !await startToolsInstall()) return
     setPhase('ready')
 
     // Background: ensure Codex CLI is installed too. Best-effort, non-blocking,
@@ -320,14 +315,18 @@ export function TerminalApp() {
     })()
   }, [setCliInfo, setPhase])
 
-  useEffect(() => {
-    if (initRef.current) return
-    initRef.current = true
+  const prepareWorkspace = useCallback(() => {
     void checkCliAndProceed().catch(err => {
       useAppStore.getState().setInstallError((err as Error).message)
       setPhase('error')
     })
   }, [checkCliAndProceed, setPhase])
+
+  useEffect(() => {
+    if (initRef.current) return
+    initRef.current = true
+    prepareWorkspace()
+  }, [prepareWorkspace])
 
   const handleNewTab = useCallback(async (cwd?: string) => {
     const targetCwd = cwd || (tabs.length > 0 ? tabs[tabs.length - 1].cwd : DEFAULT_CWD)
@@ -587,6 +586,7 @@ export function TerminalApp() {
   return (
     <div
       style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}
+      data-setup-phase={phase}
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
@@ -638,12 +638,12 @@ export function TerminalApp() {
         onToggleChat={() => useSettingsStore.getState().toggleChatDrawer()}
         chatDrawerOpen={chatDrawerOpen}
       />
-      {phase !== 'ready' && (
+      {phase !== 'ready' && !(phase === 'checking' && window.api.cli.bundled) && (
         <div>
           <button onClick={() => setShowSetupDetails(v => !v)}>
-            {phase === 'error' ? t('setup.inspectError') : t('setup.settingUp')}
+            {phase === 'error' ? t('setup.inspectError') : phase === 'checking' ? t('setup.checking') : t('setup.settingUp')}
           </button>
-          {showSetupDetails && <SetupScreen />}
+          {showSetupDetails && <SetupScreen onRetry={prepareWorkspace} />}
         </div>
       )}
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>

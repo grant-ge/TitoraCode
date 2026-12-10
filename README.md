@@ -10,12 +10,12 @@ TitoraCode is a desktop terminal workspace for Claude Code and Codex on macOS an
 
 **v1.4.13 preview** · [macOS · Apple Silicon (.dmg)](https://github.com/grant-ge/TitoraCode/releases/download/v1.4.13/TitoraCode-1.4.13-macOS-arm64.dmg) · [Windows · x64 (.exe)](https://github.com/grant-ge/TitoraCode/releases/download/v1.4.13/TitoraCode-1.4.13-Windows-x64.exe)
 
-The macOS preview is ad-hoc signed and has not been notarized. The Windows installer is unsigned. [Release notes and checksums](https://github.com/grant-ge/TitoraCode/releases/tag/v1.4.13)
+The v1.4.13 macOS preview is Developer ID signed and notarized by Apple. The Windows installer is unsigned. [Release notes and checksums](https://github.com/grant-ge/TitoraCode/releases/tag/v1.4.13)
 
 ## Getting started
 
 1. Download the preview above. On macOS, open the DMG and drag TitoraCode into Applications. On Windows, run the installer.
-2. Open a project folder and start a terminal. Public macOS builds include Codex, and you can install Claude Code from the app. Windows downloads both CLIs on demand. CLI and developer tool downloads use the existing mirror services.
+2. Open a project folder and start a terminal. Starting with v1.4.14, Apple Silicon builds include Claude Code and Codex. You can run `claude` or `codex` immediately. Windows fetches missing CLIs and developer tools during setup.
 3. To use your own proxy, open **Settings → Network**, enter the proxy address, choose a region, and enable the profile. TitoraCode saves it on your machine. Terminals use the system network by default.
 
 After a network change, existing terminals stay open and show a **Previous environment** indicator. Open a new terminal to use the new network, language, and time zone. If you are moving from Inkess Code, reopen your project folders and configure your network profile in TitoraCode, which uses its own application ID and data directory.
@@ -52,7 +52,7 @@ cd code
 npm run dist:mac:local
 ```
 
-The signing step uses a Developer ID Application certificate from your macOS keychain. Set `CSC_NAME` to select an identity. Set `TITORACODE_PUBLIC_BUILD=1` to match the CLI selection in public builds. Personal macOS builds download both Codex and Claude Code and verify the archives before bundling them.
+The signing step uses a Developer ID Application certificate from your macOS keychain. Set `CSC_NAME` to select an identity. Apple Silicon builds verify both upstream CLI archives and include their binaries and license files.
 
 ## License
 

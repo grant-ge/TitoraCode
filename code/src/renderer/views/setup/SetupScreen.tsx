@@ -1,15 +1,9 @@
 import { useAppStore } from '../../stores/app'
 import { useI18n, getT } from '../../i18n'
 
-export function SetupScreen() {
+export function SetupScreen({ onRetry }: { onRetry: () => void }) {
   const { phase, installSteps, installError, installProgress } = useAppStore()
   const { t } = useI18n()
-
-  const handleRetry = async () => {
-    useAppStore.getState().setPhase('installing')
-    useAppStore.getState().setInstallError(null)
-    startInstall()
-  }
 
   return (
     <div
@@ -181,7 +175,7 @@ export function SetupScreen() {
               {installError}
             </p>
             <button
-              onClick={handleRetry}
+              onClick={onRetry}
               style={{
                 padding: '8px 20px',
                 background: 'var(--accent)',
@@ -207,7 +201,7 @@ export function SetupScreen() {
   )
 }
 
-/** Start the CLI + tools install flow. Call from App after detecting CLI is not installed. */
+/** Install the missing default CLI on distributions without bundled engines. */
 export async function startInstall(): Promise<boolean> {
   const { setInstallSteps, setPhase, setCliInfo, setInstallError, setInstallProgress } = useAppStore.getState()
   const t = getT()
@@ -217,20 +211,17 @@ export async function startInstall(): Promise<boolean> {
   setInstallSteps([
     { label: t('setup.checkEnv'), status: 'done' },
     { label: t('setup.downloading'), status: 'active' },
-    { label: t('setup.verifyInstall'), status: 'pending' },
-    { label: t('setup.downloadingTools'), status: 'pending' }
+    { label: t('setup.verifyInstall'), status: 'pending' }
   ])
 
   // Listen for CLI progress
   const removeCliListener = window.api.cli.onInstallProgress(({ step, progress }) => {
-    // CLI progress maps to 0-60% of total
-    setInstallProgress(Math.round(progress * 60))
+    setInstallProgress(Math.round(progress * 100))
     if (step.includes('Verifying')) {
       setInstallSteps([
         { label: t('setup.checkEnv'), status: 'done' },
         { label: t('setup.downloadComplete'), status: 'done' },
-        { label: t('setup.verifyingInstall'), status: 'active' },
-        { label: t('setup.downloadingTools'), status: 'pending' }
+        { label: t('setup.verifyingInstall'), status: 'active' }
       ])
     }
   })
@@ -251,93 +242,7 @@ export async function startInstall(): Promise<boolean> {
   const info = await window.api.cli.getInfo()
   setCliInfo(info.installed, info.version)
 
-  // Install codex CLI in the background — best effort; if it fails the user
-  // can still use Claude and we'll retry on next launch. Don't block the
-  // setup flow on it (bandwidth-heavy: ~200MB binary).
-  void (async () => {
-    try {
-      const cur = await window.api.cli.getInfo('codex')
-      if (cur.installed) return
-      const r = await window.api.cli.install('codex')
-      if (!r.success) console.warn('[setup] codex install failed (non-fatal):', r.error)
-    } catch (err) {
-      console.warn('[setup] codex install threw (non-fatal):', err)
-    }
-  })()
-
-  // CLI done — now install dev tools
-  setInstallProgress(62)
-  setInstallSteps([
-    { label: t('setup.checkEnv'), status: 'done' },
-    { label: t('setup.downloadComplete'), status: 'done' },
-    { label: t('setup.installComplete'), status: 'done' },
-    { label: t('setup.downloadingTools'), status: 'active' }
-  ])
-
-  // Check if tools already installed
-  const toolsInstalled = await window.api.tools.isAllInstalled()
-  if (toolsInstalled) {
-    setInstallProgress(100)
-    setInstallSteps([
-      { label: t('setup.checkEnv'), status: 'done' },
-      { label: t('setup.downloadComplete'), status: 'done' },
-      { label: t('setup.installComplete'), status: 'done' },
-      { label: t('setup.toolsReady'), status: 'done' }
-    ])
-    setPhase('ready')
-    return true
-  }
-
-  // Listen for tools progress
-  const removeToolsListener = window.api.tools.onInstallProgress(({ step, progress }) => {
-    // Tools progress maps to 62-100% of total
-    setInstallProgress(62 + Math.round(progress * 38))
-    if (step.includes('Verifying')) {
-      setInstallSteps([
-        { label: t('setup.checkEnv'), status: 'done' },
-        { label: t('setup.downloadComplete'), status: 'done' },
-        { label: t('setup.installComplete'), status: 'done' },
-        { label: t('setup.verifyingTools'), status: 'active' }
-      ])
-    }
-  })
-
-  let toolsResult: { success: boolean; error?: string }
-  try {
-    toolsResult = await window.api.tools.install()
-  } finally {
-    removeToolsListener()
-  }
-
-  if (toolsResult.success) {
-    setInstallProgress(100)
-    setInstallSteps([
-      { label: t('setup.checkEnv'), status: 'done' },
-      { label: t('setup.downloadComplete'), status: 'done' },
-      { label: t('setup.installComplete'), status: 'done' },
-      { label: t('setup.toolsReady'), status: 'done' }
-    ])
-    setPhase('ready')
-    return true
-  } else {
-    // Windows: tools (especially git-bash) are required for Claude Code
-    // macOS: tools are optional (system git exists), graceful degradation
-    if (window.api.platform === 'win32') {
-      setInstallError(toolsResult.error || 'Failed to install required tools (Git). Please retry.')
-      setPhase('error')
-      return false
-    }
-    // Non-Windows: non-blocking, proceed to ready
-    setInstallSteps([
-      { label: t('setup.checkEnv'), status: 'done' },
-      { label: t('setup.downloadComplete'), status: 'done' },
-      { label: t('setup.installComplete'), status: 'done' },
-      { label: t('setup.toolsSkipped'), status: 'done' }
-    ])
-    setInstallProgress(100)
-    setPhase('ready')
-    return true
-  }
+  return true
 }
 
 /** Install only tools (CLI already installed). Non-blocking — graceful degradation. */
