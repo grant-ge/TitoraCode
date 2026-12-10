@@ -8,9 +8,8 @@ TitoraCode is a desktop terminal workspace for Claude Code and Codex on macOS an
 
 ## Download
 
-**v1.4.13 preview** · [macOS · Apple Silicon (.dmg)](https://github.com/grant-ge/TitoraCode/releases/download/v1.4.13/TitoraCode-1.4.13-macOS-arm64.dmg) · [Windows · x64 (.exe)](https://github.com/grant-ge/TitoraCode/releases/download/v1.4.13/TitoraCode-1.4.13-Windows-x64.exe)
-
-The v1.4.13 macOS preview is Developer ID signed and notarized by Apple. The Windows installer is unsigned. [Release notes and checksums](https://github.com/grant-ge/TitoraCode/releases/tag/v1.4.13)
+- **macOS 1.4.14 preview (Apple Silicon)**. Developer ID signed and notarized by Apple. [Download DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.14/TitoraCode-1.4.14-arm64.dmg) · [Release notes and checksums](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.14)
+- **Windows 1.4.13 preview (x64)**. The installer is unsigned. [Download EXE](https://github.com/grant-ge/TitoraCode/releases/download/v1.4.13/TitoraCode-1.4.13-Windows-x64.exe) · [Release notes and checksums](https://github.com/grant-ge/TitoraCode/releases/tag/v1.4.13)
 
 ## Getting started
 
