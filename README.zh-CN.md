@@ -18,6 +18,12 @@ TitoraCode 是一个可直接打开本地项目的桌面终端工作台，支持
 - 从 v1.4.14 起，Apple Silicon 安装包内置 Claude Code 和 Codex，首次打开终端即可运行 `claude` 或 `codex`。Windows 版会在初始化时下载缺少的 CLI 和开发工具。
 - 本项目使用独立的应用标识和用户数据目录。可在 TitoraCode 中重新打开已有项目并设置线路。
 
+## 主分支上的工作台改进
+
+- 可以在标签页关闭终端。查看历史时，终端继续运行。应用运行期间重新加载工作台，会重新连接仍在运行的终端并恢复最近的输出。保存不完整的录像会在历史中标明。
+- 大目录每次最多展示 500 项，可按需加载更多。文本文件分页预览，过长的行以纯文本显示。聊天记录默认从最近的消息打开，可向前加载。
+- Apple Silicon 版改用 LZMA 压缩 DMG。安装后两个内置 CLI 都可直接运行。[体积实测与发布验收说明（英文）](docs/performance-and-validation.md)
+
 ## 本地开发
 
 使用 Node.js 22.21.1 或兼容的 Node.js 22 版本。在 macOS 上安装 Xcode 命令行工具，在 Windows 上安装包含 C++ 工具的 Visual Studio Build Tools。
@@ -28,7 +34,11 @@ npm ci
 npm run dev
 ```
 
-运行 `npm test` 执行单元测试，运行 `npx tsc --noEmit` 检查类型，运行 `npm run build` 编译 Electron 主进程、预加载脚本和界面。在 macOS 上可用 `npx playwright test tests/e2e/accountless.test.ts` 验证终端切换网络的流程。
+运行 `npm test` 执行单元测试，运行 `npx tsc --noEmit` 检查类型，运行 `npm run build` 编译 Electron 主进程、预加载脚本和界面。在有桌面会话的 macOS 上，构建后运行以下命令，可检查网络切换、持续输出、打开历史及重新加载工作台时的终端状态。
+
+```sh
+npx playwright test tests/e2e/accountless.test.ts tests/e2e/output-recovery.test.ts
+```
 
 ## 构建安装包
 

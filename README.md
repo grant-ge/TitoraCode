@@ -19,6 +19,12 @@ TitoraCode is a desktop terminal workspace for Claude Code and Codex on macOS an
 
 After a network change, existing terminals stay open and show a **Previous environment** indicator. Open a new terminal to use the new network, language, and time zone. If you are moving from Inkess Code, reopen your project folders and configure your network profile in TitoraCode, which uses its own application ID and data directory.
 
+## Workspace changes on main
+
+- Close a terminal from its tab. Opening History keeps live terminals running. If the workspace reloads while the app is running, it reconnects to surviving shells and replays recent output. History marks incomplete recordings.
+- Expand a large folder to see up to 500 entries at a time. Text previews load in pages, and long lines use plain text. Chat history opens at the most recent messages and lets you load older messages on demand.
+- Apple Silicon builds use LZMA compression for the DMG. Both bundled CLIs run directly from the installed app. See the [measurements and release checks](docs/performance-and-validation.md).
+
 ## Local development
 
 Use Node.js 22.21.1 or a compatible Node.js 22 release. Install the Xcode Command Line Tools on macOS or Visual Studio Build Tools with C++ support on Windows.
@@ -37,6 +43,7 @@ Run these checks from `code/`.
 | `npx tsc --noEmit` | Checks TypeScript types. |
 | `npm run build` | Compiles the Electron main process, preload scripts, and renderer. |
 | `npx playwright test tests/e2e/accountless.test.ts` | After building on macOS, verifies that switching networks preserves the existing terminal session. |
+| `npx playwright test tests/e2e/output-recovery.test.ts` | After building on macOS, verifies that a shell producing heavy output survives a visit to History and a workspace reload. |
 
 ## Building installers
 
