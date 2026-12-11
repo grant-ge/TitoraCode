@@ -85,6 +85,12 @@ export class PtyManager {
     return null
   }
 
+  setPaused(id: string, paused: boolean): void {
+    const proc = this.sessions.get(id)?.process
+    if (paused) proc?.pause()
+    else proc?.resume()
+  }
+
   write(id: string, data: string): void {
     const session = this.sessions.get(id)
     if (!session) {

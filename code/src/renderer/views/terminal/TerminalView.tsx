@@ -331,11 +331,10 @@ export function TerminalView({ ptyId, isActive, cwd, onFileClick }: TerminalView
     })
 
     // PTY data → terminal
-    const removeDataListener = window.api.pty.onData(({ id, data }) => {
-      if (id === ptyId) {
-        term.write(data)
-      }
-    })
+    const token = crypto.randomUUID()
+    const removeDataListener = ptyId ? window.api.pty.subscribe(ptyId, token, (data) => {
+      term.write(data, () => window.api.pty.consumed(ptyId, token, data.length))
+    }) : undefined
 
     // Terminal input → PTY
     const disposable = term.onData((data) => {

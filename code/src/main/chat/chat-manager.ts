@@ -115,13 +115,26 @@ export class ChatManager {
       }
     }
 
-    child.stdout!.on('data', (chunk: Buffer) => {
-      emitParsed(parser.feed(chunk))
-    })
+    let oversized = false
+    function consume(parse: () => unknown[]) {
+      if (oversized) return
+      let objects
+      try {
+        objects = parse()
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error
+        oversized = true
+        stopOversized()
+        return
+      }
+      emitParsed(objects)
+    }
+    const stopOversized = () => this.killChild(rec)
+    child.stdout!.on('data', (chunk: Buffer) => consume(() => parser.feed(chunk)))
 
     // Flush any incomplete UTF-8 bytes buffered in the StringDecoder
     child.stdout!.on('end', () => {
-      emitParsed(parser.end())
+      consume(() => parser.end())
     })
 
     child.stderr!.on('data', (chunk: Buffer) => {
@@ -152,7 +165,7 @@ export class ChatManager {
       log.warn('[chat] child error:', err)
     })
 
-    child.on('exit', (code, signal) => {
+    child.on('close', (code, signal) => {
       clearTimeout(rec.watchdog)
       if (rec.killTimer) clearTimeout(rec.killTimer)
       this.inflight.delete(chatId)
@@ -161,7 +174,10 @@ export class ChatManager {
 
       let ok = code === 0
       let error: string | undefined
-      if (rec.timedOut) {
+      if (oversized) {
+        ok = false
+        error = 'output_too_large'
+      } else if (rec.timedOut) {
         ok = false
         error = 'timeout'
       } else if (rec.cancelled) {
@@ -220,8 +236,8 @@ export class ChatManager {
     }
   }
 
-  cancelAll(): void {
-    for (const id of Array.from(this.inflight.keys())) this.cancel(id)
+  async cancelAll(): Promise<void> {
+    await Promise.all(Array.from(this.inflight.keys(), id => this.cancelAndWait(id)))
   }
 
   private killChild(rec: Inflight): void {
@@ -232,6 +248,7 @@ export class ChatManager {
     // Callers that need to flush filesystem state (e.g. before deleting a
     // chat's cwd) should use cancelAndWait() and accept that codex on Windows
     // cannot run cleanup handlers.
+    if (rec.killTimer) return
     try {
       rec.child.kill('SIGTERM')
     } catch {

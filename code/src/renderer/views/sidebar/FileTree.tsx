@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useI18n } from '../../i18n'
+import { useState, useEffect, useCallback, useRef } from 'react'
 
 interface FileEntry {
   name: string
@@ -10,9 +11,6 @@ interface FileTreeProps {
   rootPath: string
   onFileClick: (path: string) => void
 }
-
-/** Max entries to render per directory — beyond this show a truncation hint. */
-const MAX_VISIBLE_ENTRIES = 500
 
 export function FileTree({ rootPath, onFileClick }: FileTreeProps) {
   return (
@@ -30,18 +28,42 @@ function DirChildren({ parentPath, depth, onFileClick }: {
   const [entries, setEntries] = useState<FileEntry[] | null>(null)
   const [loading, setLoading] = useState(true)
 
-  useEffect(() => {
-    let cancelled = false
+  const cursor = useRef('')
+  const [pageNumber, setPageNumber] = useState(1)
+  const [more, setMore] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const { t } = useI18n()
+
+  const load = useCallback(async (first: boolean) => {
+    if (first) {
+      if (cursor.current) window.api.fs.closeDirectory(cursor.current)
+      cursor.current = crypto.randomUUID()
+    }
+    const id = cursor.current
     setLoading(true)
-    setEntries(null)
-    window.api.fs.listDir(parentPath).then((result) => {
-      if (!cancelled) {
-        setEntries(result)
-        setLoading(false)
-      }
-    })
-    return () => { cancelled = true }
+    setFailed(false)
+    try {
+      const result = await window.api.fs.directoryPage(id, first ? parentPath : undefined)
+      if (cursor.current !== id) return
+      setPageNumber(page => first ? 1 : page + 1)
+      setEntries(result.entries)
+      setMore(result.more)
+    } catch {
+      if (cursor.current === id) setFailed(true)
+    } finally {
+      if (cursor.current === id) setLoading(false)
+    }
   }, [parentPath])
+
+  useEffect(() => {
+    void load(true)
+    return () => {
+      window.api.fs.closeDirectory(cursor.current)
+      cursor.current = ''
+    }
+  }, [load])
+
+  if (failed) return <button onClick={() => void load(true)}>{t('files.retry')}</button>
 
   if (loading) {
     return (
@@ -51,7 +73,7 @@ function DirChildren({ parentPath, depth, onFileClick }: {
     )
   }
 
-  if (!entries || entries.length === 0) {
+  if (!more && !entries?.length && pageNumber === 1) {
     return (
       <div style={{ padding: '2px 0 2px 8px', fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic' }}>
         Empty
@@ -59,26 +81,17 @@ function DirChildren({ parentPath, depth, onFileClick }: {
     )
   }
 
-  const truncated = entries.length > MAX_VISIBLE_ENTRIES
-  const visible = truncated ? entries.slice(0, MAX_VISIBLE_ENTRIES) : entries
-
   return (
     <>
-      {visible.map((entry) => (
+      {entries?.map((entry) => (
         entry.isDirectory ? (
           <DirNode key={entry.path} entry={entry} depth={depth} onFileClick={onFileClick} />
         ) : (
           <FileNode key={entry.path} entry={entry} depth={depth} onFileClick={onFileClick} />
         )
       ))}
-      {truncated && (
-        <div style={{
-          padding: '2px 4px 2px ' + (depth * 12 + 18) + 'px',
-          fontSize: 11, color: 'var(--text-muted)', fontStyle: 'italic',
-        }}>
-          ... {entries.length - MAX_VISIBLE_ENTRIES} more items
-        </div>
-      )}
+      {pageNumber > 1 && <button onClick={() => void load(true)}>{t('files.first')}</button>}
+      {more && <button onClick={() => void load(false)}>{t('files.next')}</button>}
     </>
   )
 }

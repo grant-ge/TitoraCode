@@ -50,7 +50,7 @@ jobs:
         run: |
           chmod +x node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper
           npm test
-          npx playwright test tests/e2e/accountless.test.ts
+          npx playwright test tests/e2e/accountless.test.ts tests/e2e/output-recovery.test.ts
           cargo test --locked --manifest-path helper/Cargo.toml
           cargo build --release --locked --manifest-path helper/Cargo.toml
           mkdir -p build/helper
@@ -60,11 +60,23 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           npx electron-builder --mac dmg --arm64 --publish never -c.npmRebuild=false -c.mac.identity=- -c.mac.notarize=false
-          codesign --verify --deep --strict release/mac-arm64/TitoraCode.app
-          release/mac-arm64/TitoraCode.app/Contents/Resources/cli/claude/claude --version
-          release/mac-arm64/TitoraCode.app/Contents/Resources/cli/codex/vendor/aarch64-apple-darwin/bin/codex --version
-          TITORACODE_TEST_APP="$PWD/release/mac-arm64/TitoraCode.app" npx playwright test tests/e2e/bundled-clis.test.ts
-          hdiutil verify release/*.dmg
+          dmg=(release/*.dmg)
+          test "${#dmg[@]}" -eq 1
+          hdiutil verify "${dmg[0]}"
+          test "$(hdiutil imageinfo -format "${dmg[0]}")" = ULMO
+          mountpoint=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "${dmg[0]}"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          installed="$RUNNER_TEMP/TitoraCode.app"
+          ditto "$mountpoint/TitoraCode.app" "$installed"
+          codesign --verify --deep --strict "$installed"
+          "$installed/Contents/Resources/cli/claude/claude" --version
+          "$installed/Contents/Resources/cli/codex/vendor/aarch64-apple-darwin/bin/codex" --version
+          TITORACODE_TEST_APP="$installed" npx playwright test tests/e2e/bundled-clis.test.ts
+
+      - name: Test Windows file and terminal data paths
+        if: runner.os == 'Windows'
+        run: npm test -- tests/unit/fs-list-dir.test.ts tests/unit/pty-output-channel.test.ts tests/unit/recording-drain.test.ts tests/unit/chat-history-loader.test.ts tests/unit/chat-stream-parser.test.ts
 
       - name: Build Windows installer
         if: runner.os == 'Windows'

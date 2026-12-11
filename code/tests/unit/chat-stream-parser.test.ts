@@ -12,6 +12,12 @@ describe('StreamJsonParser', () => {
     expect(out).toEqual([{ type: 'a' }])
   })
 
+  it('caps an unterminated event by UTF-8 bytes', () => {
+    const parser = new StreamJsonParser(10)
+    parser.feed('中文')
+    expect(() => parser.feed('中文')).toThrow('output_too_large')
+  })
+
   it('buffers a half-line and completes on the next chunk', () => {
     const p = new StreamJsonParser()
     expect(collect(p, '{"type":')).toEqual([])

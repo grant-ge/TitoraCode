@@ -1,10 +1,7 @@
-import { readFileSync, existsSync, statSync } from 'fs'
+import { open } from 'fs/promises'
 import { join } from 'path'
 import type { ChatEvent, ChatMeta } from './chat-types'
 import { normalize } from './normalizer'
-
-/** Cap per-session JSONL at 10 MB to avoid blocking the main thread. */
-const MAX_HISTORY_BYTES = 10 * 1024 * 1024
 
 /**
  * Claude Code encodes a project's cwd as the JSONL directory name by
@@ -21,49 +18,51 @@ export function encodeCwd(cwd: string): string {
   return cwd.replace(/\\/g, '/').replace(/\//g, '-')
 }
 
-/**
- * Read the JSONL for this chat's current Claude Code session and normalize
- * every line into a flat ChatEvent. Zero LLM calls — pure file IO.
- *
- * Returns [] when:
- *   - claudeSessionId is null (first turn never completed)
- *   - the JSONL file doesn't exist yet
- */
-export async function loadHistory(
-  meta: ChatMeta,
-  claudeConfigDir: string,
-): Promise<ChatEvent[]> {
-  if (!meta.claudeSessionId) return []
-  const jsonlPath = join(
-    claudeConfigDir,
-    'projects',
-    encodeCwd(meta.cwd),
-    `${meta.claudeSessionId}.jsonl`,
-  )
-  if (!existsSync(jsonlPath)) return []
-
+/** Read complete JSONL records backwards by byte offset while keeping each page chronological. */
+export async function loadHistoryPage(meta: ChatMeta, claudeConfigDir: string, before?: number) {
+  const empty = { events: [] as ChatEvent[], before: null as number | null, skipped: false }
+  if (!meta.claudeSessionId) return empty
+  const path = join(claudeConfigDir, 'projects', encodeCwd(meta.cwd), meta.claudeSessionId + '.jsonl')
+  let file
   try {
-    const size = statSync(jsonlPath).size
-    if (size > MAX_HISTORY_BYTES) {
-      console.warn(`[chat] history file too large (${(size / 1024 / 1024).toFixed(1)} MB), skipping: ${jsonlPath}`)
-      return []
+    file = await open(path, 'r')
+    const info = await file.stat()
+    if (!info.isFile()) return empty
+    const end = Math.min(Number.isSafeInteger(before) ? Math.max(0, before!) : info.size, info.size)
+    if (!end) return empty
+    // Grow a page only if a single JSON record spans the normal page boundary.
+    let span = 256 * 1024
+    while (true) {
+      const start = Math.max(0, end - span)
+      const bytes = Buffer.alloc(end - start)
+      let filled = 0
+      while (filled < bytes.length) {
+        const read = await file.read(bytes, filled, bytes.length - filled, start + filled)
+        if (!read.bytesRead) break
+        filled += read.bytesRead
+      }
+      const buffer = bytes.subarray(0, filled)
+      const first = start ? buffer.indexOf(10) + 1 : 0
+      if (start && (!first || first === filled)) {
+        if (span < 4 * 1024 * 1024) { span *= 2; continue }
+        return { events: [], before: start, skipped: true }
+      }
+      const events: ChatEvent[] = []
+      for (const line of buffer.toString('utf8', first).split('\n')) {
+        if (!line) continue
+        try {
+          for (const event of normalize(JSON.parse(line))) events.push(event)
+        } catch { /* An interrupted write can leave an incomplete last line. */ }
+      }
+      return { events, before: start ? start + first : null, skipped: false }
     }
   } catch {
-    return []
+    return empty
+  } finally {
+    await file?.close()
   }
+}
 
-  const raw = readFileSync(jsonlPath, 'utf8')
-  const events: ChatEvent[] = []
-  for (const line of raw.split('\n')) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(trimmed)
-    } catch {
-      continue
-    }
-    events.push(...normalize(parsed))
-  }
-  return events
+export async function loadHistory(meta: ChatMeta, claudeConfigDir: string): Promise<ChatEvent[]> {
+  return (await loadHistoryPage(meta, claudeConfigDir)).events
 }

@@ -7,6 +7,12 @@ const { join, basename } = require('path')
 exports.default = async function (context) {
   if (context.electronPlatformName !== 'darwin') return
 
+  // The pinned builder's schema predates ULMO. Set the format on the DMG
+  // target before it builds, signs and computes the blockmap for the image.
+  for (const target of context.targets) {
+    if (target.name === 'dmg') target.options.format = 'ULMO'
+  }
+
   const appPath = context.appOutDir
   const frameworksDir = join(appPath, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Frameworks')
 

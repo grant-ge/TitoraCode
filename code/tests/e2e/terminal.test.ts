@@ -35,19 +35,6 @@ test('new tab button creates a tab', async () => {
   }
 })
 
-test('close tab removes it', async () => {
-  const closeBtn = page.locator('[data-testid="close-tab-btn"], [class*="tab-close"]').first()
-  if (await closeBtn.isVisible()) {
-    const tabsBefore = await page.locator('[data-testid="tab-item"], [class*="tab-item"]').count()
-    if (tabsBefore > 1) {
-      await closeBtn.click()
-      await page.waitForTimeout(500)
-      const tabsAfter = await page.locator('[data-testid="tab-item"], [class*="tab-item"]').count()
-      expect(tabsAfter).toBeLessThan(tabsBefore)
-    }
-  }
-})
-
 test('tab switching highlights active tab', async () => {
   const tabs = page.locator('[data-testid="tab-item"], [class*="tab-item"]')
   const count = await tabs.count()

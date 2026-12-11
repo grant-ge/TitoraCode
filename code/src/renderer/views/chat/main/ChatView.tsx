@@ -57,7 +57,7 @@ export function ChatView({ chatId }: Props) {
       }}>
         {chat.title}
       </div>
-      <MessageList chatId={chatId} />
+      <MessageList key={chatId} chatId={chatId} />
       <ChatInput
         chatId={chatId}
         pendingInsert={pendingInsert}

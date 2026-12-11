@@ -45,9 +45,11 @@ export function StatusBar() {
   // Fetch git branch for active tab
   useEffect(() => {
     if (!activeTab?.cwd || !activeTab.id) return
+    let current = true
     window.api.git.getBranch(activeTab.cwd).then((branch) => {
-      if (branch) updateTab(activeTab.id, { gitBranch: branch })
+      if (current) updateTab(activeTab.id, { gitBranch: branch ?? undefined })
     })
+    return () => { current = false }
   }, [activeTab?.cwd, activeTab?.id])
 
   // Listen for PTY activity events

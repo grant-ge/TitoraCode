@@ -326,6 +326,15 @@ export function TerminalApp() {
     if (initRef.current) return
     initRef.current = true
     prepareWorkspace()
+    void window.api.pty.sessions().then(sessions => {
+      const store = useTerminalStore.getState()
+      for (const session of sessions) {
+        if (!store.getTabByPtyId(session.id)) store.addTab({
+          id: session.id, ptyId: session.id, title: pathBasename(session.cwd), cwd: session.cwd,
+          environmentVersion: session.environmentVersion, isExited: session.exited,
+        })
+      }
+    })
   }, [prepareWorkspace])
 
   const handleNewTab = useCallback(async (cwd?: string) => {
@@ -343,7 +352,7 @@ export function TerminalApp() {
       return
     }
 
-    const id = crypto.randomUUID()
+    const id = result.id
     const title = pathBasename(targetCwd)
     addTab({ id, ptyId: result.id, title, cwd: targetCwd, environmentVersion: result.environmentVersion })
 
@@ -663,15 +672,17 @@ export function TerminalApp() {
           }}
         />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          {showHistory ? (
+          {showHistory && (
             <HistoryView
               onClose={() => setShowHistory(false)}
               onOpenProject={(cwd) => { setShowHistory(false); handleNewTab(cwd) }}
             />
-          ) : tabs.length === 0 ? (
+          )}
+          {tabs.length === 0 ? (
+            !showHistory &&
             <WelcomeScreen onOpenFolder={handleSelectDirectory} onOpenProject={handleNewTab} />
           ) : (
-            <>
+            <div style={{ display: showHistory ? 'none' : 'flex', flex: 1, flexDirection: 'column', minHeight: 0 }}>
               {stale && activeTab.dismissedEnvironment !== environment.version && (
                 <div role="status" style={{ padding: '8px 12px', background: 'var(--bg-secondary)', fontSize: 12 }}>
                   {environment.enabled ? t('network.changedTo', { region: environment.region.toUpperCase() }) : t('network.phase.off')}
@@ -691,7 +702,7 @@ export function TerminalApp() {
                     <TerminalView
                       key={tab.id}
                       ptyId={tab.ptyId}
-                      isActive={tab.id === activeTabId}
+                      isActive={!showHistory && tab.id === activeTabId}
                       cwd={tab.cwd}
                       onFileClick={(path) => setPreviewFile(path)}
                     />
@@ -699,13 +710,14 @@ export function TerminalApp() {
                 </div>
                 {previewFile && (
                   <FilePreview
+                    key={JSON.stringify([activeTab?.cwd, previewFile])}
                     filePath={previewFile}
                     cwd={tabs.find(t => t.id === activeTabId)?.cwd || DEFAULT_CWD}
                     onClose={() => setPreviewFile(null)}
                   />
                 )}
               </div>
-            </>
+            </div>
           )}
           <StatusBar />
         </div>
@@ -788,7 +800,6 @@ function TitleTabBar({ tabs, environmentVersion, onShowEnvironment, activeTabId,
   onCommandPalette?: () => void; onSettings?: () => void
   onToggleChat?: () => void; chatDrawerOpen?: boolean
 }) {
-  const [hoveredTab, setHoveredTab] = useState<string | null>(null)
   const [hoveredBtn, setHoveredBtn] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<{ tabId: string; x: number; y: number } | null>(null)
   const { t } = useI18n()
@@ -805,7 +816,6 @@ function TitleTabBar({ tabs, environmentVersion, onShowEnvironment, activeTabId,
       {isMac && <div style={{ width: 70 }} />}
       {tabs.map((tab) => {
         const isActive = tab.id === activeTabId
-        const isHovered = tab.id === hoveredTab
         const isPendingClose = tab.id === pendingCloseTabId
         return (
           <div
@@ -817,8 +827,6 @@ function TitleTabBar({ tabs, environmentVersion, onShowEnvironment, activeTabId,
               e.preventDefault()
               setContextMenu({ tabId: tab.id, x: e.clientX, y: e.clientY })
             }}
-            onMouseEnter={() => setHoveredTab(tab.id)}
-            onMouseLeave={() => setHoveredTab(null)}
             title={shortenPath(tab.cwd)}
             style={{
               display: 'flex', alignItems: 'center', gap: 6, padding: '0 12px', fontSize: 12,
@@ -839,33 +847,21 @@ function TitleTabBar({ tabs, environmentVersion, onShowEnvironment, activeTabId,
                 {t('network.old')}
               </button>
             )}
-            {tabs.length > 1 && (
-              <span style={{ position: 'relative', display: 'inline-flex' }}>
-                <span
-                  onClick={(e) => { e.stopPropagation(); onClose(tab.id) }}
-                  style={{
-                    width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    borderRadius: 4, fontSize: 14, marginLeft: 2,
-                    opacity: (isHovered || isActive || isPendingClose) ? 0.7 : 0,
-                    background: isPendingClose ? 'var(--error)' : 'transparent',
-                    color: isPendingClose ? '#fff' : 'var(--text-muted)',
-                    transition: 'opacity 0.15s, background 0.15s, color 0.15s',
-                  }}
-                  onMouseEnter={(e) => { if (!isPendingClose) { e.currentTarget.style.opacity = '1'; e.currentTarget.style.background = 'var(--bg-active)' } }}
-                  onMouseLeave={(e) => { if (!isPendingClose) { e.currentTarget.style.opacity = (isHovered || isActive) ? '0.7' : '0'; e.currentTarget.style.background = 'transparent' } }}
-                >×</span>
-                {isPendingClose && (
-                  <span style={{
-                    position: 'absolute', top: -28, left: '50%', transform: 'translateX(-50%)',
-                    background: 'var(--bg-active)', color: 'var(--text-primary)',
-                    padding: '2px 8px', borderRadius: 4, fontSize: 11, whiteSpace: 'nowrap',
-                    animation: 'slideUp 0.15s ease-out',
-                  }}>
-                    {t('tab.pressAgainToClose')}
-                  </span>
-                )}
-              </span>
-            )}
+            <span style={{ position: 'relative', display: 'inline-flex' }}>
+              <button
+                type="button"
+                className="terminal-tab-close"
+                data-pending={isPendingClose}
+                aria-label={isPendingClose ? t('tab.pressAgainToClose') : t('tab.closeTab')}
+                title={t('tab.closeTab')}
+                onClick={event => { event.stopPropagation(); onClose(tab.id) }}
+              >×</button>
+              {isPendingClose && (
+                <span role="status" className="terminal-tab-close-hint">
+                  {t('tab.pressAgainToClose')}
+                </span>
+              )}
+            </span>
           </div>
         )
       })}

@@ -11,33 +11,35 @@ import { StringDecoder } from 'string_decoder'
  *   - malformed lines skipped (no throw — caller gets nothing returned for them)
  */
 export class StreamJsonParser {
-  private buf = ''
+  private parts: string[] = []
+  private bytes = 0
   private decoder = new StringDecoder('utf8')
 
+  constructor(private readonly maxLineBytes = 4 * 1024 * 1024) {}
+
   feed(chunk: Buffer | string): unknown[] {
-    this.buf += typeof chunk === 'string' ? chunk : this.decoder.write(chunk)
-    return this.drain()
-  }
-
-  /** Flush any incomplete multi-byte bytes left in the StringDecoder. Call once when the stream ends. */
-  end(): unknown[] {
-    this.buf += this.decoder.end()
-    return this.drain()
-  }
-
-  private drain(): unknown[] {
+    const text = typeof chunk === 'string' ? chunk : this.decoder.write(chunk)
     const out: unknown[] = []
-    let nl: number
-    while ((nl = this.buf.indexOf('\n')) >= 0) {
-      const line = this.buf.slice(0, nl).trim()
-      this.buf = this.buf.slice(nl + 1)
-      if (!line) continue
-      try {
-        out.push(JSON.parse(line))
-      } catch {
-        // skip malformed line — ChatManager can log at a higher layer if needed
+    let start = 0
+    while (start < text.length) {
+      const end = text.indexOf('\n', start)
+      const part = text.slice(start, end < 0 ? undefined : end)
+      this.bytes += Buffer.byteLength(part)
+      if (this.bytes > this.maxLineBytes) {
+        this.parts = []
+        throw new RangeError('output_too_large')
       }
+      if (part) this.parts.push(part)
+      if (end < 0) break
+      try { out.push(JSON.parse(this.parts.join(''))) } catch { /* skip malformed lines */ }
+      this.bytes = 0
+      this.parts = []
+      start = end + 1
     }
     return out
+  }
+
+  end(): unknown[] {
+    return this.feed(this.decoder.end() + '\n')
   }
 }

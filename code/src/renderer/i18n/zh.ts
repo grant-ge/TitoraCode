@@ -1,6 +1,16 @@
 import type { TranslationKey } from './en'
 
 export const zh: Record<TranslationKey, string> = {
+  'files.previous': '上一页',
+  'files.first': '第一页',
+  'files.next': '下一页',
+  'files.retry': '重新加载目录',
+  'preview.tooLarge': '文件超出预览上限',
+  'preview.truncated': '正在分段预览此文件',
+  'chat.newer': '更新的消息',
+  'chat.earlier': '加载更早的消息',
+  'chat.skipped': '已跳过超大历史记录。',
+  'history.partial': '录制不完整',
   'network.old': '旧环境',
   'network.oldHint': '此终端保留了启动时的语言和时区。建议新建终端使用当前网络环境。',
   'network.newHere': '在同一目录新建终端',

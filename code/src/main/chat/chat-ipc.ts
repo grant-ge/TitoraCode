@@ -1,9 +1,8 @@
 import { ipcMain, type BrowserWindow } from 'electron'
-import log from '../logger'
 import type { ChatManager } from './chat-manager'
 import type { ChatStore } from './chat-store'
 import { validateChatId, validateDirPath, validateText } from './validators'
-import { loadHistory } from './history-loader'
+import { loadHistoryPage } from './history-loader'
 
 export interface ChatIpcDeps {
   mainWindow: () => BrowserWindow | null
@@ -68,16 +67,11 @@ export function registerChatIPC(deps: ChatIpcDeps): void {
   })
 
   ipcMain.handle('chat:loadHistory', async (_event, args: unknown) => {
-    const a = args as { chatId?: unknown }
+    const a = args as { chatId?: unknown; before?: number }
     validateChatId(a?.chatId)
     const meta = store.get(a.chatId)
     if (!meta) throw new Error('invalid_chat_id')
-    try {
-      return await loadHistory(meta, claudeConfigDir)
-    } catch (err) {
-      log.warn('[chat] loadHistory failed:', err)
-      return []
-    }
+    return loadHistoryPage(meta, claudeConfigDir, a.before)
   })
 
   ipcMain.handle('chat:rename', async (_event, args: unknown) => {

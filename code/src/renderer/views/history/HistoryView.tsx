@@ -12,6 +12,7 @@ interface SessionMeta {
   createdAt: number
   closedAt?: number
   size: number
+  incomplete?: boolean
 }
 
 interface HistoryViewProps {
@@ -137,8 +138,14 @@ export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
     const ro = new ResizeObserver(() => safeFit(termContainerRef.current, fitAddon))
     ro.observe(termContainerRef.current)
 
-    return () => { ro.disconnect(); term.dispose() }
-  }, [])
+    return () => {
+      ro.disconnect()
+      term.dispose()
+      termRef.current = null
+      fitAddonRef.current = null
+      searchAddonRef.current = null
+    }
+  }, [selectedId])
 
   // React to theme changes
   useEffect(() => {
@@ -159,35 +166,37 @@ export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
     let cancelled = false
     setLoading(true)
 
-    window.api.session.read(selectedId).then((content) => {
-      if (cancelled || !content || !termRef.current) { setLoading(false); return }
-      termRef.current.clear()
-      termRef.current.reset()
-
-      const lines = content.split('\n').filter(Boolean)
-      let i = 0
-      const batchSize = 200
-      const writeBatch = () => {
-        if (cancelled) { setLoading(false); return }
-        const end = Math.min(i + batchSize, lines.length)
-        for (; i < end; i++) {
+    const term = termRef.current
+    const replay = async () => {
+      let offset = 0
+      let end: number | undefined
+      let partial = ''
+      let skipLongLine = false
+      const decoder = new TextDecoder()
+      do {
+        const page = await window.api.session.page(selectedId, offset, end)
+        if (cancelled || !page) break
+        end = page.end
+        offset += page.bytes.length
+        const lines = (partial + decoder.decode(page.bytes, { stream: offset < end })).split('\n')
+        partial = offset < end ? lines.pop()! : ''
+        let output = ''
+        for (const line of lines) {
+          if (skipLongLine) { skipLongLine = false; continue }
           try {
-            const entry = JSON.parse(lines[i]) as { d: string; s?: string }
-            if (entry.s !== 'input') termRef.current!.write(entry.d)
-          } catch { /* skip */ }
+            const entry = JSON.parse(line)
+            if (entry.s !== 'input' && typeof entry.d === 'string') output += entry.d
+          } catch { /* Skip incomplete records left by older versions. */ }
         }
-        if (i < lines.length) {
-          requestAnimationFrame(writeBatch)
-        } else {
-          setLoading(false)
-          requestAnimationFrame(() => safeFit(termContainerRef.current, fitAddonRef.current))
-          if (searchQuery && searchAddonRef.current) {
-            searchAddonRef.current.findNext(searchQuery)
-          }
-        }
+        if (partial.length > 1024 * 1024) { partial = ''; skipLongLine = true }
+        if (output) await new Promise<void>(resolve => term.write(output, resolve))
+      } while (!cancelled && offset < end)
+      if (!cancelled) {
+        safeFit(termContainerRef.current, fitAddonRef.current)
+        if (searchQuery) searchAddonRef.current?.findNext(searchQuery)
       }
-      writeBatch()
-    })
+    }
+    void replay().catch(error => console.warn('Unable to replay recording', error)).finally(() => { if (!cancelled) setLoading(false) })
 
     return () => { cancelled = true }
   }, [selectedId])
@@ -199,13 +208,15 @@ export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
       setSearchResults(null)
       return
     }
+    let current = true
     debounceRef.current = setTimeout(async () => {
       const results = await window.api.session.search(searchQuery)
+      if (!current) return
       const map = new Map<string, string[]>()
       for (const r of results) map.set(r.id, r.matches)
       setSearchResults(map)
     }, 300)
-    return () => { if (debounceRef.current) clearTimeout(debounceRef.current) }
+    return () => { current = false; if (debounceRef.current) clearTimeout(debounceRef.current) }
   }, [searchQuery])
 
   const handleDelete = useCallback(async (id: string, e: React.MouseEvent) => {
@@ -317,7 +328,7 @@ export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', paddingLeft: 19, fontSize: 10, color: 'var(--text-muted)' }}>
                       <span>{formatTime(s.createdAt)}</span>
                       {s.closedAt && <span>{formatDuration(s.createdAt, s.closedAt)}</span>}
-                      <span>{formatSize(s.size)}</span>
+                      <span>{formatSize(s.size)}{s.incomplete && ' · ' + t('history.partial')}</span>
                       {matchCount !== undefined && (
                         <span style={{
                           background: 'var(--accent-subtle)', color: 'var(--accent)',

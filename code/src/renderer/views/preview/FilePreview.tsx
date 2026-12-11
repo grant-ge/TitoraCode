@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef } from 'react'
-import { codeToHtml } from 'shiki'
 import { useSettingsStore, resolveTheme } from '../../stores/settings'
 import { useI18n } from '../../i18n'
 
@@ -26,6 +25,9 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
   const [content, setContent] = useState<string | null>(null)
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null)
   const [isBinary, setIsBinary] = useState(false)
+  const [pages, setPages] = useState([0])
+  const offset = pages[pages.length - 1]
+  const [next, setNext] = useState<number | null>(null)
   const [htmlContent, setHtmlContent] = useState<string>('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -45,62 +47,44 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
   const lang = EXT_TO_LANG[ext] || 'text'
 
   useEffect(() => {
+    let current = true
+    let url: string | undefined
     setLoading(true)
     setError(null)
+    setContent(null)
+    setNext(null)
     setHtmlContent('')
-
     setImageDataUrl(null)
     setIsBinary(false)
+    const request = crypto.randomUUID()
+    window.api.fs.preview(absolutePath, request, offset).then(result => {
+      if (!current) return
+      if (result.kind === 'image') {
+        url = URL.createObjectURL(new Blob([new Uint8Array(result.bytes)], { type: result.mime }))
+        setImageDataUrl(url)
+      } else if (result.kind === 'text') {
+        setContent(result.text)
+        setNext(result.next)
+      } else if (result.kind === 'binary') setIsBinary(true)
+      else setError(t(result.kind === 'tooLarge' ? 'preview.tooLarge' : 'preview.notFound'))
+    }).catch(() => {
+      if (current) setError(t('preview.notFound'))
+    }).finally(() => { if (current) setLoading(false) })
+    return () => {
+      current = false
+      window.api.fs.cancelPreview(request)
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [absolutePath, offset, t])
 
-    window.api.fs.readFile(absolutePath, IMAGE_EXTS.has(ext) ? 10 * 1024 * 1024 : undefined).then(async (raw) => {
-      if (raw === null) {
-        setError(t('preview.notFound'))
-        setLoading(false)
-        return
-      }
-
-      if (raw.startsWith('__IMAGE__:')) {
-        setImageDataUrl(raw.slice('__IMAGE__:'.length))
-        setLoading(false)
-        return
-      }
-
-      if (raw === '__BINARY__') {
-        setIsBinary(true)
-        setLoading(false)
-        return
-      }
-
-      setContent(raw)
-
-      try {
-        const isDark = resolveTheme(useSettingsStore.getState().theme) === 'dark'
-        const html = await codeToHtml(raw, {
-          lang: lang === 'text' ? 'text' : lang,
-          theme: isDark ? 'github-dark' : 'github-light',
-        })
-        setHtmlContent(html)
-      } catch {
-        // Fallback: plain text with line numbers
-        const lines = raw.split('\n')
-        const escaped = lines.map((l, i) =>
-          `<span style="color:var(--text-muted);user-select:none;display:inline-block;width:3em;text-align:right;margin-right:1em">${i + 1}</span>${escapeHtml(l)}`
-        ).join('\n')
-        setHtmlContent(`<pre style="margin:0;font-family:inherit">${escaped}</pre>`)
-      }
-      setLoading(false)
-    })
-  }, [absolutePath])
-
-  // Re-highlight when theme changes
   useEffect(() => {
-    if (!content) return
-    const isDark = resolveTheme(theme) === 'dark'
-    codeToHtml(content, {
-      lang: lang === 'text' ? 'text' : lang,
-      theme: isDark ? 'github-dark' : 'github-light',
-    }).then(setHtmlContent).catch(() => {})
-  }, [theme, content])
+    setHtmlContent('')
+    if (!content || lang === 'text' || content.length > 64 * 1024 || content.split('\n').some(line => line.length > 4096)) return
+    const worker = new Worker(new URL('./highlight.worker.ts', import.meta.url), { type: 'module' })
+    worker.onmessage = ({ data }) => setHtmlContent(data)
+    worker.postMessage({ content, lang, theme: resolveTheme(theme) === 'dark' ? 'github-dark' : 'github-light' })
+    return () => worker.terminate()
+  }, [content, lang, theme])
 
   // Escape to close
   useEffect(() => {
@@ -149,6 +133,11 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
         >×</span>
       </div>
 
+      {(next !== null || offset > 0) && <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 12px' }}>
+        <small role="status">{t('preview.truncated')}</small>
+        {offset > 0 && <button disabled={loading} onClick={() => setPages(p => p.slice(0, -1))}>{t('files.previous')}</button>}
+        {next !== null && <button disabled={loading} onClick={() => setPages(p => [...p, next])}>{t('files.next')}</button>}
+      </div>}
       {/* Content */}
       {loading ? (
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
@@ -207,6 +196,8 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
             </button>
           </div>
         </div>
+      ) : !htmlContent ? (
+        <pre style={{ flex: 1, overflow: 'auto', padding: 12 }}>{content}</pre>
       ) : (
         <div
           ref={contentRef}
@@ -260,8 +251,4 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
       </div>
     </div>
   )
-}
-
-function escapeHtml(str: string): string {
-  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }

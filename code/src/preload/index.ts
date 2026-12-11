@@ -1,3 +1,4 @@
+import type { Preview } from '../main/workspace-files'
 import type { NetworkEnvironment, NetworkProfile } from '../shared/network'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
@@ -66,11 +67,22 @@ const api = {
       ipcRenderer.send('pty:kill', { id }),
     killAll: () =>
       ipcRenderer.invoke('pty:killAll'),
-    onData: (callback: (event: { id: string; data: string }) => void) => {
-      const listener = (_: unknown, event: { id: string; data: string }) => callback(event)
-      ipcRenderer.on('pty:data', listener)
-      return () => ipcRenderer.removeListener('pty:data', listener)
+    sessions: () => ipcRenderer.invoke('pty:sessions') as Promise<Array<{
+      id: string; cwd: string; environmentVersion: number; exited: boolean
+    }>>,
+    subscribe: (id: string, token: string, callback: (data: string) => void) => {
+      const listener = (_: unknown, event: { token: string; data: string }) => {
+        if (event.token === token) callback(event.data)
+      }
+      const channel = 'pty:data:' + id
+      ipcRenderer.on(channel, listener)
+      ipcRenderer.send('pty:attach', id, token)
+      return () => {
+        ipcRenderer.removeListener(channel, listener)
+        ipcRenderer.send('pty:detach', id, token)
+      }
     },
+    consumed: (id: string, token: string, count: number) => ipcRenderer.send('pty:consumed', id, token, count),
     onExit: (callback: (event: { id: string; exitCode: number }) => void) => {
       const listener = (_: unknown, event: { id: string; exitCode: number }) => callback(event)
       ipcRenderer.on('pty:exit', listener)
@@ -211,7 +223,8 @@ const api = {
     list: () => ipcRenderer.invoke('session:list') as Promise<Array<{
       id: string; cwd: string; title: string; createdAt: number; closedAt?: number; size: number
     }>>,
-    read: (id: string) => ipcRenderer.invoke('session:read', id) as Promise<string | null>,
+    page: (id: string, offset: number, end?: number) =>
+      ipcRenderer.invoke('session:page', id, offset, end) as Promise<{ bytes: Uint8Array; end: number } | null>,
     delete: (id: string) => ipcRenderer.invoke('session:delete', id),
     search: (query: string) => ipcRenderer.invoke('session:search', query) as Promise<Array<{
       id: string; matches: string[]
@@ -224,8 +237,12 @@ const api = {
   fs: {
     isDirectory: (path: string) => ipcRenderer.invoke('fs:isDirectory', path) as Promise<boolean>,
     exists: (path: string) => ipcRenderer.invoke('fs:exists', path) as Promise<boolean>,
-    readFile: (path: string, maxSize?: number) => ipcRenderer.invoke('fs:readFile', path, maxSize) as Promise<string | null>,
-    listDir: (path: string) => ipcRenderer.invoke('fs:listDir', path) as Promise<{ name: string; path: string; isDirectory: boolean }[]>,
+    preview: (path: string, id: string, offset?: number) => ipcRenderer.invoke('fs:preview', path, id, offset) as Promise<Preview>,
+    cancelPreview: (id: string) => ipcRenderer.send('fs:cancelPreview', id),
+    directoryPage: (id: string, path?: string) => ipcRenderer.invoke('fs:directoryPage', id, path) as Promise<{
+      entries: { name: string; path: string; isDirectory: boolean }[]; more: boolean
+    }>,
+    closeDirectory: (id: string) => ipcRenderer.send('fs:closeDirectory', id),
   },
 
   git: {
@@ -293,8 +310,10 @@ const api = {
       ipcRenderer.invoke('chat:send', { chatId, text }) as Promise<{ requestId: string }>,
     cancel: (chatId: string) =>
       ipcRenderer.invoke('chat:cancel', { chatId }) as Promise<void>,
-    loadHistory: (chatId: string) =>
-      ipcRenderer.invoke('chat:loadHistory', { chatId }) as Promise<unknown[]>,
+    loadHistory: (chatId: string, before?: number) =>
+      ipcRenderer.invoke('chat:loadHistory', { chatId, before }) as Promise<{
+        events: import('../main/chat/chat-types').ChatEvent[]; before: number | null; skipped: boolean
+      }>,
     rename: (chatId: string, title: string) =>
       ipcRenderer.invoke('chat:rename', { chatId, title }) as Promise<void>,
     delete: (chatId: string, removeFiles = true) =>

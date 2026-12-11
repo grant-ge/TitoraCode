@@ -1,48 +1,19 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdirSync, writeFileSync, symlinkSync, rmSync, existsSync } from 'fs'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { mkdirSync, writeFileSync, symlinkSync, rmSync, mkdtempSync, realpathSync } from 'fs'
 import { join } from 'path'
-import { tmpdir, homedir } from 'os'
+import { homedir, tmpdir } from 'os'
 
-/**
- * Inline the core listDir logic (mirrors the IPC handler in index.ts)
- * so we can unit test it without Electron.
- */
-function listDir(dirPath: string, homeDir?: string): { name: string; path: string; isDirectory: boolean }[] {
-  const { resolve, normalize, join: pjoin, sep } = require('path') as typeof import('path')
-  const { realpathSync, readdirSync, existsSync: exists } = require('fs') as typeof import('fs')
+import { closeDirectory, directoryPage, readPreview } from '@main/workspace-files'
+import { randomUUID } from 'crypto'
 
-  if (typeof dirPath !== 'string') return []
-  const resolved = resolve(normalize(dirPath))
-  const home = homeDir ?? homedir()
-  const homePrefix = home + sep
-  if (!resolved.startsWith(homePrefix) && resolved !== home) return []
-
-  let real: string
-  try { real = realpathSync(resolved) } catch { return [] }
-  if (!real.startsWith(homePrefix) && real !== home) return []
-  if (!exists(real)) return []
-
-  const MAX_ENTRIES = 2000
-  const entries = readdirSync(real, { withFileTypes: true })
-  const result: { name: string; path: string; isDirectory: boolean }[] = []
-  for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue
-    result.push({
-      name: entry.name,
-      path: pjoin(resolved, entry.name),
-      isDirectory: entry.isDirectory(),
-    })
-    if (result.length >= MAX_ENTRIES) break
-  }
-  result.sort((a, b) => {
-    if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
-    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-  })
-  return result
+const TEST_ROOT = realpathSync(mkdtempSync(join(tmpdir(), 'titora-workspace-')))
+vi.mock('os', async importOriginal => ({
+  ...await importOriginal<typeof import('os')>(),
+  homedir: () => TEST_ROOT,
+}))
+async function listDir(path: string) {
+  return (await directoryPage(randomUUID(), path)).entries
 }
-
-// Create temp fixtures under $HOME so boundary check passes
-const TEST_ROOT = join(homedir(), '.inkess-test-fs-listdir-' + Date.now())
 
 describe('fs:listDir logic', () => {
   beforeAll(() => {
@@ -62,8 +33,8 @@ describe('fs:listDir logic', () => {
     rmSync(TEST_ROOT, { recursive: true, force: true })
   })
 
-  it('lists files and directories, dirs first, sorted alphabetically', () => {
-    const result = listDir(TEST_ROOT)
+  it('lists files and directories, dirs first, sorted alphabetically', async () => {
+    const result = await listDir(TEST_ROOT)
     const names = result.map(e => e.name)
     // .env and .git are dotfiles — should be filtered
     expect(names).not.toContain('.env')
@@ -81,8 +52,8 @@ describe('fs:listDir logic', () => {
     expect(names).toContain('README.md')
   })
 
-  it('lists subdirectory contents', () => {
-    const result = listDir(join(TEST_ROOT, 'src'))
+  it('lists subdirectory contents', async () => {
+    const result = await listDir(join(TEST_ROOT, 'src'))
     const names = result.map(e => e.name)
     expect(names).toContain('components')
     expect(names).toContain('index.ts')
@@ -92,64 +63,85 @@ describe('fs:listDir logic', () => {
     expect(result[0].isDirectory).toBe(true)
   })
 
-  it('returns correct path property', () => {
-    const result = listDir(TEST_ROOT)
+  it('returns correct path property', async () => {
+    const result = await listDir(TEST_ROOT)
     const src = result.find(e => e.name === 'src')!
     expect(src.path).toBe(join(TEST_ROOT, 'src'))
   })
 
-  it('blocks paths outside $HOME', () => {
-    const result = listDir('/etc')
-    expect(result).toEqual([])
+  it('blocks paths outside the home directory', async () => {
+    await expect(listDir(join(homedir(), '..'))).rejects.toThrow()
   })
 
-  it('blocks paths outside $HOME via custom homeDir', () => {
-    // Use a fake home that doesn't contain TEST_ROOT
-    const result = listDir(TEST_ROOT, '/nonexistent/fakehome')
-    expect(result).toEqual([])
+  it('rejects missing paths and invalid arguments', async () => {
+    await expect(listDir(join(TEST_ROOT, 'missing'))).rejects.toThrow()
+    await expect(listDir(null as any)).rejects.toThrow()
   })
 
-  it('returns empty array for non-existent directory', () => {
-    const result = listDir(join(TEST_ROOT, 'nope-does-not-exist'))
-    expect(result).toEqual([])
-  })
-
-  it('returns empty array for non-string input', () => {
-    expect(listDir(123 as any)).toEqual([])
-    expect(listDir(null as any)).toEqual([])
-    expect(listDir(undefined as any)).toEqual([])
-  })
-
-  it('handles symlink escape attempt', () => {
+  it('handles symlink escape attempt', async () => {
     const linkPath = join(TEST_ROOT, 'escape-link')
     try {
-      symlinkSync('/etc', linkPath)
+      symlinkSync(join(homedir(), '..'), linkPath, 'dir')
     } catch {
       // symlink creation may fail on some systems; skip
       return
     }
     // The link itself is under HOME, but it points to /etc
     // listDir should resolve symlink and block it
-    const result = listDir(linkPath)
-    expect(result).toEqual([])
+    await expect(listDir(linkPath)).rejects.toThrow()
     rmSync(linkPath)
   })
 
-  it('case-insensitive sort', () => {
+  it('case-insensitive sort', async () => {
     const subdir = join(TEST_ROOT, 'sort-test')
     mkdirSync(subdir, { recursive: true })
     writeFileSync(join(subdir, 'Alpha.ts'), '')
     writeFileSync(join(subdir, 'beta.ts'), '')
     writeFileSync(join(subdir, 'Charlie.ts'), '')
-    const result = listDir(subdir)
+    const result = await listDir(subdir)
     const names = result.map(e => e.name)
     expect(names).toEqual(['Alpha.ts', 'beta.ts', 'Charlie.ts'])
     rmSync(subdir, { recursive: true, force: true })
   })
 
-  it('dotfiles are hidden', () => {
-    const result = listDir(TEST_ROOT)
+  it('dotfiles are hidden', async () => {
+    const result = await listDir(TEST_ROOT)
     const dotfiles = result.filter(e => e.name.startsWith('.'))
     expect(dotfiles).toEqual([])
   })
+  it('pages large directories without repeating entries and releases cancelled cursors', async () => {
+    const dir = join(TEST_ROOT, 'large')
+    mkdirSync(dir)
+    for (let i = 0; i < 1280; i++) writeFileSync(join(dir, String(i)), '')
+    const id = randomUUID()
+    const first = await directoryPage(id, dir)
+    expect(first.more).toBe(true)
+    expect(first.entries).toHaveLength(500)
+    const second = await directoryPage(id)
+    const last = await directoryPage(id)
+    expect(last.more).toBe(false)
+    expect(new Set([...first.entries, ...second.entries, ...last.entries].map(e => e.name)).size).toBe(1280)
+    await expect(directoryPage(id)).rejects.toThrow()
+    await directoryPage(id, dir)
+    closeDirectory(id)
+    await expect(directoryPage(id)).rejects.toThrow()
+  })
+
+  it('limits text reads and checks image dimensions before decoding', async () => {
+    const path = join(TEST_ROOT, 'large.txt')
+    writeFileSync(path, 'x'.repeat(1024 * 1024 + 16))
+    const preview = await readPreview(path)
+    expect(preview.kind === 'text' && preview.next).toBe(16384)
+    const nextPage = await readPreview(path, undefined, 16384)
+    expect(nextPage.kind === 'text' && nextPage.next).toBe(32768)
+    const png = Buffer.alloc(24)
+    png.write('PNG', 1)
+    png.writeUInt32BE(65536, 16)
+    png.writeUInt32BE(65536, 20)
+    const image = join(TEST_ROOT, 'huge.png')
+    writeFileSync(image, png)
+    expect(await readPreview(image)).toEqual({ kind: 'tooLarge' })
+    expect(await readPreview(join(homedir(), '..'))).toEqual({ kind: 'unavailable' })
+  })
+
 })

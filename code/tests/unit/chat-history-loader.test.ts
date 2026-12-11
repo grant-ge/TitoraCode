@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { loadHistory, encodeCwd } from '../../src/main/chat/history-loader'
+import { loadHistory, loadHistoryPage, encodeCwd } from '../../src/main/chat/history-loader'
 import type { ChatMeta } from '../../src/main/chat/chat-types'
 
 function makeMeta(overrides: Partial<ChatMeta> = {}): ChatMeta {
@@ -70,6 +70,22 @@ describe('loadHistory', () => {
     expect(events.some((e) => e.kind === 'meta' && (e as any).sessionId === meta.claudeSessionId)).toBe(true)
     expect(events.some((e) => e.kind === 'text' && (e as any).delta === 'hi')).toBe(true)
     expect(events.some((e) => e.kind === 'tool_result')).toBe(true)
+  })
+
+  it('fetches complete pages backwards from a large history without splitting Unicode records', async () => {
+    const meta = makeMeta()
+    const dir = join(configDir, 'projects', encodeCwd(meta.cwd))
+    mkdirSync(dir, { recursive: true })
+    const texts = Array.from({ length: 96 }, (_, index) => index + '中'.repeat(1600))
+    writeJsonl(join(dir, meta.claudeSessionId + '.jsonl'), texts.map(content => ({ type: 'user', message: { content } })))
+    let cursor: number | undefined
+    let actual: string[] = []
+    do {
+      const page = await loadHistoryPage(meta, configDir, cursor)
+      actual = [...page.events.flatMap(event => event.kind === 'user_text' ? [event.text] : []), ...actual]
+      cursor = page.before ?? undefined
+    } while (cursor)
+    expect(actual).toEqual(texts)
   })
 
   it('skips malformed lines without throwing', async () => {

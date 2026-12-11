@@ -21,6 +21,10 @@ interface ChatState {
   activeChatId: string | null
   messages: Record<string, RenderMessage[]>
   inflight: Record<string, InflightState>
+  historyHead: Record<string, { events: ChatEvent[]; rows: number }>
+  historyBefore: Record<string, number | null>
+  historySkipped: Record<string, boolean>
+  loadEarlier: (id: string) => Promise<void>
 
   loadChatList: () => Promise<void>
   selectChat: (id: string) => Promise<void>
@@ -44,6 +48,7 @@ function uuid(): string {
 function errorMessageFor(code: string | undefined): string {
   switch (code) {
     case 'cancelled': return '✋ Cancelled.'
+    case 'output_too_large': return 'CLI output exceeded the maximum event size.'
     case 'timeout':   return '⏱ Response timed out. Try again.'
     case 'cli_missing': return '⚠️ CLI binary is not installed. Install it from the setup screen.'
     case 'codex_not_logged_in': return '🔐 Codex is not logged in. Open a terminal and run `codex login --device-auth`, then try again.'
@@ -89,6 +94,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
   activeChatId: null,
   messages: {},
   inflight: {},
+  historyHead: {},
+  historyBefore: {},
+  historySkipped: {},
 
   loadChatList: async () => {
     const chats = (await window.api.chat.list()) as ChatMeta[]
@@ -103,14 +111,29 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   selectChat: async (id) => {
     set({ activeChatId: id })
-    if (!get().messages[id]) {
-      const events = (await window.api.chat.loadHistory(id)) as ChatEvent[]
-      const rebuilt: RenderMessage[] = []
-      for (const ev of events) {
-        applyEventMutating(rebuilt, ev)
+    if (!get().messages[id]) await get().loadEarlier(id)
+  },
+
+  loadEarlier: async (id) => {
+    const before = get().historyBefore[id]
+    if (before === null) return
+    const page = await window.api.chat.loadHistory(id, before)
+    set(s => {
+      if (s.historyBefore[id] !== before || !s.chats.some(chat => chat.id === id)) return s
+      // A page can start halfway through a tool call. Rebuild that first turn
+      // with its preceding events while preserving newer and live messages.
+      const head = s.historyHead[id]
+      const events = [...page.events, ...(head?.events ?? [])].filter(e => e.kind !== 'meta' && e.kind !== 'usage')
+      const rebuilt = renderHistory(events)
+      const firstUser = events.findIndex(e => e.kind === 'user_text')
+      const prefix = page.before === null ? [] : events.slice(0, firstUser < 0 ? events.length : firstUser)
+      return {
+        messages: { ...s.messages, [id]: [...rebuilt, ...(s.messages[id] ?? []).slice(head?.rows ?? 0)] },
+        historyHead: { ...s.historyHead, [id]: { events: prefix, rows: prefix.length && rebuilt[0]?.role === 'assistant' ? 1 : 0 } },
+        historyBefore: { ...s.historyBefore, [id]: page.before },
+        historySkipped: { ...s.historySkipped, [id]: page.skipped || s.historySkipped[id] },
       }
-      set((s) => ({ messages: { ...s.messages, [id]: rebuilt } }))
-    }
+    })
   },
 
   send: async (chatId, text) => {
@@ -149,7 +172,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set((s) => {
       const { [id]: _removedMessages, ...restMessages } = s.messages
       const { [id]: _removedInflight, ...restInflight } = s.inflight
+      const { [id]: _head, ...historyHead } = s.historyHead
+      const { [id]: _cursor, ...historyBefore } = s.historyBefore
+      const { [id]: _skipped, ...historySkipped } = s.historySkipped
       return {
+        historyHead, historyBefore, historySkipped,
         activeChatId: s.activeChatId === id ? null : s.activeChatId,
         messages: restMessages,
         inflight: restInflight,
@@ -236,9 +263,34 @@ function applyEventCopying(messages: RenderMessage[], ev: ChatEvent): RenderMess
   }
 }
 
-/** Mutating variant for initial history replay (builds a fresh array). */
-function applyEventMutating(messages: RenderMessage[], ev: ChatEvent): void {
-  const updated = applyEventCopying(messages, ev)
-  messages.length = 0
-  messages.push(...updated)
+function renderHistory(events: ChatEvent[]): RenderMessage[] {
+  const messages: RenderMessage[] = []
+  const tools = new Map<string, Extract<RenderMessage['parts'][number], { kind: 'tool' }>>()
+  for (const event of events) {
+    if (event.kind === 'user_text') {
+      messages.push({ id: uuid(), role: 'user', parts: [{ kind: 'text', text: event.text }] })
+      continue
+    }
+    if (event.kind === 'tool_result') {
+      const tool = tools.get(event.toolUseId)
+      if (tool) { tool.result = event.content; tool.isError = event.isError }
+      continue
+    }
+    if (event.kind === 'meta' || event.kind === 'usage') continue
+    let row = messages[messages.length - 1]
+    if (!row || row.role !== 'assistant') {
+      row = { id: uuid(), role: 'assistant', parts: [] }
+      messages.push(row)
+    }
+    if (event.kind === 'tool_use') {
+      const tool = { kind: 'tool' as const, toolUseId: event.id, name: event.name, input: event.input }
+      tools.set(event.id, tool)
+      row.parts.push(tool)
+    } else {
+      const last = row.parts[row.parts.length - 1]
+      if (event.kind === 'text' && last?.kind === 'text') last.text += event.delta
+      else row.parts.push({ kind: event.kind, text: event.delta })
+    }
+  }
+  return messages
 }

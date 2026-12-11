@@ -5,9 +5,13 @@ dns.setDefaultResultOrder('ipv4first')
 import log from './logger'
 import { app, BrowserWindow, ipcMain, shell, dialog, Menu, session, nativeImage, clipboard, Notification, powerSaveBlocker } from 'electron'
 import { join, resolve, normalize, delimiter, sep } from 'path'
-import { existsSync, mkdirSync, statSync } from 'fs'
-import { execSync } from 'child_process'
+import { existsSync, mkdirSync } from 'fs'
+import { access, stat, writeFile } from 'fs/promises'
+import { promisify } from 'util'
+import { execFile } from 'child_process'
 import * as os from 'os'
+import { closeDirectories, closeDirectory, directoryPage, readPreview } from './workspace-files'
+import { OutputChannel } from './pty/output-channel'
 import { PtyManager } from './pty/pty-manager'
 import { buildCleanEnv, buildBasePath, DEFAULT_REGION_ENV } from './utils/clean-env'
 import { PtyOutputMonitor, type PtyActivityEvent } from './pty/pty-output-monitor'
@@ -61,6 +65,13 @@ if (MOCK_MODE) log.info('[startup] MOCK_MODE enabled — IPC handlers will retur
 
 let mainWindow: BrowserWindow | null = null
 const ptyManager = new PtyManager()
+const terminalSessions = new Map<string, {
+  channel: OutputChannel
+  cwd: string
+  environmentVersion: number
+  exited: boolean
+  exitCode?: number
+}>()
 const ptyMonitor = new PtyOutputMonitor()
 const cliManager = new CliManager('claude')
 const codexManager = new CliManager('codex')
@@ -103,10 +114,10 @@ function safeSend(channel: string, ...args: unknown[]): void {
 }
 
 /** Validate that a path is an existing directory (guards pty:create and git:getBranch) */
-function isValidDirectory(path: string): boolean {
+async function isValidDirectory(path: string): Promise<boolean> {
   try {
     const resolved = resolve(normalize(path))
-    return existsSync(resolved) && statSync(resolved).isDirectory()
+    return (await stat(resolved)).isDirectory()
   } catch {
     return false
   }
@@ -157,6 +168,23 @@ function createWindow(): void {
     log.error(`Renderer failed to load: ${errorCode} ${errorDescription} URL: ${validatedURL}`)
   })
 
+  const window = mainWindow
+  window.on('unresponsive', () => log.warn('Workspace unresponsive', window.webContents.getOSProcessId()))
+  window.webContents.on('render-process-gone', (_event, details) => {
+    log.error('Workspace renderer exited', details.reason, details.exitCode)
+    closeDirectories()
+    previewRequest?.abort.abort()
+    for (const { channel } of terminalSessions.values()) channel.detach()
+    if (_quitState !== 'idle' || window.isDestroyed() || details.reason === 'clean-exit') return
+    void dialog.showMessageBox(window, {
+      type: 'error', message: 'TitoraCode workspace closed unexpectedly.',
+      detail: 'Reload to reconnect to your terminals.', buttons: ['Reload', 'Close'], cancelId: 1,
+    }).then(({ response }) => {
+      if (window.isDestroyed()) return
+      if (response === 0) window.reload()
+      else window.close()
+    })
+  })
   mainWindow.webContents.on('did-finish-load', () => {
     log.info('Renderer finished loading')
   })
@@ -612,11 +640,11 @@ function terminalRegionEnvironment(): Record<string, string> {
 
 ipcMain.handle('pty:cwd', async (_event, id: string) => {
   const cwd = await ptyManager.currentDirectory(id)
-  return cwd && isValidDirectory(cwd) ? cwd : null
+  return cwd && await isValidDirectory(cwd) ? cwd : null
 })
 
 // IPC: PTY — supports launching claude directly
-ipcMain.handle('pty:create', (_event, options: {
+ipcMain.handle('pty:create', async (_event, options: {
   cwd: string
   env?: Record<string, string>
   launchClaude?: boolean
@@ -624,10 +652,12 @@ ipcMain.handle('pty:create', (_event, options: {
   try {
     log.info(`[pty:create] cwd=${options.cwd} launchClaude=${options.launchClaude}`)
     // Validate cwd exists and is a directory
-    if (!isValidDirectory(options.cwd)) {
+    if (!await isValidDirectory(options.cwd)) {
       log.error(`[pty:create] invalid cwd: ${options.cwd}`)
       return { error: `Directory does not exist: ${options.cwd}` }
     }
+
+    if (_quitState !== 'idle' || _event.sender.isDestroyed()) return { error: 'Workspace closed' }
 
     let command: string | undefined
     let args: string[] = []
@@ -700,19 +730,30 @@ ipcMain.handle('pty:create', (_event, options: {
     })
 
     const id = ptyManager.create(options.cwd, ptyEnv, command, args)
+    const channel = new OutputChannel(
+      (token, data) => safeSend('pty:data:' + id, { token, data }),
+      () => ptyManager.setPaused(id, true),
+      () => ptyManager.setPaused(id, false),
+    )
+    const terminal = { exitCode: undefined as number | undefined, channel, cwd: options.cwd, environmentVersion: network.state.version, exited: false }
+    terminalSessions.set(id, terminal)
     ptyMonitor.watch(id)
     const title = options.cwd.replace(/\\/g, '/').split('/').pop() || 'terminal'
     sessionRecorder.startSession(id, options.cwd, title)
     statsCollector.sessionStart(id, options.cwd)
     statsCollector.logEvent('tab:create', options.cwd)
     ptyManager.onData(id, (data) => {
-      safeSend('pty:data', { id, data })
+      channel.push(data)
       ptyMonitor.feed(id, data)
       sessionRecorder.recordData(id, data)
     })
     ptyManager.onExit(id, (exitCode) => {
+      terminal.exited = true
+      terminal.exitCode = exitCode
+      channel.flush()
       safeSend('pty:exit', { id, exitCode })
       ptyMonitor.unwatch(id)
+      updateSleepBlocker()
       sessionRecorder.closeSession(id)
     })
     analytics.track('tab_create')
@@ -722,6 +763,18 @@ ipcMain.handle('pty:create', (_event, options: {
     return { error: (err as Error).message }
   }
 })
+
+ipcMain.handle('pty:sessions', () => Array.from(terminalSessions, ([id, { cwd, environmentVersion, exited }]) => ({
+  id, cwd, environmentVersion, exited,
+})))
+ipcMain.on('pty:attach', (_event, id, token) => {
+  const terminal = terminalSessions.get(id)
+  if (!terminal || typeof token !== 'string') return
+  terminal.channel.attach(token)
+  if (terminal.exited) safeSend('pty:exit', { id, exitCode: terminal.exitCode })
+})
+ipcMain.on('pty:detach', (_event, id, token) => terminalSessions.get(id)?.channel.detach(token))
+ipcMain.on('pty:consumed', (_event, id, token, count) => terminalSessions.get(id)?.channel.acknowledge(token, count))
 
 ipcMain.on('pty:write', (_event, payload) => {
   if (!payload || typeof payload.id !== 'string' || typeof payload.data !== 'string') return
@@ -738,14 +791,22 @@ ipcMain.on('pty:kill', (_event, payload: unknown) => {
   const { id } = (payload || {}) as { id?: string }
   if (typeof id !== 'string') return
   ptyManager.kill(id)
+  terminalSessions.get(id)?.channel.detach()
+  terminalSessions.delete(id)
   statsCollector.sessionClose(id)
   statsCollector.logEvent('tab:close', id)
   analytics.track('tab_close')
 })
 
 ipcMain.handle('pty:killAll', () => {
-  ptyManager.killAll()
+  closeAllTerminals()
 })
+
+function closeAllTerminals() {
+  ptyManager.killAll()
+  for (const { channel } of terminalSessions.values()) channel.detach()
+  terminalSessions.clear()
+}
 
 // IPC: Shell actions
 ipcMain.handle('shell:openExternal', (_event, url: string) => {
@@ -797,7 +858,7 @@ ipcMain.handle('stats:clear', () => { statsCollector.clearAll(); return { succes
 
 // IPC: Session history
 ipcMain.handle('session:list', () => sessionRecorder.listSessions())
-ipcMain.handle('session:read', (_event, id: string) => sessionRecorder.readSession(id))
+ipcMain.handle('session:page', (_event, id: string, offset: number, end?: number) => sessionRecorder.readPage(id, offset, end))
 ipcMain.handle('session:delete', (_event, id: string) => sessionRecorder.deleteSession(id))
 ipcMain.handle('session:search', (_event, query: string) => sessionRecorder.searchSessions(query))
 ipcMain.handle('session:clearAll', () => sessionRecorder.clearAll())
@@ -811,94 +872,30 @@ ipcMain.handle('fs:isDirectory', (_event, path: string) => {
   return isValidDirectory(path)
 })
 
-ipcMain.handle('fs:exists', (_event, path: string) => {
+ipcMain.handle('fs:exists', async (_event, path: string) => {
   if (typeof path !== 'string') return false
   try {
     const resolved = resolve(normalize(path))
     const home = os.homedir()
     if (!resolved.startsWith(home + sep) && resolved !== home) return false
-    return existsSync(resolved)
+    await access(resolved)
+    return true
   } catch { return false }
 })
 
-ipcMain.handle('fs:readFile', (_event, filePath: string, maxSize?: number) => {
-  try {
-    const resolved = resolve(normalize(filePath))
-    if (!existsSync(resolved)) return null
-    // Resolve symlinks for security boundary check
-    const { realpathSync } = require('fs') as typeof import('fs')
-    const real = realpathSync(resolved)
-    const home = os.homedir()
-    const homePrefix = home + sep
-    if (!real.startsWith(homePrefix) && real !== home) {
-      log.warn(`fs:readFile blocked path outside home: ${real}`)
-      return null
-    }
-    const stat = statSync(real)
-    if (stat.isDirectory()) return null
-    const limit = maxSize || 1024 * 1024
-    if (stat.size > limit) return null
-    const { readFileSync } = require('fs') as typeof import('fs')
-    const extLower = real.split('.').pop()?.toLowerCase() || ''
-    const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'svg'])
-    const BINARY_EXTS = new Set(['docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'pdf', 'zip', 'tar', 'gz', 'rar', '7z', 'dmg', 'exe', 'dll', 'so', 'dylib', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'mp3', 'mp4', 'wav', 'avi', 'mov', 'mkv'])
-    if (IMAGE_EXTS.has(extLower)) {
-      const mime = extLower === 'svg' ? 'image/svg+xml'
-        : extLower === 'png' ? 'image/png'
-        : extLower === 'gif' ? 'image/gif'
-        : extLower === 'webp' ? 'image/webp'
-        : extLower === 'bmp' ? 'image/bmp'
-        : extLower === 'ico' ? 'image/x-icon'
-        : 'image/jpeg'
-      const b64 = readFileSync(real).toString('base64')
-      return `__IMAGE__:data:${mime};base64,${b64}`
-    }
-    if (BINARY_EXTS.has(extLower)) {
-      return '__BINARY__'
-    }
-    return readFileSync(real, 'utf-8')
-  } catch {
-    return null
-  }
+let previewRequest: { id: string; abort: AbortController } | undefined
+ipcMain.handle('fs:preview', async (_event, path: string, id: string, offset?: number) => {
+  previewRequest?.abort.abort()
+  const request = { id, abort: new AbortController() }
+  previewRequest = request
+  try { return await readPreview(path, request.abort.signal, offset) }
+  finally { if (previewRequest === request) previewRequest = undefined }
 })
-
-ipcMain.handle('fs:listDir', (_event, dirPath: string) => {
-  try {
-    if (typeof dirPath !== 'string') return []
-    const resolved = resolve(normalize(dirPath))
-    const home = os.homedir()
-    const homePrefix = home + sep
-    if (!resolved.startsWith(homePrefix) && resolved !== home) return []
-    // Resolve symlinks to prevent symlink escape
-    const { realpathSync, readdirSync } = require('fs') as typeof import('fs')
-    let real: string
-    try { real = realpathSync(resolved) } catch { return [] }
-    if (!real.startsWith(homePrefix) && real !== home) {
-      log.warn(`fs:listDir blocked path outside home: ${real}`)
-      return []
-    }
-    if (!existsSync(real)) return []
-    const MAX_ENTRIES = 2000
-    const entries = readdirSync(real, { withFileTypes: true })
-    const result: { name: string; path: string; isDirectory: boolean }[] = []
-    for (const entry of entries) {
-      if (entry.name.startsWith('.')) continue
-      result.push({
-        name: entry.name,
-        path: join(resolved, entry.name),
-        isDirectory: entry.isDirectory(),
-      })
-      if (result.length >= MAX_ENTRIES) break
-    }
-    result.sort((a, b) => {
-      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
-      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
-    })
-    return result
-  } catch {
-    return []
-  }
+ipcMain.on('fs:cancelPreview', (_event, id: string) => {
+  if (previewRequest?.id === id) previewRequest.abort.abort()
 })
+ipcMain.handle('fs:directoryPage', (_event, id: string, path?: string) => directoryPage(id, path))
+ipcMain.on('fs:closeDirectory', (_event, id: string) => closeDirectory(id))
 
 // IPC: Renderer error reporting
 ipcMain.on('log:error', (_event, { message, stack }: { message: string; stack?: string }) => {
@@ -930,8 +927,7 @@ ipcMain.handle('clipboard:saveImage', async (_event, buffer: ArrayBuffer) => {
   const ts = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`
   const filename = `paste-${ts}.png`
   const filepath = join(tmpDir, filename)
-  const { writeFileSync } = require('fs') as typeof import('fs')
-  writeFileSync(filepath, Buffer.from(buffer))
+  await writeFile(filepath, Buffer.from(buffer))
   return filepath
 })
 
@@ -942,8 +938,7 @@ ipcMain.handle('clipboard:getImageSize', async (_event, filepath: string) => {
     if (!resolved.startsWith(expectedDir + sep)) {
       return { size: 0 }
     }
-    const { statSync: fsStat } = require('fs') as typeof import('fs')
-    return { size: fsStat(resolved).size }
+    return { size: (await stat(resolved)).size }
   } catch {
     return { size: 0 }
   }
@@ -1032,19 +1027,20 @@ ptyMonitor.on('activity', (event: PtyActivityEvent) => {
     safeSend('notification:shouldShow', event)
   }
 
-  if (event.type === 'streaming') {
-    if (sleepBlockerId === null && sleepInhibitorEnabled) {
-      sleepBlockerId = powerSaveBlocker.start('prevent-app-suspension')
-      safeSend('power:sleepInhibitChange', true)
-    }
-  } else if (event.type === 'task-complete' || event.type === 'prompt-idle') {
-    if (sleepBlockerId !== null && !ptyMonitor.isAnyStreaming()) {
-      powerSaveBlocker.stop(sleepBlockerId)
-      sleepBlockerId = null
-      safeSend('power:sleepInhibitChange', false)
-    }
-  }
+  updateSleepBlocker()
 })
+
+function updateSleepBlocker() {
+  const active = sleepInhibitorEnabled && ptyMonitor.isAnyStreaming()
+  if (active && sleepBlockerId === null) {
+    sleepBlockerId = powerSaveBlocker.start('prevent-app-suspension')
+    safeSend('power:sleepInhibitChange', true)
+  } else if (!active && sleepBlockerId !== null) {
+    powerSaveBlocker.stop(sleepBlockerId)
+    sleepBlockerId = null
+    safeSend('power:sleepInhibitChange', false)
+  }
+}
 
 ipcMain.handle('notification:show', (_event, { title, body }: { title: string; body: string }) => {
   if (Notification.isSupported()) {
@@ -1056,24 +1052,20 @@ ipcMain.handle('app:isFocused', () => isWindowFocused)
 
 ipcMain.on('power:setSleepInhibitorEnabled', (_event, enabled: boolean) => {
   sleepInhibitorEnabled = enabled
-  if (!enabled && sleepBlockerId !== null) {
-    powerSaveBlocker.stop(sleepBlockerId)
-    sleepBlockerId = null
-    safeSend('power:sleepInhibitChange', false)
-  }
+  updateSleepBlocker()
 })
 
 // IPC: Git branch
-ipcMain.handle('git:getBranch', async (_event, cwd: string) => {
-  try {
-    if (!isValidDirectory(cwd)) return null
-    const toolsEnv = toolsManager.getEnvPatch()
-    const env = { ...process.env, ...toolsEnv }
-    const branch = execSync('git rev-parse --abbrev-ref HEAD', { cwd, encoding: 'utf-8', timeout: 3000, env }).trim()
-    return branch || null
-  } catch {
-    return null
-  }
+const branchLookups = new Map<string, Promise<string | null>>()
+ipcMain.handle('git:getBranch', (_event, cwd: string) => {
+  if (typeof cwd !== 'string' || !cwd) return null
+  const existing = branchLookups.get(cwd)
+  if (existing) return existing
+  const task = promisify(execFile)('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+    cwd, timeout: 3000, windowsHide: true, env: { ...process.env, ...toolsManager.getEnvPatch() },
+  }).then(({ stdout }) => stdout.trim() || null).catch(() => null).finally(() => branchLookups.delete(cwd))
+  branchLookups.set(cwd, task)
+  return task
 })
 
 /**
@@ -1145,6 +1137,9 @@ async function initChatMode(): Promise<void> {
 }
 
 // App lifecycle
+app.on('child-process-gone', (_event, details) => {
+  if (details.reason !== 'clean-exit') log.warn('Electron child exited', details.type, details.reason, details.exitCode)
+})
 app.whenReady().then(async () => {
   // CSP — apply in both dev and production
   // Dev mode is slightly looser (allows localhost connections for HMR)
@@ -1160,7 +1155,7 @@ app.whenReady().then(async () => {
         ...details.responseHeaders,
         'Content-Security-Policy': [
           `default-src 'self'; ${scriptSrc}; style-src 'self' 'unsafe-inline'; ` +
-          `${connectSrc}; font-src 'self'; img-src 'self' data:;`
+          `${connectSrc}; font-src 'self'; img-src 'self' data: blob:;`
         ]
       }
     })
@@ -1257,15 +1252,16 @@ async function doQuitWork(): Promise<void> {
   // Chat cleanup — synchronous enough to run first (just kills children,
   // waits <3s for SIGKILL grace). Removes IPC handlers so a second Cmd+Q
   // doesn't trigger stale paths.
+  const chatsClosed = chatManager?.cancelAll()
   try {
-    chatManager?.cancelAll()
     unregisterChatIPC()
     log.info('[before-quit] chat cleanup complete')
   } catch (err) {
     log.warn('[before-quit] chat cleanup failed:', err)
   }
 
-  const work = (async () => {
+  closeAllTerminals()
+  const work = Promise.all([chatsClosed, sessionRecorder.drain(), (async () => {
     try {
       singBoxManager.closeHelperSubscription()
       if (network.state.phase !== 'off' || singBoxManager.getInfo().tunRunning) await network.stop()
@@ -1273,16 +1269,21 @@ async function doQuitWork(): Promise<void> {
     } catch (err) {
       log.error('[before-quit] Failed to stop tunnel:', err)
     }
-  })()
+  })()])
 
+  let timeout: NodeJS.Timeout | undefined
   const hardTimeout = new Promise<void>((resolve) => {
-    setTimeout(() => {
+    timeout = setTimeout(() => {
       log.error(`[before-quit] doQuitWork hard timeout (${QUIT_WORK_HARD_TIMEOUT_MS}ms) — aborting`)
       resolve()
     }, QUIT_WORK_HARD_TIMEOUT_MS)
   })
 
-  await Promise.race([work, hardTimeout])
+  try {
+    await Promise.race([work, hardTimeout])
+  } finally {
+    clearTimeout(timeout)
+  }
   log.info('[before-quit] doQuitWork finished')
 }
 
@@ -1310,6 +1311,12 @@ app.on('before-quit', (event) => {
     .finally(() => {
       _quitState = 'done'
       log.info('[before-quit] transitioning to done — calling app.quit()')
+      setTimeout(() => {
+        if (BrowserWindow.getAllWindows().length === 0) {
+          log.warn('Quit cleanup finished and all windows closed; ending remaining event loop')
+          app.exit(0)
+        }
+      }, 5000).unref()
       app.quit()
     })
 })
@@ -1326,21 +1333,19 @@ app.on('will-quit', () => {
 for (const sig of ['SIGTERM', 'SIGINT'] as const) {
   process.on(sig, () => {
     log.info(`[${sig}] received — cleaning up tunnel`)
-    network.stop()
-      .catch(() => { /* best effort */ })
-      .finally(() => process.exit(0))
+    app.quit()
   })
 }
 
 app.on('window-all-closed', async () => {
   log.info('[window-all-closed] fired')
+  closeDirectories()
   // Close all browser windows
   closeAllBrowserWindows()
   browserInterceptor.stop()
   statsCollector.logEvent('app:quit')
   statsCollector.dispose()
-  ptyManager.killAll()
-  ptyMonitor.dispose()
+  closeAllTerminals()
   analytics.flushSync()
   errorReporter.flushSync()
   if (sleepBlockerId !== null) {
