@@ -1,0 +1,38 @@
+name: Verify published macOS 1.4.14
+on:
+  push:
+    branches: [qa/macos-1414-gatekeeper]
+permissions:
+  contents: read
+jobs:
+  gatekeeper:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - name: Download and open signed disk image
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o release.dmg https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.14/TitoraCode-1.4.14-arm64.dmg
+          echo '97378522394fba524d272c174201b9d4f76afb5a17e6cddd78a37cb887aa3d96  release.dmg' | shasum -a 256 -c -
+          xcrun stapler validate release.dmg
+          spctl --assess --type open --context context:primary-signature -vv release.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/image" release.dmg
+          ditto "$RUNNER_TEMP/image/TitoraCode.app" /Applications/TitoraCode.app
+          xattr -w com.apple.quarantine "0083;$(date +%s);Safari;$(uuidgen)" /Applications/TitoraCode.app
+      - name: Assess the installed application
+        run: |
+          codesign --verify --deep --strict --verbose=2 /Applications/TitoraCode.app
+          spctl --assess --type execute -vv /Applications/TitoraCode.app
+      - name: Launch using Launch Services
+        if: always()
+        run: |
+          open -na /Applications/TitoraCode.app --args "--user-data-dir=$RUNNER_TEMP/test-profile"
+          for i in {1..25}; do
+            if pgrep -f '^/Applications/TitoraCode.app/.*/TitoraCode Helper \(Renderer\)' && test -d "$RUNNER_TEMP/test-profile/Local Storage"; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Read Gatekeeper diagnostics
+        if: failure()
+        run: |
+          /usr/bin/log show --last 5m --info --style compact --predicate 'process == "syspolicyd" OR process == "amfid" OR process == "taskgated-helper"' | tail -200
