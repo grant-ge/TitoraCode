@@ -98,3 +98,53 @@
   .network-field-pair { grid-template-columns: minmax(0,1fr); }
   .settings-heading, .network-footer, .settings-scroll, .network-fields { padding-inline: 14px; }
 }
+
+.network-views { display: flex; gap: 6px; padding: 14px 24px 0; }
+.network-views button {
+  font-weight: 500;
+  font-size: 13px;
+  padding: 6px 12px;
+  cursor: pointer;
+  border-radius: 6px;
+  color: var(--text-secondary);
+}
+.network-views button:hover { background: var(--bg-hover); }
+.network-views button[aria-pressed=true] { background: var(--bg-active); color: var(--text-primary); }
+.network-detection {
+  padding: 12px 14px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.detection-consent { display: flex; flex-wrap: wrap; gap: 9px; }
+.detection-consent span { flex-basis: 100%; }
+.detection-consent button:first-of-type { background: var(--button-fill); color: var(--button-ink); }
+.detection-heading, .zone-editor { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.detection-heading strong { font-size: 13px; }
+.detection-summary dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  margin: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+.detection-summary dt, .detection-summary p, .network-detection .detection-disable { color: var(--text-secondary); }
+.detection-summary dd { text-align: right; overflow-wrap: anywhere; }
+.detection-summary p { margin-block: 6px; }
+.detection-summary .detection-warning { color: color-mix(in srgb, var(--warning) 54%, var(--text-primary)); }
+.detection-summary dd span { white-space: nowrap; }
+.network-detection [role=alert] { color: var(--error-text); }
+.detection-summary button, .zone-editor button, .detection-disable {
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.detection-summary button:disabled, .zone-editor button:disabled { opacity: 0.5; cursor: default; }
+.detection-options { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 12px 0; padding-top: 10px; border-top: 1px solid var(--border); }
+.detection-options label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.detection-options input { accent-color: var(--accent); }
+.zone-editor input { min-width: 0; min-height: 30px; background: var(--bg-primary); }
+.detection-disable { margin-top: 10px; }

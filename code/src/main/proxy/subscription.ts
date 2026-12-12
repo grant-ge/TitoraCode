@@ -380,7 +380,7 @@ function parseInlineYaml(str: string): Record<string, string> {
 }
 
 /** Fetch and parse a subscription URL */
-export async function fetchSubscription(url: string, timeout = 15000): Promise<ProxyNode[]> {
+export async function fetchSubscription(url: string, timeout = 15000, signal?: AbortSignal): Promise<ProxyNode[]> {
   log.info(`[subscription] fetching — timeout=${timeout}ms`)
 
   try {
@@ -388,7 +388,7 @@ export async function fetchSubscription(url: string, timeout = 15000): Promise<P
       headers: {
         'User-Agent': 'ClashForWindows/0.20.39',  // Common UA for subscriptions
       },
-      timeoutMs: timeout,
+      timeoutMs: timeout, signal,
       maxBuffer: 2 * 1024 * 1024 + 4096,
     })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)

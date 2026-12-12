@@ -43,6 +43,55 @@ describe('terminal network environments', () => {
     expect(ops.stop).toHaveBeenCalledOnce()
   })
 
+  it('keeps the working route and saved settings if preparation fails or is cancelled', async () => {
+    const { network, ops } = fixture()
+    await network.connect(japan)
+    const before = network.state
+    const commit = vi.fn()
+    const candidate = { ...japan, region: 'sg' }
+    ops.connect.mockRejectedValueOnce(new Error('HTTP 503'))
+    await expect(network.connect(candidate, true, commit)).rejects.toThrow('503')
+    expect(network.state).toEqual(before)
+    let finish!: (value: typeof route) => void
+    ops.connect.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const switching = network.connect(candidate, true, commit)
+    expect(network.state.stage).toBe('preparing')
+    const cancelling = network.cancel()
+    finish({ ...route, region: 'sg' })
+    await Promise.all([switching, cancelling])
+    expect(network.state).toEqual(before)
+    expect(commit).not.toHaveBeenCalled()
+    expect(ops.stop).not.toHaveBeenCalled()
+  })
+
+  it('cleans up a cancelled switch after the previous tunnel was torn down', async () => {
+    const stop = vi.fn(async () => {})
+    const network = new NetworkController({
+      stop, changed: vi.fn(),
+      async connect(profile, signal, progress) {
+        if (profile.region === 'jp') return route
+        progress('switching')
+        progress('verifying')
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+      },
+    })
+    await network.connect(japan)
+    const switching = network.connect({ ...japan, region: 'sg' }, true)
+    expect(network.state.stage).toBe('verifying')
+    await network.cancel()
+    await switching
+    expect(stop).toHaveBeenCalledOnce()
+    expect(network.state).toMatchObject({ phase: 'off', enabled: false, version: 2 })
+  })
+
+  it('never publishes a new working route when saving it fails', async () => {
+    const { network, ops } = fixture()
+    await expect(network.connect(japan, true, () => { throw new Error('Disk full') })).rejects.toThrow('Disk full')
+    expect(ops.stop).toHaveBeenCalledOnce()
+    expect(network.state).toMatchObject({ phase: 'error', enabled: false })
+    expect(ops.changed.mock.calls.flat()).not.toContainEqual(expect.objectContaining({ phase: 'on' }))
+  })
+
   it('coalesces retries and prevents late verification from reactivating a stopped tunnel', async () => {
     const { ops, network } = fixture()
     let finish!: (value: typeof route) => void

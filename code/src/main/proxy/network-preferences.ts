@@ -1,3 +1,5 @@
+import type { DetectionSettings } from '../../shared/detection'
+import { validateDetection } from './environment-resolver'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { randomUUID } from 'crypto'
 import { isIP } from 'net'
@@ -5,6 +7,8 @@ import { decrypt, encrypt } from '../utils/crypto'
 import { REGION_ENV, type NetworkProfile } from '../../shared/network'
 
 export interface NetworkPreferences {
+  detection?: DetectionSettings
+  lastGood?: NetworkProfile
   enabled: boolean
   profile: NetworkProfile | null
 }
@@ -33,7 +37,13 @@ export function readNetworkPreferences(path: string): NetworkPreferences {
   if (!decoded) throw new Error('Cannot read saved network settings')
   const saved = JSON.parse(decoded) as NetworkPreferences
   if (typeof saved?.enabled !== 'boolean') throw new Error('Invalid saved network settings')
-  return { enabled: saved.enabled, profile: saved.profile ? validateNetworkProfile(saved.profile) : null }
+  const profile = saved.profile ? validateNetworkProfile(saved.profile) : null
+  const prefs: NetworkPreferences = { enabled: saved.enabled, profile }
+  if (saved.lastGood) prefs.lastGood = validateNetworkProfile(saved.lastGood)
+  if (saved.detection) {
+    try { prefs.detection = validateDetection(saved.detection) } catch { /* require fresh consent */ }
+  }
+  return prefs
 }
 
 export function saveNetworkPreferences(path: string, value: NetworkPreferences): void {

@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { join } from 'path'
 import { existsSync, mkdirSync, writeFileSync, unlinkSync, chmodSync, readFileSync } from 'fs'
-import { execSync, execFile, spawn, type ChildProcess } from 'child_process'
+import { exec, execFile, spawn, type ChildProcess } from 'child_process'
 import { promisify } from 'util'
 import * as os from 'os'
 import * as https from 'https'
@@ -17,6 +17,7 @@ import { fetchWithTimeout } from '../utils/fetch'
 import { HelperClient, type HelperEvent } from './helper-client'
 import { HelperInstaller } from './helper-installer'
 
+const execAsync = promisify(exec)
 const execFileAsync = promisify(execFile)
 
 // ---------------------------------------------------------------------------
@@ -63,7 +64,7 @@ export interface TunStatusUpdate {
   actualIp: string | null
   expectedIp: string | null
   error: string | null
-  lastTestAt: number
+  lastTestAt: number | null
 }
 
 export class SingBoxManager {
@@ -82,6 +83,8 @@ export class SingBoxManager {
   private _onInterfaceAlert: ((newInterfaces: string[]) => void) | null = null
   private _baselineTimer: ReturnType<typeof setTimeout> | null = null
   private _statusListeners: Array<(update: TunStatusUpdate) => void> = []
+  private measuredAt: number | null = null
+  private probeGeneration = 0
   private _lastActualIp: string | null = null
   /** Wall-clock time (ms) of the last successful connectivity probe OR the last
    *  observed sing-box outbound success. Used to suppress restart-thrashing when
@@ -159,7 +162,7 @@ export class SingBoxManager {
       actualIp: this._lastActualIp,
       expectedIp,
       error: error ?? this._lastError,
-      lastTestAt: Date.now(),
+      lastTestAt: this._latencyMs == null ? null : this.measuredAt,
     }
     log.info(`[sing-box] emitStatus → running=${update.tunRunning}, latency=${update.latencyMs}ms, actualIp=${update.actualIp}, error=${update.error ? update.error.slice(0, 80) : 'none'} (${this._statusListeners.length} listeners)`)
     for (const listener of this._statusListeners) {
@@ -204,18 +207,14 @@ export class SingBoxManager {
 
   // --- Process lifecycle helpers ---
 
-  /** Check if a process is alive. Uses `ps` on macOS (root process = EPERM from kill). */
+  /** Signal 0 checks existence without sending a signal. Root-owned processes may return EPERM. */
   private isProcessAlive(pid: number): boolean {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false
     try {
-      if (os.platform() === 'darwin' || os.platform() === 'linux') {
-        execSync(`ps -p ${pid} -o pid=`, { timeout: 2000, stdio: 'pipe' })
-        return true
-      }
-      // Windows: check via tasklist
-      const out = execSync(`tasklist /FI "PID eq ${pid}" /NH`, { timeout: 2000, encoding: 'utf-8' })
-      return out.includes(String(pid))
-    } catch {
-      return false
+      process.kill(pid, 0)
+      return true
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'EPERM'
     }
   }
 
@@ -234,22 +233,22 @@ export class SingBoxManager {
    *  - Windows with sudo: UAC via PowerShell
    *  Note: the helper path in _stopImpl bypasses this method entirely.
    */
-  private killProcess(pid: number, signal: 'TERM' | 'KILL', sudo = true): void {
+  private async killProcess(pid: number, signal: 'TERM' | 'KILL', sudo = true): Promise<void> {
     const sig = signal === 'KILL' ? '-9' : '-TERM'
     try {
       if (os.platform() === 'win32') {
         if (sudo) {
-          execSync(
+          await execAsync(
             `powershell -NoProfile -Command "Start-Process -FilePath 'taskkill' -ArgumentList '/F','/PID','${pid}' -Verb RunAs -WindowStyle Hidden -Wait"`,
-            { timeout: 15000, stdio: 'pipe' }
+            { timeout: 15000 }
           )
         } else {
-          execSync(`taskkill /F /PID ${pid}`, { timeout: 5000, stdio: 'pipe' })
+          await execAsync(`taskkill /F /PID ${pid}`, { timeout: 5000 })
         }
       } else if (sudo) {
         // Try non-sudo first
         try {
-          execSync(`kill ${sig} ${pid}`, { timeout: 3000, stdio: 'pipe' })
+          await execAsync(`kill ${sig} ${pid}`, { timeout: 3000 })
           log.info(`[sing-box] killed pid=${pid} signal=${signal} (non-sudo)`)
           return
         } catch {
@@ -257,9 +256,9 @@ export class SingBoxManager {
         }
         // Fallback to osascript (only reached if helper is unavailable)
         try {
-          execSync(
+          await execAsync(
             `osascript -e 'do shell script "kill ${sig} ${pid}" with administrator privileges'`,
-            { timeout: 15000, stdio: 'pipe' }
+            { timeout: 15000 }
           )
         } catch (sudoErr) {
           if (!this.isProcessAlive(pid)) {
@@ -269,7 +268,7 @@ export class SingBoxManager {
           throw sudoErr
         }
       } else {
-        execSync(`kill ${sig} ${pid}`, { timeout: 3000, stdio: 'pipe' })
+        await execAsync(`kill ${sig} ${pid}`, { timeout: 3000 })
       }
       log.info(`[sing-box] killed pid=${pid} signal=${signal}`)
     } catch (err) {
@@ -326,9 +325,9 @@ export class SingBoxManager {
         // Try non-interactive kill (may fail for root/elevated processes, that's OK)
         if (os.platform() === 'win32') {
           // taskkill may work if Electron has sufficient rights
-          try { execSync(`taskkill /F /PID ${pid}`, { timeout: 3000, stdio: 'pipe' }) } catch { /* ignore */ }
+          try { await execAsync(`taskkill /F /PID ${pid}`, { timeout: 3000 }) } catch { /* ignore */ }
         } else {
-          this.killProcess(pid, 'TERM', false)
+          await this.killProcess(pid, 'TERM', false)
         }
         const dead = await this.waitForProcessDeath(pid, 2000)
         if (!dead) {
@@ -348,7 +347,7 @@ export class SingBoxManager {
     // SIGKILL / force-quit scenarios. Cleanup is deferred until startTun()
     // so we don't force a sudo dialog at app launch.
     try {
-      const stale = this.detectStaleNetworkState()
+      const stale = await this.detectStaleNetworkState()
       if (stale.hasResiduals) {
         log.warn(
           `[sing-box] startup cleanup: detected stale network state — ` +
@@ -377,11 +376,11 @@ export class SingBoxManager {
    *
    * Detection-only: caller decides whether to attempt a cleanup.
    */
-  private detectStaleNetworkState(): {
+  private async detectStaleNetworkState(): Promise<{
     hasResiduals: boolean
     interfaces: string[]
     routeDestinations: string[]
-  } {
+  }> {
     const empty = { hasResiduals: false, interfaces: [] as string[], routeDestinations: [] as string[] }
 
     if (os.platform() === 'win32') {
@@ -391,9 +390,7 @@ export class SingBoxManager {
       const pid = this.readPidFile()
       if (pid > 0 && this.isProcessAlive(pid)) return empty // process alive = normal
       try {
-        const out = execSync('netsh interface show interface', {
-          timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'],
-        }).toString()
+        const { stdout: out } = await execFileAsync('netsh', ['interface', 'show', 'interface'], { timeout: 3000 })
         // Match sing-box WinTUN adapter names (sing-tun, tun0, wintun)
         const tunLine = out.split('\n').find(line =>
           /\b(sing-tun|tun\d+|wintun)\b/i.test(line)
@@ -411,17 +408,14 @@ export class SingBoxManager {
 
     let ifconfigOut = ''
     try {
-      ifconfigOut = execSync('ifconfig', { timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).toString()
+      ifconfigOut = (await execFileAsync('ifconfig', [], { timeout: 3000 })).stdout
     } catch { return empty }
 
     const interfaces = parseStaleSingBoxInterfaces(ifconfigOut)
 
     let routeDestinations: string[] = []
     try {
-      const routeOut = execSync('netstat -rn -f inet', {
-        timeout: 3000,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).toString()
+      const { stdout: routeOut } = await execFileAsync('netstat', ['-rn', '-f', 'inet'], { timeout: 3000 })
       routeDestinations = parseStaleSingBoxRoutes(routeOut)
     } catch { /* ignore — route list optional */ }
 
@@ -454,7 +448,7 @@ export class SingBoxManager {
   }
 
   private async _cleanupStaleNetworkStateImpl(): Promise<void> {
-    const stale = this.detectStaleNetworkState()
+    const stale = await this.detectStaleNetworkState()
     if (!stale.hasResiduals) {
       this._hasStaleNetworkState = false
       return
@@ -475,9 +469,9 @@ export class SingBoxManager {
           `ipconfig /flushdns 2>$null`,
         ]
         const script = cmds.join('; ')
-        execSync(
+        await execAsync(
           `powershell -NoProfile -Command "Start-Process powershell -ArgumentList '-NoProfile','-Command','${script.replace(/'/g, "''")}' -Verb RunAs -WindowStyle Hidden -Wait"`,
-          { timeout: 15000, stdio: 'pipe' },
+          { timeout: 15000 },
         )
         log.info('[sing-box] Windows stale network state cleanup complete')
         this._hasStaleNetworkState = false
@@ -526,9 +520,9 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
     const fullScript = parts.join('; ')
 
     try {
-      execSync(
+      await execAsync(
         `osascript -e 'do shell script "${fullScript.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" with administrator privileges'`,
-        { timeout: 15000, stdio: 'pipe' },
+        { timeout: 15000 },
       )
       log.info('[sing-box] stale network state cleanup complete (osascript fallback)')
       this._hasStaleNetworkState = false
@@ -547,6 +541,7 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
    *   true: used by app quit, tun:stop IPC, logout (restore DNS to system default)
    */
   async stop(restoreDns = true): Promise<void> {
+    this.probeGeneration++
     log.info(`[sing-box] stop() entry — restoreDns=${restoreDns}, mode=${this._mode}, status=${this._status}, hasMutex=${!!this._stopPromise}`)
     // Signal any in-progress startTun to abort after its internal stop()
     if (restoreDns) this._stopRequested = true
@@ -580,9 +575,9 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
 remove State:/Network/Service/sing-box-tun/DNS
 EOF
 dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
-        execSync(
+        await execAsync(
           `osascript -e 'do shell script "${cmd.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" with administrator privileges'`,
-          { timeout: 15000, stdio: 'pipe' }
+          { timeout: 15000 }
         )
         log.info('[sing-box] system DNS restored (osascript fallback)')
       } catch (fallbackErr) {
@@ -650,7 +645,7 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
     this.process = null
     if (proc) {
       if (process.platform === 'win32') {
-        try { execSync(`taskkill /F /PID ${proc.pid}`, { stdio: 'pipe' }) } catch { /* ignore */ }
+        try { await execAsync(`taskkill /F /PID ${proc.pid}`, { timeout: 5000 }) } catch { /* ignore */ }
       } else {
         try { proc.kill('SIGTERM') } catch { /* ignore */ }
       }
@@ -660,12 +655,12 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
     const pid = this.readPidFile()
     if (pid > 0 && this.isProcessAlive(pid)) {
       log.info(`[sing-box] stopping pid=${pid} with SIGTERM...`)
-      this.killProcess(pid, 'TERM')
+      await this.killProcess(pid, 'TERM')
       const dead = await this.waitForProcessDeath(pid, 5000)
 
       if (!dead) {
         log.warn(`[sing-box] pid=${pid} still alive after SIGTERM, sending SIGKILL`)
-        this.killProcess(pid, 'KILL')
+        await this.killProcess(pid, 'KILL')
         await this.waitForProcessDeath(pid, 3000)
       }
 
@@ -747,7 +742,7 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       // utun interfaces and split routes may still be lingering. Clean them
       // up now so the new sing-box can claim a fresh interface. Checks both
       // the startup-detected flag and a fresh scan for runtime residuals.
-      if (this._hasStaleNetworkState || this.detectStaleNetworkState().hasResiduals) {
+      if (this._hasStaleNetworkState || (await this.detectStaleNetworkState()).hasResiduals) {
         await this.cleanupStaleNetworkState()
       }
 
@@ -816,7 +811,7 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       // best-effort cleanup so the next retry starts clean instead of
       // racing the residual.
       try {
-        if (os.platform() !== 'win32' && this.detectStaleNetworkState().hasResiduals) {
+        if (os.platform() !== 'win32' && (await this.detectStaleNetworkState()).hasResiduals) {
           this._hasStaleNetworkState = true
           log.warn('[sing-box] startTun failed — stale network state detected, will clean on next attempt')
         }
@@ -1114,8 +1109,11 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
    *
    * If exitIp is empty, only checks that the request succeeds.
    */
-  async testConnectivity(exitIp?: string): Promise<{ success: boolean; latency?: number; error?: string; actualIp?: string }> {
+  async testConnectivity(exitIp?: string, manual = false, signal?: AbortSignal): Promise<{ success: boolean; latency?: number; error?: string; actualIp?: string }> {
+    const generation = this.probeGeneration
     await this.reconcileStatus()
+    signal?.throwIfAborted()
+    if (generation !== this.probeGeneration) return { success: false, error: 'Route changed' }
     if (this._status !== 'running') {
       this._internetReachable = false
       this._latencyMs = null
@@ -1126,14 +1124,13 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       return { success: false, error }
     }
 
-    if (os.platform() === 'darwin' && process.env.INKESS_ENABLE_MAC_PROBES !== '1') {
-      this._internetReachable = true
-      this._latencyMs = null
-      if (exitIp) this._lastActualIp = exitIp
-      this._lastSeenHealthyAt = Date.now()
-      log.info(`[testConnectivity] macOS network probe skipped — TUN running via helper (expected exit ${exitIp || 'any'})`)
-      this.emitStatus(exitIp || null, null)
-      return { success: true, actualIp: exitIp || undefined }
+    if (!manual && os.platform() === 'darwin' && process.env.INKESS_ENABLE_MAC_PROBES !== '1') {
+      // A liveness poll cannot verify the exit or overwrite a manual measurement.
+      if (this._lastActualIp === null) {
+        this._internetReachable = null
+        this.emitStatus(exitIp || null, null)
+      }
+      return { success: true }
     }
 
     // Multi-target race: probe several endpoints in parallel; any 200 means
@@ -1151,15 +1148,17 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
     // path single-flight; sing-box outbound activity remains the fallback if
     // this endpoint is slow or blocked.
     const probes: Array<Promise<ProbeResult>> = os.platform() === 'darwin'
-      ? [probeOne('https://www.cloudflare.com/cdn-cgi/trace', PROBE_TIMEOUT_MS, true)]
+      ? [probeOne('https://www.cloudflare.com/cdn-cgi/trace', PROBE_TIMEOUT_MS, true, signal)]
       : [
-          probeOne('https://www.cloudflare.com/cdn-cgi/trace', PROBE_TIMEOUT_MS, true),
-          probeOne('https://api.anthropic.com/', PROBE_TIMEOUT_MS, false),
-          probeOne('https://claude.com/', PROBE_TIMEOUT_MS, false),
+          probeOne('https://www.cloudflare.com/cdn-cgi/trace', PROBE_TIMEOUT_MS, true, signal),
+          probeOne('https://api.anthropic.com/', PROBE_TIMEOUT_MS, false, signal),
+          probeOne('https://claude.com/', PROBE_TIMEOUT_MS, false, signal),
         ]
     log.info(`[testConnectivity] race ${probes.length} targets (timeout ${PROBE_TIMEOUT_MS}ms, expected exit ${exitIp || 'any'})...`)
 
     const settled = await Promise.allSettled(probes)
+    signal?.throwIfAborted()
+    if (generation !== this.probeGeneration) return { success: false, error: 'Route changed' }
     const winners = settled
       .map((s, i) => ({ s, i }))
       .filter(({ s }) => s.status === 'fulfilled' && (s as PromiseFulfilledResult<{ status: number }>).value.status >= 200 && (s as PromiseFulfilledResult<{ status: number }>).value.status < 400)
@@ -1171,13 +1170,14 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       // online but our probes happen to all be blocked. Don't lie that
       // they're disconnected.
       const recent = this.recentOutboundActivity(30000)
-      if (recent.successes >= 3) {
+      if (!manual && recent.successes >= 3) {
         log.warn(`[testConnectivity] all probes failed but sing-box has ${recent.successes} successful outbounds in last 30s — treating as healthy (single-probe outage)`)
         this._internetReachable = true
         this._lastSeenHealthyAt = Date.now()
-        // Keep last known IP / latency; don't pretend we measured them now.
+        this._latencyMs = null
+        this._lastActualIp = null
         this.emitStatus(exitIp || null, null)
-        return { success: true, latency: this._latencyMs ?? undefined, actualIp: this._lastActualIp ?? undefined }
+        return { success: true }
       }
       const firstError = settled.map(s => s.status === 'rejected' ? (s.reason as Error)?.message : `HTTP ${(s as PromiseFulfilledResult<{ status: number }>).value.status}`).join('; ')
       log.error('[testConnectivity] all probes failed:', firstError)
@@ -1193,10 +1193,7 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
     const latency = best.ms
     log.info(`[testConnectivity] healthy via ${best.url} HTTP ${best.status} (${best.ms}ms); ${winners.length}/${probes.length} probes ok`)
 
-    // Try to extract exit IP from cloudflare trace. If cloudflare didn't
-    // win (slow/blocked), the IP stays as last-known. Mismatch is
-    // surfaced but no longer hard-fails the probe — we already know the
-    // tunnel is moving traffic.
+    // Other HTTP probes can succeed without verifying the exit.
     const traceWinner = winners.find(w => w.trace)
     let actualIp: string | undefined
     let mismatchError: string | undefined
@@ -1212,8 +1209,9 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       }
     }
 
+    this.measuredAt = Date.now()
     this._latencyMs = latency
-    if (actualIp) this._lastActualIp = actualIp
+    this._lastActualIp = actualIp ?? null
     this._lastSeenHealthyAt = Date.now()
 
     // IP mismatch IS still a hard failure — it indicates the route is
@@ -1354,7 +1352,7 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
 
   // --- Install ---
 
-  async install(onProgress?: (step: string, pct: number) => void): Promise<void> {
+  async install(onProgress?: (step: string, pct: number) => void, signal?: AbortSignal): Promise<void> {
     const key = this.platformKey
     const ext = os.platform() === 'win32' ? '.zip' : '.tar.gz'
     const filename = `sing-box-${SINGBOX_VERSION}-${key}`
@@ -1363,7 +1361,7 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
     onProgress?.('Downloading sing-box...', 0.1)
     log.info(`SingBox: downloading ${url}`)
 
-    const res = await fetchWithTimeout(url, {}, 300000)
+    const res = await fetchWithTimeout(url, { signal }, 300000)
     if (!res.ok || !res.body) throw new Error(`Download failed: HTTP ${res.status}`)
 
     const tmpPath = join(this.singboxDir, `sing-box${ext}.tmp`)
@@ -1372,7 +1370,12 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
     const { Readable } = require('stream') as typeof import('stream')
 
     const fileStream = createWriteStream(tmpPath)
-    await pipeline(Readable.fromWeb(res.body as any), fileStream)
+    try {
+      await pipeline(Readable.fromWeb(res.body as any), fileStream, { signal })
+    } catch (error) {
+      try { unlinkSync(tmpPath) } catch { /* incomplete download */ }
+      throw error
+    }
 
     onProgress?.('Extracting...', 0.7)
 
@@ -1381,9 +1384,9 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       const { renameSync } = require('fs') as typeof import('fs')
       renameSync(tmpPath, zipPath)
       try {
-        execSync(
+        await execAsync(
           `powershell -NoProfile -Command "try{[Console]::OutputEncoding=[System.Text.Encoding]::UTF8}catch{}; Expand-Archive -Force -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${this.singboxDir.replace(/'/g, "''")}'"`
-          , { timeout: 120000 }
+          , { timeout: 120000, signal }
         )
       } finally {
         try { unlinkSync(zipPath) } catch { /* ignore */ }
@@ -1406,7 +1409,7 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       }
     } else {
       try {
-        execSync(`tar -xzf "${tmpPath}" -C "${this.singboxDir}"`, { timeout: 60000 })
+        await execFileAsync('tar', ['-xzf', tmpPath, '-C', this.singboxDir], { timeout: 60000, signal })
       } finally {
         try { unlinkSync(tmpPath) } catch { /* ignore */ }
       }
@@ -1422,12 +1425,12 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
     }
 
     if (os.platform() === 'darwin') {
-      try { execSync(`xattr -cr "${this.binaryPath}"`, { timeout: 5000 }) } catch { /* ignore */ }
+      try { await execFileAsync('xattr', ['-cr', this.binaryPath], { timeout: 5000 }) } catch { /* ignore */ }
     }
 
     onProgress?.('Verifying...', 0.9)
     try {
-      execSync(`"${this.binaryPath}" version`, { timeout: 5000, encoding: 'utf-8' })
+      await execFileAsync(this.binaryPath, ['version'], { timeout: 5000 })
       writeFileSync(this.versionMarkerPath, SINGBOX_VERSION)
       log.info(`SingBox: installed v${SINGBOX_VERSION} successfully`)
     } catch (err) {
@@ -1455,10 +1458,10 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
     }
   }
 
-  private async ensureInstalled(): Promise<void> {
+  async ensureInstalled(onProgress?: (step: string, pct: number) => void, signal?: AbortSignal): Promise<void> {
     if (!this.isInstalled() || !this.isVersionMatch()) {
       log.info(`SingBox: need install/upgrade to ${SINGBOX_VERSION}`)
-      await this.install()
+      await this.install(onProgress, signal)
     }
   }
 
@@ -1811,18 +1814,20 @@ type ProbeResult = { url: string; status: number; ms: number; trace?: string }
 async function probeOne(
   url: string,
   timeoutMs: number,
-  wantBody: boolean
+  wantBody: boolean,
+  signal?: AbortSignal
 ): Promise<ProbeResult> {
   if (getProbeTransport() === 'curl') {
-    return probeOneWithCurl(url, timeoutMs, wantBody)
+    return probeOneWithCurl(url, timeoutMs, wantBody, signal)
   }
-  return probeOneWithNodeHttps(url, timeoutMs, wantBody)
+  return probeOneWithNodeHttps(url, timeoutMs, wantBody, signal)
 }
 
 async function probeOneWithCurl(
   url: string,
   timeoutMs: number,
-  wantBody: boolean
+  wantBody: boolean,
+  signal?: AbortSignal
 ): Promise<ProbeResult> {
   const start = Date.now()
   const parsed = new URL(url)
@@ -1841,7 +1846,7 @@ async function probeOneWithCurl(
   args.push(url)
 
   const { stdout } = await execFileAsync('curl', args, {
-    timeout: timeoutMs + 1500,
+    signal, timeout: timeoutMs + 1500,
     maxBuffer: wantBody ? 128 * 1024 : 16 * 1024,
     encoding: 'utf8',
   })
@@ -1864,7 +1869,8 @@ async function probeOneWithCurl(
 async function probeOneWithNodeHttps(
   url: string,
   timeoutMs: number,
-  wantBody: boolean
+  wantBody: boolean,
+  signal?: AbortSignal
 ): Promise<ProbeResult> {
   const start = Date.now()
   const parsed = new URL(url)
@@ -1886,7 +1892,7 @@ async function probeOneWithNodeHttps(
         port: parsed.port ? Number(parsed.port) : 443,
         path: parsed.pathname + parsed.search,
         method: wantBody ? 'GET' : 'HEAD',
-        agent: false,
+        agent: false, signal,
         timeout: timeoutMs,
       },
       (res) => {

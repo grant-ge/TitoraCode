@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import './settings.css'
+import { NetworkDetectionPanel } from './NetworkDetectionPanel'
 import { useSettingsStore, initialNetworkDefaults } from '../../stores/settings'
 import { useNetworkStore } from '../../stores/network'
 import { REGION_ENV, type NetworkProfile } from '../../../shared/network'
@@ -145,8 +146,24 @@ const REGION_OPTIONS = [
 function NetworkSection() {
   const { t } = useI18n()
   const environment = useNetworkStore(s => s.environment)
+  const [showProfile, setShowProfile] = useState(false)
   const [draft, setDraft] = useState<NetworkProfile | null>(null)
+  type Action = 'save' | 'enable' | 'stop' | 'restore' | 'cancel'
   const [feedback, setFeedback] = useState('')
+  const [installPercent, setInstallPercent] = useState<number | null>(null)
+  useEffect(() => {
+    setInstallPercent(null)
+    if (environment.stage === 'preparing') {
+      return window.api.tun.onInstallProgress(({ pct }) => setInstallPercent(Math.round(pct * 100)))
+    }
+  }, [environment.stage])
+  const [confirmation, setConfirmation] = useState<Action | null>(null)
+  const [lastGood, setLastGood] = useState<NetworkProfile | null>(null)
+  useEffect(() => {
+    let current = true
+    window.api.network.lastGood().then(value => { if (current) setLastGood(value) }).catch(() => {})
+    return () => { current = false }
+  }, [environment.phase])
   useEffect(() => {
     let mounted = true
     window.api.network.profile().then(profile => {
@@ -156,61 +173,105 @@ function NetworkSection() {
   }, [])
   if (!draft) return <div role="status">{feedback || t('network.loading')}</div>
   const busy = environment.phase === 'connecting' || environment.phase === 'stopping'
+  const chooseView = environment.phase === 'off' && environment.detection?.settings.consent === 'enabled'
   const update = (patch: Partial<NetworkProfile>) => {
+    setConfirmation(null)
     setDraft({ ...draft, ...patch })
     setFeedback('')
   }
-  const apply = async (action: 'save' | 'enable' | 'stop') => {
+  const apply = async (action: Action, confirmed = false) => {
     setFeedback('')
+    setConfirmation(null)
     try {
-      const result = action === 'stop' ? await window.api.tun.stop() : await window.api.network[action](draft)
+      if (!confirmed && action !== 'save' && action !== 'cancel' && await window.api.browser.hasWindows()) {
+        setConfirmation(action)
+        return
+      }
+      const result = action === 'stop' ? await window.api.tun.stop()
+        : action === 'cancel' ? await window.api.network.cancel()
+        : action === 'restore' && lastGood ? await window.api.network.enable(lastGood)
+        : action === 'save' ? await window.api.network.save(draft)
+        : await window.api.network.enable(draft)
       if (action === 'save' && result.success) setFeedback(t('network.saved'))
+      if (action === 'restore' && result.success && lastGood) setDraft(lastGood)
       if (!result.success) setFeedback(result.error || t('network.error'))
     } catch (err) { setFeedback((err as Error).message) }
   }
+  const canRestore = lastGood && !busy && environment.phase !== 'on' &&
+    (environment.phase === 'error' || (Object.keys(lastGood) as (keyof NetworkProfile)[]).some(key => lastGood[key] !== draft[key]))
+  const status = environment.stage === 'preparing' && installPercent != null
+    ? t('network.installProgress', { percent: String(installPercent) })
+    : environment.stage ? t(`network.stage.${environment.stage}`) : t(`network.phase.${environment.phase}`)
   return (
     <div className="network-settings">
-      <div className="network-fields">
-        <SettingsGroup title={t('settings.proxyUrl')}>
-          <ProxyUrlInput label={t('settings.proxyUrl')} value={draft.proxyUrl} onChange={proxyUrl => update({ proxyUrl })}
-            placeholder="socks5://host:port" />
-        </SettingsGroup>
-        <SettingsGroup title={t('network.tunnelUrl')}>
-          <ProxyUrlInput label={t('network.tunnelUrl')} value={draft.tunnelUrl} onChange={tunnelUrl => update({ tunnelUrl })} placeholder="https://…" />
-        </SettingsGroup>
-        <div className="network-field-pair">
-          <SettingsGroup title={t('network.expectedExit')}>
-            <FocusInput aria-label={t('network.expectedExit')} value={draft.exitIp} onChange={event => update({ exitIp: event.target.value })} placeholder="203.0.113.1" />
+      {chooseView && <div className="network-views">
+        <button aria-pressed={!showProfile} onClick={() => setShowProfile(false)}>{t('network.phase.off')}</button>
+        <button aria-pressed={showProfile} onClick={() => setShowProfile(true)}>{t('detect.profile')}</button>
+      </div>}
+      {chooseView && !showProfile ? <div className="settings-scroll">
+        <NetworkDetectionPanel />
+      </div> : <>
+        <fieldset className="network-fields" disabled={busy} style={{ border: 0, minWidth: 0, minHeight: 0 }}>
+          {!chooseView && <NetworkDetectionPanel />}
+          <strong>{t('detect.proxy')}</strong>
+          <SettingsGroup title={t('settings.proxyUrl')}>
+            <ProxyUrlInput label={t('settings.proxyUrl')} value={draft.proxyUrl} onChange={proxyUrl => update({ proxyUrl })}
+              placeholder="socks5://host:port" />
           </SettingsGroup>
-          <SettingsGroup title={t('settings.proxyRegion')}>
-            <select className="settings-select" aria-label={t('settings.proxyRegion')} value={draft.region} onChange={event => update({ region: event.target.value })}>
-              {REGION_OPTIONS.map(region => <option key={region.id} value={region.id}>{region.label}</option>)}
-            </select>
-            {REGION_ENV[draft.region]?.TZ && <div className="network-region-hint">
-              {REGION_ENV[draft.region].TZ} · {REGION_ENV[draft.region].LANG}
-            </div>}
+          <SettingsGroup title={t('network.tunnelUrl')}>
+            <ProxyUrlInput label={t('network.tunnelUrl')} value={draft.tunnelUrl} onChange={tunnelUrl => update({ tunnelUrl })} placeholder="https://…" />
           </SettingsGroup>
+          <div className="network-field-pair">
+            <SettingsGroup title={t('network.expectedExit')}>
+              <FocusInput aria-label={t('network.expectedExit')} value={draft.exitIp} onChange={event => update({ exitIp: event.target.value })} placeholder="203.0.113.1" />
+            </SettingsGroup>
+            <SettingsGroup title={t('settings.proxyRegion')}>
+              <select className="settings-select" aria-label={t('settings.proxyRegion')} value={draft.region} onChange={event => update({ region: event.target.value })}>
+                {REGION_OPTIONS.map(region => <option key={region.id} value={region.id}>{region.label}</option>)}
+              </select>
+              {REGION_ENV[draft.region]?.TZ && <div className="network-region-hint">
+                {REGION_ENV[draft.region].TZ} · {REGION_ENV[draft.region].LANG}
+              </div>}
+            </SettingsGroup>
+          </div>
+          {window.api.platform === 'darwin' && <ToggleRow label={t('settings.useHelper')} checked={draft.useHelper}
+            onChange={useHelper => update({ useHelper })} />}
+        </fieldset>
+        <div className="network-footer">
+          <div className="network-status" data-phase={environment.phase} role="status">
+            {status}{environment.phase === 'on' && ` · ${environment.region.toUpperCase()}`}
+            {!busy && (feedback || environment.error) && <span>
+              {environment.phase === 'on' && feedback && t('network.keptRoute')}{feedback || environment.error}
+            </span>}
+          </div>
+          {confirmation && !busy ? <>
+            <div className="network-region-hint">{t('network.browserWarning')}</div>
+            <div className="network-actions">
+              <button className="settings-action" onClick={() => setConfirmation(null)}>{t('network.cancel')}</button>
+              <button className="settings-action primary" onClick={() => void apply(confirmation, true)}>{t('network.proceed')}</button>
+            </div>
+          </> : <div className="network-actions">
+            {environment.phase === 'connecting' && <button className="settings-action" disabled={environment.stage === 'cancelling'} onClick={() => void apply('cancel')}>
+              {t('network.cancel')}
+            </button>}
+            {canRestore && lastGood && <button className="settings-action" onClick={() => void apply('restore')}>
+              {t('network.restore', { region: lastGood.region.toUpperCase() })}
+            </button>}
+            <button className="settings-action primary" disabled={busy || !draft.proxyUrl.trim()} onClick={() => void apply('enable')}>
+              {environment.phase === 'on' ? t('network.apply') : t('network.enable')}
+            </button>
+            {environment.phase === 'off' && <button className="settings-action" disabled={!draft.proxyUrl.trim()} onClick={() => void apply('save')}>
+              {t('network.save')}
+            </button>}
+            {environment.phase === 'on' && <button className="settings-action" onClick={() => void window.api.browser.open('https://browserleaks.com/ip')}>
+              {t('network.checkPage')}
+            </button>}
+            {environment.phase !== 'off' && !busy && <button className="settings-action" onClick={() => void apply('stop')}>
+              {t('network.disable')}
+            </button>}
+          </div>}
         </div>
-        {window.api.platform === 'darwin' && <ToggleRow label={t('settings.useHelper')} checked={draft.useHelper}
-          onChange={useHelper => update({ useHelper })} />}
-      </div>
-      <div className="network-footer">
-        <div className="network-status" data-phase={environment.phase} role="status">{feedback || environment.error || t(`network.phase.${environment.phase}`)}</div>
-        <div className="network-actions">
-          <button className="settings-action primary" disabled={busy || !draft.proxyUrl.trim()} onClick={() => void apply('enable')}>
-            {environment.phase === 'on' ? t('network.apply') : t('network.enable')}
-          </button>
-          {environment.phase === 'off' && <button className="settings-action" disabled={!draft.proxyUrl.trim()} onClick={() => void apply('save')}>
-            {t('network.save')}
-          </button>}
-          {environment.phase === 'on' && <button className="settings-action" onClick={() => void window.api.browser.open('https://browserleaks.com/ip')}>
-            {t('network.checkPage')}
-          </button>}
-          {environment.phase !== 'off' && <button className="settings-action" disabled={environment.phase === 'stopping'} onClick={() => void apply('stop')}>
-            {t('network.disable')}
-          </button>}
-        </div>
-      </div>
+      </>}
     </div>
   )
 }

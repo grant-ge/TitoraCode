@@ -124,21 +124,68 @@ button:not(.xterm *):active, [role="button"]:not(.xterm *):active {
   background: var(--error);
 }
 
+.terminal-tabs { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.terminal-tabs > div { flex: none; max-width: 230px; white-space: nowrap; }
+.terminal-tabs > div > :not(.terminal-tab-label) { flex-shrink: 0; }
+.terminal-tabs > [data-confirming="true"] { min-width: 178px; }
+.terminal-tab-label, .shell-row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .terminal-tab-close-hint {
   position: absolute;
-  top: calc(100% + 4px);
-  left: 50%;
-  z-index: 10;
-  transform: translateX(-50%);
+  right: 26px;
+  top: 0;
   padding: 2px 8px;
   border-radius: 4px;
   background: var(--bg-active);
   color: var(--text-primary);
   font-size: 11px;
-  white-space: nowrap;
   pointer-events: none;
-  animation: slideUp 0.15s ease-out;
 }
+.terminal-running { width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
+.terminal-region { max-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-region, .shell-count {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-active);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.shell-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px 4px 24px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.shell-row small { flex: none; }
+.shell-row:hover, .shell-row[aria-current=true], .shell-count:hover, .terminal-region:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.terminal-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 7px 12px;
+  font-size: 12px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+}
+.terminal-notice span { flex: 1 1 250px; overflow-wrap: anywhere; }
+.terminal-notice button {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-primary);
+  cursor: pointer;
+}
+.terminal-notice button:hover { background: var(--bg-hover); }
 
 @keyframes slideUp {
   from { opacity: 0; transform: translateX(-50%) translateY(4px); }

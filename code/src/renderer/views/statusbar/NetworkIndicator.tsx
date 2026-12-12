@@ -7,9 +7,10 @@ import { NetworkPopover } from './NetworkPopover'
  * Color-coded dot + latency text for the StatusBar. Click opens the
  * NetworkPopover with detail + actions (test / reconnect).
  */
-export function NetworkIndicator() {
+export function NetworkIndicator({ onSettings }: { onSettings: () => void }) {
   const { t } = useI18n()
   const environment = useNetworkStore(s => s.environment)
+  const actualIp = useNetworkStore(s => s.actualIp)
   const latencyMs = useNetworkStore(s => s.latencyMs)
   const lastError = useNetworkStore(s => s.lastError)
   const testing = useNetworkStore(s => s.testing)
@@ -31,9 +32,15 @@ export function NetworkIndicator() {
   // Precedence: reconnecting > testing > error > no data > latency buckets
   let dotColor: string
   let text: string
-  if (environment.phase !== 'on') {
+  const detection = environment.detection
+  if (environment.phase === 'off' && detection?.settings.consent === 'enabled') {
+    const { shell, mismatch } = detection.report ?? {}
+    dotColor = detection.checking ? 'var(--text-muted)' : !shell?.timeZone || mismatch ? 'var(--warning)' : 'var(--success)'
+    text = detection.checking ? t('detect.checking') : !shell ? t('network.unverified')
+      : shell.country + ' · ' + (mismatch ? t('detect.diff') : t('network.phase.off'))
+  } else if (environment.phase !== 'on') {
     dotColor = environment.phase === 'error' ? 'var(--error)' : 'var(--text-muted)'
-    text = t(`network.phase.${environment.phase}`)
+    text = environment.stage ? t(`network.stage.${environment.stage}`) : t(`network.phase.${environment.phase}`)
   } else if (reconnecting) {
     dotColor = 'var(--warning-text, #f59e0b)'
     text = t('network.reconnecting')
@@ -43,6 +50,9 @@ export function NetworkIndicator() {
   } else if (lastError) {
     dotColor = 'var(--error, #ef4444)'
     text = t('network.error')
+  } else if (!actualIp) {
+    dotColor = 'var(--warning-text, #f59e0b)'
+    text = t('network.unverified')
   } else if (latencyMs == null) {
     dotColor = 'var(--text-muted)'
     text = t('network.connected')
@@ -61,6 +71,7 @@ export function NetworkIndicator() {
     <>
       <div
         ref={anchorRef}
+        data-testid="network-indicator"
         onClick={() => setPopoverOpen((v) => !v)}
         title={t('network.indicatorTooltip')}
         style={{
@@ -94,6 +105,7 @@ export function NetworkIndicator() {
       {popoverOpen && (
         <NetworkPopover
           anchorEl={anchorRef.current}
+          onSettings={() => { setPopoverOpen(false); onSettings() }}
           onClose={() => setPopoverOpen(false)}
         />
       )}

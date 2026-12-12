@@ -6,6 +6,7 @@ import { loadHistoryPage } from './history-loader'
 
 export interface ChatIpcDeps {
   mainWindow: () => BrowserWindow | null
+  beforeLaunch?: () => Promise<void>
   store: ChatStore
   manager: ChatManager
   claudeConfigDir: string
@@ -57,6 +58,7 @@ export function registerChatIPC(deps: ChatIpcDeps): void {
     const a = args as { chatId?: unknown; text?: unknown }
     validateChatId(a?.chatId)
     validateText(a?.text)
+    await deps.beforeLaunch?.()
     return manager.send(a.chatId, a.text)
   })
 

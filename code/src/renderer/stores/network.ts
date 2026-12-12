@@ -30,7 +30,7 @@ interface NetworkState {
     actualIp: string | null
     expectedIp: string | null
     error: string | null
-    lastTestAt: number
+    lastTestAt: number | null
   }) => void
 
   setTesting: (v: boolean) => void
@@ -39,10 +39,10 @@ interface NetworkState {
 
 export const useNetworkStore = create<NetworkState>((set) => ({
   environment: systemEnvironment,
-  setEnvironment: environment => set(environment.phase === 'off' ? {
+  setEnvironment: environment => set(environment.phase === 'off' || environment.stage === 'switching' || environment.phase === 'error' ? {
     environment, tunRunning: false, expectedIp: null, actualIp: null,
     latencyMs: null, lastTestAt: null, lastError: null,
-  } : { environment, expectedIp: environment.expectedIp || null }),
+  } : { environment, expectedIp: environment.expectedIp || null, tunRunning: environment.phase === 'on' }),
   tunRunning: false,
   latencyMs: null,
   actualIp: null,

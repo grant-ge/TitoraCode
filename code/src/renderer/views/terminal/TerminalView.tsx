@@ -7,6 +7,7 @@ import { useSettingsStore, resolveTheme } from '../../stores/settings'
 interface TerminalViewProps {
   ptyId: string | null
   isActive: boolean
+  focusRequest: number
   cwd?: string
   onFileClick?: (path: string) => void
 }
@@ -77,7 +78,8 @@ function safeFit(container: HTMLDivElement | null, fitAddon: FitAddon | null) {
 // File path pattern for link detection
 const FILE_PATH_RE = /(?:^|\s|["'`(])([./~]?(?:[\w.-]+\/)+[\w.-]+\.(?:ts|tsx|js|jsx|py|go|rs|java|kt|swift|rb|sh|md|json|yaml|yml|toml|css|scss|html|sql|c|cpp|h|hpp|cs|vue|svelte|php|xml))\b/
 
-export function TerminalView({ ptyId, isActive, cwd, onFileClick }: TerminalViewProps) {
+export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }: TerminalViewProps) {
+  const activeRef = useRef(isActive)
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
@@ -332,8 +334,27 @@ export function TerminalView({ ptyId, isActive, cwd, onFileClick }: TerminalView
 
     // PTY data → terminal
     const token = crypto.randomUUID()
-    const removeDataListener = ptyId ? window.api.pty.subscribe(ptyId, token, (data) => {
-      term.write(data, () => window.api.pty.consumed(ptyId, token, data.length))
+    // Only one bounded write per shell may be in flight. The main process
+    // retains unacknowledged data for replay and pauses the PTY at high water.
+    let pending = ''
+    let writing = false
+    let disposed = false
+    const drain = () => {
+      if (!ptyId || disposed || writing || !pending) return
+      const chunk = document.hidden ? pending : pending.slice(0, activeRef.current ? 32768 : 24576)
+      pending = pending.slice(chunk.length)
+      writing = true
+      term.write(chunk, () => {
+        if (disposed) return
+        window.api.pty.consumed(ptyId, token, chunk.length)
+        writing = false
+        // Let xterm finish this parser pass before scheduling the next batch.
+        if (pending) queueMicrotask(drain)
+      })
+    }
+    const removeDataListener = ptyId ? window.api.pty.subscribe(ptyId, token, data => {
+      pending += data
+      drain()
     }) : undefined
 
     // Terminal input → PTY
@@ -344,6 +365,7 @@ export function TerminalView({ ptyId, isActive, cwd, onFileClick }: TerminalView
     })
 
     return () => {
+      disposed = true
       disposable.dispose()
       linkDisposable.dispose()
       try { removeDataListener?.() } catch { /* ignore */ }
@@ -373,11 +395,12 @@ export function TerminalView({ ptyId, isActive, cwd, onFileClick }: TerminalView
 
   // Focus terminal when tab becomes active
   useEffect(() => {
+    activeRef.current = isActive
     if (isActive && termRef.current) {
       termRef.current.focus()
       safeFit(containerRef.current, fitAddonRef.current)
     }
-  }, [isActive])
+  }, [isActive, focusRequest])
 
   // Cleanup pending image object URL on unmount
   useEffect(() => {

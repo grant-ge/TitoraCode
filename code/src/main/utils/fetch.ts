@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises'
+
 /**
  * Shared fetch utility with timeout and retry support.
  * Used by CliManager and ToolsManager for binary downloads.
@@ -11,7 +13,8 @@ export function fetchWithTimeout(
   const attempt = (): Promise<Response> => {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeout)
-    return fetch(url, { ...options, signal: controller.signal }).finally(() =>
+    const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
+    return fetch(url, { ...options, signal }).finally(() =>
       clearTimeout(timer)
     )
   }
@@ -20,7 +23,8 @@ export function fetchWithTimeout(
     for (let i = 0; i <= retries; i++) {
       try { return await attempt() } catch (err) {
         lastErr = err
-        if (i < retries) await new Promise(r => setTimeout(r, 1500 * (i + 1)))
+        options.signal?.throwIfAborted()
+        if (i < retries) await delay(1500 * (i + 1), undefined, { signal: options.signal ?? undefined })
       }
     }
     throw lastErr

@@ -1,6 +1,6 @@
 {
   "name": "titora-code",
-  "version": "1.4.14",
+  "version": "1.4.15",
   "description": "Desktop workspace for Claude Code and Codex terminals",
   "author": "TitoraCode contributors",
   "main": "./out/main/index.js",

@@ -1,11 +1,12 @@
-import { useCallback, useRef, useEffect, useState } from 'react'
-import { useTerminalStore } from './stores/terminal'
+import { useLayoutEffect, useCallback, useRef, useEffect, useState } from 'react'
+import { recentShell, useTerminalStore } from './stores/terminal'
 import { useAppStore } from './stores/app'
 import { useSettingsStore, applyTheme } from './stores/settings'
 import { useNetworkStore } from './stores/network'
 import { TerminalView } from './views/terminal/TerminalView'
 import { Sidebar } from './views/sidebar/Sidebar'
 import { SetupScreen, startInstall, startToolsInstall } from './views/setup/SetupScreen'
+import { DetectionConsent } from './views/settings/NetworkDetectionPanel'
 import { SettingsPanel } from './views/settings/SettingsPanel'
 import { StatusBar } from './views/statusbar/StatusBar'
 import { CommandPalette } from './views/command-palette/CommandPalette'
@@ -60,6 +61,13 @@ export function TerminalApp() {
   const [dragOver, setDragOver] = useState(false)
   const dragCounterRef = useRef(0)
   const [showHistory, setShowHistory] = useState(false)
+  const [createError, setCreateError] = useState<{ cwd: string; message: string } | null>(null)
+  const [focusRequest, requestFocus] = useState(0)
+  const selectTerminal = useCallback((id: string) => {
+    setShowHistory(false)
+    setActiveTab(id)
+    requestFocus(n => n + 1)
+  }, [setActiveTab])
   const [showStats, setShowStats] = useState(false)
   const [previewFile, setPreviewFile] = useState<string | null>(null)
   // Transient alert shown when connectivity fails mid-session and we're
@@ -327,13 +335,11 @@ export function TerminalApp() {
     initRef.current = true
     prepareWorkspace()
     void window.api.pty.sessions().then(sessions => {
-      const store = useTerminalStore.getState()
-      for (const session of sessions) {
-        if (!store.getTabByPtyId(session.id)) store.addTab({
-          id: session.id, ptyId: session.id, title: pathBasename(session.cwd), cwd: session.cwd,
-          environmentVersion: session.environmentVersion, isExited: session.exited,
-        })
-      }
+      useTerminalStore.getState().restore(sessions.map(session => ({
+        id: session.id, ptyId: session.id, title: pathBasename(session.cwd), cwd: session.cwd,
+        timeZone: session.timeZone, environmentKey: session.environmentKey,
+        region: session.region, environmentVersion: session.environmentVersion, isExited: session.exited,
+      })))
     })
   }, [prepareWorkspace])
 
@@ -342,37 +348,36 @@ export function TerminalApp() {
 
     // Open a plain shell — user picks `claude` or `codex` themselves.
     // Both binaries are on PATH (see main/index.ts engine PATH injection).
-    const result = await window.api.pty.create({
-      cwd: targetCwd,
-      launchClaude: false,
-    })
-
-    if (result.error || !result.id) {
-      console.error(`[handleNewTab] pty.create failed:`, result.error || 'no id returned')
+    setCreateError(null)
+    try {
+      const result = await window.api.pty.create({ cwd: targetCwd, launchClaude: false })
+      if (!result.id) throw new Error(result.error || t('tab.createFailed'))
+      setShowHistory(false)
+      addTab({ id: result.id, ptyId: result.id, title: pathBasename(targetCwd), cwd: targetCwd,
+        timeZone: result.timeZone, environmentKey: result.environmentKey,
+        region: result.region, environmentVersion: result.environmentVersion })
+    } catch (error) {
+      setCreateError({ cwd: targetCwd, message: (error as Error).message })
       return
     }
-
-    const id = result.id
-    const title = pathBasename(targetCwd)
-    addTab({ id, ptyId: result.id, title, cwd: targetCwd, environmentVersion: result.environmentVersion })
-
-    // Persist to recent projects
     saveRecentProject(targetCwd)
-  }, [tabs, addTab])
+  }, [tabs, addTab, t])
+
+  const openProject = useCallback((cwd: string) => {
+    const store = useTerminalStore.getState()
+    const existing = recentShell(store.tabs, store.recent, cwd)
+    if (existing) selectTerminal(existing.id)
+    else void handleNewTabRef.current(cwd)
+  }, [selectTerminal])
 
   useEffect(() => { handleNewTabRef.current = handleNewTab }, [handleNewTab])
 
   const handleCloseTab = useCallback(
     (tabId: string) => {
       const tab = tabs.find((t) => t.id === tabId)
-      if (tab?.isExited || tabs.length <= 1) {
-        if (tab?.ptyId) window.api.pty.kill(tab.ptyId)
-        removeTab(tabId)
-        setPendingCloseTabId(null)
-        return
-      }
-      if (pendingCloseTabId === tabId) {
-        if (tab?.ptyId) window.api.pty.kill(tab.ptyId)
+      if (!tab) return
+      if (tab.isExited || pendingCloseTabId === tabId) {
+        if (tab.ptyId) window.api.pty.kill(tab.ptyId)
         removeTab(tabId)
         setPendingCloseTabId(null)
         if (pendingCloseTimerRef.current) clearTimeout(pendingCloseTimerRef.current)
@@ -404,12 +409,12 @@ export function TerminalApp() {
         if (activeTabId) handleCloseTab(activeTabId)
       }),
       window.api.menu.onSwitchTab((index) => {
-        if (tabs[index]) setActiveTab(tabs[index].id)
+        if (tabs[index]) selectTerminal(tabs[index].id)
       }),
       window.api.menu.onOpenFolder((path) => handleNewTab(path))
     ]
     return () => unsubs.forEach(fn => { try { fn?.() } catch { /* ignore */ } })
-  }, [handleSelectDirectory, handleCloseTab, activeTabId, tabs, setActiveTab])
+  }, [handleSelectDirectory, handleCloseTab, activeTabId, tabs, selectTerminal])
 
   // Mark tabs as exited when PTY exits
   useEffect(() => {
@@ -499,14 +504,7 @@ export function TerminalApp() {
         const idx = parseInt(e.key) - 1
         const { pinnedProjects } = useSettingsStore.getState()
         if (pinnedProjects[idx]) {
-          const dir = pinnedProjects[idx]
-          const store = useTerminalStore.getState()
-          const existing = store.tabs.find(t => t.cwd === dir)
-          if (existing) {
-            store.setActiveTab(existing.id)
-          } else {
-            handleNewTabRef.current(dir)
-          }
+          openProject(pinnedProjects[idx])
         }
       }
       if (e.shiftKey && e.key === 'Tab' && !e.metaKey && !e.ctrlKey) {
@@ -526,7 +524,7 @@ export function TerminalApp() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [])
+  }, [openProject])
 
   // Listen for system theme changes
   useEffect(() => {
@@ -590,7 +588,10 @@ export function TerminalApp() {
     }
   }, [handleNewTab])
 
-  const stale = activeTab && activeTab.environmentVersion !== environment.version
+  const detection = environment.detection
+  const effective = detection?.effective
+  const environmentKey = (detection?.checking && !detection.report) || environment.stage ? undefined : effective?.key
+  const stale = activeTab && !activeTab.isExited && effective && environmentKey && activeTab.environmentKey !== environmentKey
 
   return (
     <div
@@ -634,12 +635,12 @@ export function TerminalApp() {
         tabs={tabs}
         activeTabId={activeTabId}
         pendingCloseTabId={pendingCloseTabId}
-        environmentVersion={environment.version}
+        environmentKey={environmentKey}
         onShowEnvironment={id => {
-          setActiveTab(id)
+          selectTerminal(id)
           useTerminalStore.getState().updateTab(id, { dismissedEnvironment: undefined })
         }}
-        onSelect={setActiveTab}
+        onSelect={selectTerminal}
         onClose={handleCloseTab}
         onNew={handleSelectDirectory}
         onCommandPalette={() => setShowCommandPalette(true)}
@@ -662,16 +663,17 @@ export function TerminalApp() {
           onCommandPalette={() => setShowCommandPalette(true)}
           onStats={() => setShowStats(true)}
           onFileClick={(path) => setPreviewFile(path)}
-          onOpenProject={(cwd) => {
-            const existing = tabs.find(t => t.cwd === cwd)
-            if (existing) {
-              setActiveTab(existing.id)
-            } else {
-              handleNewTab(cwd)
-            }
-          }}
+          onOpenProject={openProject}
+          onSelectTerminal={selectTerminal}
         />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          {!tabs.length && !showHistory && !showSettings && environment.phase === 'off' && detection?.settings.consent === 'ask' &&
+            <DetectionConsent welcome />}
+          {createError && <div className="terminal-notice" role="alert">
+            <span>{t('tab.createFailed')} · {createError.message}</span>
+            <button onClick={() => void handleNewTab(createError.cwd)}>{t('setup.retry')}</button>
+            <button onClick={() => setCreateError(null)}>{t('network.cancel')}</button>
+          </div>}
           {showHistory && (
             <HistoryView
               onClose={() => setShowHistory(false)}
@@ -683,17 +685,23 @@ export function TerminalApp() {
             <WelcomeScreen onOpenFolder={handleSelectDirectory} onOpenProject={handleNewTab} />
           ) : (
             <div style={{ display: showHistory ? 'none' : 'flex', flex: 1, flexDirection: 'column', minHeight: 0 }}>
-              {stale && activeTab.dismissedEnvironment !== environment.version && (
-                <div role="status" style={{ padding: '8px 12px', background: 'var(--bg-secondary)', fontSize: 12 }}>
-                  {environment.enabled ? t('network.changedTo', { region: environment.region.toUpperCase() }) : t('network.phase.off')}
-                  {' · '}{t('network.oldHint')}
-                  {' '}<button onClick={async () => {
-                    const cwd = activeTab.ptyId ? await window.api.pty.cwd(activeTab.ptyId) : null
+              {activeTab?.isExited && <div className="terminal-notice" role="status">
+                <span>{t('tab.exited')}</span>
+                <button onClick={() => void handleNewTab(activeTab.cwd)}>{t('tab.reopen')}</button>
+              </div>}
+              {stale && activeTab.dismissedEnvironment !== environmentKey && (
+                <div role="status" className="terminal-notice">
+                  <span>
+                    {t('detect.changed', { old: activeTab.timeZone, zone: effective.timeZone, lang: effective.language })}
+                  </span>
+                  <button onClick={async () => {
+                    const cwd = activeTab.ptyId ? await window.api.pty.cwd(activeTab.ptyId).catch(() => null) : null
                     await handleNewTab(cwd || activeTab.cwd)
                   }}>{t('network.newHere')}</button>
-                  {' '}<button onClick={() => useTerminalStore.getState().updateTab(activeTab.id, {
-                    dismissedEnvironment: environment.version,
-                  })}>{t('network.keepTerminal')}</button>
+                  <button onClick={() => {
+                    useTerminalStore.getState().updateTab(activeTab.id, { dismissedEnvironment: environmentKey })
+                    requestFocus(n => n + 1)
+                  }}>{t('network.keepTerminal')}</button>
                 </div>
               )}
               <div style={{ flex: 1, position: 'relative', overflow: 'hidden', display: 'flex' }}>
@@ -702,6 +710,7 @@ export function TerminalApp() {
                     <TerminalView
                       key={tab.id}
                       ptyId={tab.ptyId}
+                      focusRequest={focusRequest}
                       isActive={!showHistory && tab.id === activeTabId}
                       cwd={tab.cwd}
                       onFileClick={(path) => setPreviewFile(path)}
@@ -719,7 +728,7 @@ export function TerminalApp() {
               </div>
             </div>
           )}
-          <StatusBar />
+          <StatusBar onSettings={() => setShowSettings(true)} />
         </div>
         {chatDrawerOpen && (
           <ChatErrorBoundary onFallbackToCliMode={() => setChatDrawerOpen(false)}>
@@ -729,7 +738,7 @@ export function TerminalApp() {
       </div>
 
       {showStats && <StatsView onClose={() => setShowStats(false)} />}
-      {showSettings && <SettingsPanel onClose={() => setShowSettings(false)} />}
+      {showSettings && <SettingsPanel onClose={() => { setShowSettings(false); requestFocus(n => n + 1) }} />}
       {showCommandPalette && (
         <CommandPalette
           onClose={() => setShowCommandPalette(false)}
@@ -793,13 +802,31 @@ export function getRecentProjects(): string[] {
 
 import type { TerminalTab } from './stores/terminal'
 
-function TitleTabBar({ tabs, environmentVersion, onShowEnvironment, activeTabId, onSelect, onClose, onNew, pendingCloseTabId, onCommandPalette, onSettings, onToggleChat, chatDrawerOpen }: {
-  environmentVersion: number; onShowEnvironment: (id: string) => void
+function TitleTabBar({ tabs, environmentKey, onShowEnvironment, activeTabId, onSelect, onClose, onNew, pendingCloseTabId, onCommandPalette, onSettings, onToggleChat, chatDrawerOpen }: {
+  environmentKey?: string; onShowEnvironment: (id: string) => void
   tabs: TerminalTab[]; activeTabId: string | null; pendingCloseTabId: string | null
   onSelect: (id: string) => void; onClose: (id: string) => void; onNew: () => void
   onCommandPalette?: () => void; onSettings?: () => void
   onToggleChat?: () => void; chatDrawerOpen?: boolean
 }) {
+  const listRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const selected = list.querySelector('[aria-current="true"]')
+    const reveal = () => selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(list)
+    if (selected) observer.observe(selected)
+    return () => observer.disconnect()
+  }, [activeTabId, environmentKey, tabs.length])
+  const titles = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const tab of tabs) {
+    if (titles.has(tab.title)) duplicates.add(tab.title)
+    titles.add(tab.title)
+  }
   const [hoveredBtn, setHoveredBtn] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<{ tabId: string; x: number; y: number } | null>(null)
   const { t } = useI18n()
@@ -813,58 +840,67 @@ function TitleTabBar({ tabs, environmentVersion, onShowEnvironment, activeTabId,
         padding: '0 8px'
       }}
     >
-      {isMac && <div style={{ width: 70 }} />}
-      {tabs.map((tab) => {
-        const isActive = tab.id === activeTabId
-        const isPendingClose = tab.id === pendingCloseTabId
-        return (
-          <div
-            key={tab.id}
-            data-testid="terminal-tab"
-            className="titlebar-no-drag"
-            onClick={() => onSelect(tab.id)}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              setContextMenu({ tabId: tab.id, x: e.clientX, y: e.clientY })
-            }}
-            title={shortenPath(tab.cwd)}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 6, padding: '0 12px', fontSize: 12,
-              color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
-              cursor: 'pointer',
-              background: isActive ? 'var(--bg-hover)' : 'transparent',
-              borderBottom: isActive ? '2px solid var(--accent)' : '2px solid transparent',
-              transition: 'background 0.12s',
-            }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
-            </svg>
-            {tab.title}
-            {tab.environmentVersion !== environmentVersion && (
-              <button style={{ fontSize: 10, color: 'var(--text-muted)' }}
-                onClick={event => { event.stopPropagation(); onShowEnvironment(tab.id) }}>
-                {t('network.old')}
-              </button>
-            )}
-            <span style={{ position: 'relative', display: 'inline-flex' }}>
-              <button
-                type="button"
-                className="terminal-tab-close"
-                data-pending={isPendingClose}
-                aria-label={isPendingClose ? t('tab.pressAgainToClose') : t('tab.closeTab')}
-                title={t('tab.closeTab')}
-                onClick={event => { event.stopPropagation(); onClose(tab.id) }}
-              >×</button>
-              {isPendingClose && (
-                <span role="status" className="terminal-tab-close-hint">
-                  {t('tab.pressAgainToClose')}
-                </span>
+      {isMac && <div style={{ width: 70, flexShrink: 0 }} />}
+      <div className="terminal-tabs titlebar-no-drag" ref={listRef} onWheel={event => {
+        if (event.deltaY && !event.deltaX) event.currentTarget.scrollLeft += event.deltaY
+      }}>
+        {tabs.map((tab, index) => {
+          const isActive = tab.id === activeTabId
+          const isPendingClose = tab.id === pendingCloseTabId
+          return (
+            <div
+              key={tab.id}
+              data-testid="terminal-tab"
+              aria-current={isActive}
+              data-confirming={isPendingClose}
+              className="titlebar-no-drag"
+              onClick={() => onSelect(tab.id)}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                setContextMenu({ tabId: tab.id, x: e.clientX, y: e.clientY })
+              }}
+              title={`${shortenPath(tab.cwd)} · ${tab.timeZone}`}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 6, padding: '0 12px', fontSize: 12,
+                color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
+                cursor: 'pointer',
+                background: isActive ? 'var(--bg-hover)' : 'transparent',
+                borderBottom: isActive ? '2px solid var(--accent)' : '2px solid transparent',
+                transition: 'background 0.12s',
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
+              </svg>
+              <span className="terminal-tab-label">{tab.title}</span>
+              {duplicates.has(tab.title) && <small>#{index + 1}</small>}
+              {tab.isExited ? <small>{t('tab.exited')}</small> : tab.isRunning &&
+                <span className="terminal-running" title={t('tab.running')} />}
+              {!tab.isExited && environmentKey && tab.environmentKey !== environmentKey && (
+                <button className="terminal-region" aria-label={t('network.old')} title={t('network.old')}
+                  onClick={event => { event.stopPropagation(); onShowEnvironment(tab.id) }}>
+                  {tab.region === 'auto' ? t('tab.system') : tab.region.toUpperCase()}
+                </button>
               )}
-            </span>
-          </div>
-        )
-      })}
+              <span style={{ position: 'relative', display: 'inline-flex' }}>
+                <button
+                  type="button"
+                  className="terminal-tab-close"
+                  data-pending={isPendingClose}
+                  aria-label={isPendingClose ? t('tab.pressAgainToClose') : t('tab.closeTab')}
+                  title={t('tab.closeTab')}
+                  onClick={event => { event.stopPropagation(); onClose(tab.id) }}
+                >×</button>
+                {isPendingClose && (
+                  <span role="status" className="terminal-tab-close-hint">
+                    {t('tab.pressAgainToClose')}
+                  </span>
+                )}
+              </span>
+            </div>
+          )
+        })}
+      </div>
       <div
         className="titlebar-no-drag"
         onClick={onNew}

@@ -1,6 +1,7 @@
-import { execFileSync } from 'child_process'
+import { execFile } from 'child_process'
 
 export interface MainHttpOptions {
+  signal?: AbortSignal
   method?: string
   headers?: Record<string, string>
   body?: string
@@ -43,7 +44,7 @@ async function fetchRequest(url: string, options: MainHttpOptions): Promise<Main
       method: options.method,
       headers: options.headers,
       body: options.body,
-      signal: controller.signal,
+      signal: options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal,
     })
     return new MainHttpResponse(res.status, await res.text())
   } finally {
@@ -74,11 +75,19 @@ async function curlRequest(url: string, options: MainHttpOptions): Promise<MainH
   }
   args.push(url)
 
-  const output = execFileSync('curl', args, {
-    input: options.body,
-    timeout: timeoutMs + 1500,
-    maxBuffer: options.maxBuffer ?? 2 * 1024 * 1024,
-    encoding: 'utf8',
+  const output = await new Promise<string>((resolve, reject) => {
+    const child = execFile('curl', args, {
+      signal: options.signal,
+      timeout: timeoutMs + 1500,
+      maxBuffer: options.maxBuffer ?? 2 * 1024 * 1024,
+      encoding: 'utf8',
+    }, (error, stdout) => {
+      // execFile errors include command arguments, which can contain credentials.
+      if (error) reject(options.signal?.reason ?? new Error(`curl failed (${error.code ?? 'timeout'})`))
+      else resolve(stdout)
+    })
+    child.stdin?.on('error', reject)
+    child.stdin?.end(options.body)
   })
 
   const markerIndex = output.lastIndexOf(marker)

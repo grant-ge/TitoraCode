@@ -26,7 +26,7 @@ function simplifyModel(model: string): string {
   return model.split('-').slice(0, 2).join(' ')
 }
 
-export function StatusBar() {
+export function StatusBar({ onSettings }: { onSettings: () => void }) {
   const { tabs, activeTabId, updateTab } = useTerminalStore()
   const { sleepInhibitorEnabled } = useSettingsStore()
   const { t } = useI18n()
@@ -107,7 +107,7 @@ export function StatusBar() {
       fontSize: 12, color: 'var(--text-muted)', flexShrink: 0, gap: 12
     }}>
       {/* Network indicator — colored dot + latency, click for detail popover */}
-      <NetworkIndicator />
+      <NetworkIndicator onSettings={onSettings} />
 
       {/* Git branch — SVG icon */}
       {!isMedium && activeTab?.gitBranch && (

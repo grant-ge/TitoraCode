@@ -1,3 +1,5 @@
+import type { DetectionState } from './detection'
+
 export interface NetworkProfile {
   proxyUrl: string
   tunnelUrl: string
@@ -6,7 +8,11 @@ export interface NetworkProfile {
   useHelper: boolean
 }
 
+export type NetworkStage = 'preparing' | 'switching' | 'verifying' | 'cancelling'
+
 export interface NetworkEnvironment {
+  detection?: DetectionState
+  stage?: NetworkStage
   expectedIp: string
   enabled: boolean
   version: number

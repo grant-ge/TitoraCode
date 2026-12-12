@@ -14,18 +14,19 @@ export interface SessionRecord {
   cwd: string
   createdAt: number
   closedAt?: number
-  status: 'active' | 'closed'
+  status: 'active' | 'closed' | 'exited'
 }
 
-export function Sidebar({ onSettings, onOpenProject, onNewSession, onCommandPalette, onStats, onFileClick }: {
+export function Sidebar({ onSettings, onOpenProject, onSelectTerminal, onNewSession, onCommandPalette, onStats, onFileClick }: {
   onSettings?: () => void
+  onSelectTerminal: (id: string) => void
   onOpenProject?: (cwd: string) => void
   onNewSession?: () => void
   onCommandPalette?: () => void
   onStats?: () => void
   onFileClick?: (path: string) => void
 }) {
-  const { tabs } = useTerminalStore()
+  const { tabs, activeTabId } = useTerminalStore()
   const { sidebarCollapsed, setSidebarCollapsed, pinnedProjects, pinProject, unpinProject } = useSettingsStore()
   const [hoveredDir, setHoveredDir] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<{ cwd: string; x: number; y: number } | null>(null)
@@ -52,7 +53,7 @@ export function Sidebar({ onSettings, onOpenProject, onNewSession, onCommandPale
     }
     return {
       id: tab.id, name: tab.title, cwd: tab.cwd,
-      createdAt: tabCreatedAtRef.current.get(tab.id)!, status: 'active' as const,
+      createdAt: tabCreatedAtRef.current.get(tab.id)!, status: tab.isExited ? 'exited' : 'active',
     }
   }), [tabs])
 
@@ -291,16 +292,12 @@ export function Sidebar({ onSettings, onOpenProject, onNewSession, onCommandPale
             </div>
             {pinnedProjects.map((dir, idx) => {
               const name = dir.replace(/\\/g, '/').split('/').pop() || 'terminal'
-              const hasActiveTab = tabs.some(t => t.cwd === dir)
+              const hasActiveTab = tabs.some(t => t.cwd === dir && !t.isExited)
               const isExpanded = expandedDirs.has('pin:' + dir)
               return (
                 <div key={'pin:' + dir} style={{ marginBottom: 2 }}>
                   <div
-                    onClick={() => {
-                      const existing = tabs.find(t => t.cwd === dir)
-                      if (existing) useTerminalStore.getState().setActiveTab(existing.id)
-                      else onOpenProject?.(dir)
-                    }}
+                    onClick={() => onOpenProject?.(dir)}
                     onContextMenu={(e) => { e.preventDefault(); setContextMenu({ cwd: dir, x: e.clientX, y: e.clientY }) }}
                     onMouseEnter={() => setHoveredDir('pin:' + dir)}
                     onMouseLeave={() => setHoveredDir(null)}
@@ -338,6 +335,7 @@ export function Sidebar({ onSettings, onOpenProject, onNewSession, onCommandPale
         </div>
 
         {Object.entries(projectGroups).map(([cwd, sessions]) => {
+          const shells = tabs.filter(tab => tab.cwd === cwd)
           const hasActive = sessions.some(s => s.status === 'active')
           const primarySession = sessions.find(s => s.status === 'active') || sessions[0]
           const displayName = primarySession.name || cwd.replace(/\\/g, '/').split('/').pop() || 'terminal'
@@ -346,14 +344,8 @@ export function Sidebar({ onSettings, onOpenProject, onNewSession, onCommandPale
           return (
             <div key={cwd} style={{ marginBottom: 2 }}>
               <div
-                onClick={() => {
-                  if (hasActive) {
-                    const activeSession = sessions.find(s => s.status === 'active')
-                    if (activeSession) useTerminalStore.getState().setActiveTab(activeSession.id)
-                  } else {
-                    onOpenProject?.(cwd)
-                  }
-                }}
+                data-testid="sidebar-project"
+                onClick={() => onOpenProject?.(cwd)}
                 onContextMenu={(e) => { e.preventDefault(); setContextMenu({ cwd, x: e.clientX, y: e.clientY }) }}
                 onMouseEnter={() => setHoveredDir(cwd)}
                 onMouseLeave={() => setHoveredDir(null)}
@@ -386,11 +378,21 @@ export function Sidebar({ onSettings, onOpenProject, onNewSession, onCommandPale
                     {displayName}
                   </span>
                 )}
+                {shells.length > 1 && <button className="shell-count" title={t('tab.sessions')}
+                  aria-expanded={expandedDirs.has('shell:' + cwd)}
+                  onClick={e => { e.stopPropagation(); toggleDir('shell:' + cwd) }}>{shells.length}</button>}
                 {hasActive && <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--success)', flexShrink: 0 }} />}
                 {!hasActive && primarySession.closedAt && (
                   <span style={{ fontSize: 10, color: 'var(--text-muted)', flexShrink: 0 }}>{formatTimeAgo(primarySession.closedAt)}</span>
                 )}
               </div>
+              {expandedDirs.has('shell:' + cwd) && shells.map(tab => (
+                <button key={tab.id} className="shell-row" aria-current={activeTabId === tab.id}
+                  onClick={() => onSelectTerminal(tab.id)}>
+                  <span>#{tabs.indexOf(tab) + 1} {tab.title}</span>
+                  <small>{tab.isExited ? t('tab.exited') : tab.region === 'auto' ? t('tab.system') : tab.region.toUpperCase()}</small>
+                </button>
+              ))}
               {isExpanded && <FileTree rootPath={cwd} onFileClick={(p) => onFileClick?.(p)} />}
             </div>
           )

@@ -1,3 +1,4 @@
+import type { DetectionSettings } from '../shared/detection'
 import type { Preview } from '../main/workspace-files'
 import type { NetworkEnvironment, NetworkProfile } from '../shared/network'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
@@ -44,7 +45,12 @@ const api = {
   },
 
   network: {
+    detection: (settings: DetectionSettings) =>
+      ipcRenderer.invoke('network:detection', settings) as Promise<{ success: boolean; error?: string }>,
+    refresh: (details = false) => ipcRenderer.invoke('network:refresh', details) as Promise<void>,
     state: () => ipcRenderer.invoke('network:state') as Promise<NetworkEnvironment>,
+    cancel: () => ipcRenderer.invoke('network:cancel') as Promise<{ success: boolean; error?: string }>,
+    lastGood: () => ipcRenderer.invoke('network:lastGood') as Promise<NetworkProfile | null>,
     profile: () => ipcRenderer.invoke('network:profile') as Promise<NetworkProfile | null>,
     save: (profile: NetworkProfile) => ipcRenderer.invoke('network:save', profile) as Promise<{ success: boolean; error?: string }>,
     enable: (profile: NetworkProfile) => ipcRenderer.invoke('network:enable', profile) as Promise<{ success: boolean; error?: string }>,
@@ -68,7 +74,7 @@ const api = {
     killAll: () =>
       ipcRenderer.invoke('pty:killAll'),
     sessions: () => ipcRenderer.invoke('pty:sessions') as Promise<Array<{
-      id: string; cwd: string; environmentVersion: number; exited: boolean
+      id: string; cwd: string; environmentVersion: number; region: string; timeZone: string; environmentKey: string; exited: boolean
     }>>,
     subscribe: (id: string, token: string, callback: (data: string) => void) => {
       const listener = (_: unknown, event: { token: string; data: string }) => {
@@ -161,13 +167,13 @@ const api = {
     }>,
     reconnect: (manual = false) => ipcRenderer.invoke('tun:reconnect', manual) as Promise<{ success: boolean; error?: string }>,
     stop: () => ipcRenderer.invoke('tun:stop') as Promise<{ success: boolean; error?: string }>,
-    testConnectivity: (exitIp?: string) => ipcRenderer.invoke('tun:testConnectivity', exitIp) as Promise<{ success: boolean; latency?: number; error?: string; actualIp?: string }>,
+    testConnectivity: (exitIp?: string, manual = false) => ipcRenderer.invoke('tun:testConnectivity', exitIp, manual) as Promise<{ success: boolean; latency?: number; error?: string; actualIp?: string }>,
     recentActivity: (windowMs?: number) => ipcRenderer.invoke('tun:recentActivity', windowMs) as Promise<{ successes: number; failures: number }>,
     diagnostics: () => ipcRenderer.invoke('tun:diagnostics') as Promise<Record<string, unknown>>,
     onInstallProgress: (callback: (event: { step: string; pct: number }) => void) => {
       const listener = (_: unknown, event: { step: string; pct: number }) => callback(event)
       ipcRenderer.on('tun:installProgress', listener)
-      return () => ipcRenderer.removeListener('tun:installProgress', listener)
+      return () => { ipcRenderer.removeListener('tun:installProgress', listener) }
     },
     onInterfaceAlert: (callback: (event: { interfaces: string[] }) => void) => {
       const listener = (_: unknown, event: { interfaces: string[] }) => callback(event)
@@ -180,7 +186,7 @@ const api = {
       actualIp: string | null
       expectedIp: string | null
       error: string | null
-      lastTestAt: number
+      lastTestAt: number | null
     }) => void) => {
       const listener = (_: unknown, update: Parameters<typeof callback>[0]) => callback(update)
       ipcRenderer.on('tun:statusUpdate', listener)
@@ -197,6 +203,7 @@ const api = {
   },
 
   browser: {
+    hasWindows: () => ipcRenderer.invoke('browser:hasWindows') as Promise<boolean>,
     open: (url: string) => ipcRenderer.invoke('browser:open', url) as Promise<{ success?: boolean; error?: string }>,
     closeAll: () => ipcRenderer.invoke('browser:closeAll'),
     openEmpty: () => ipcRenderer.invoke('browser:openEmpty') as Promise<{ success?: boolean; error?: string }>,

@@ -3,11 +3,12 @@ import * as dns from 'dns'
 dns.setDefaultResultOrder('ipv4first')
 
 import log from './logger'
-import { app, BrowserWindow, ipcMain, shell, dialog, Menu, session, nativeImage, clipboard, Notification, powerSaveBlocker } from 'electron'
+import { app, BrowserWindow, ipcMain, shell, dialog, Menu, session, nativeImage, clipboard, Notification, powerMonitor, powerSaveBlocker } from 'electron'
 import { join, resolve, normalize, delimiter, sep } from 'path'
 import { existsSync, mkdirSync } from 'fs'
 import { access, stat, writeFile } from 'fs/promises'
 import { promisify } from 'util'
+import { setTimeout as delayFor } from 'node:timers/promises'
 import { execFile } from 'child_process'
 import * as os from 'os'
 import { closeDirectories, closeDirectory, directoryPage, readPreview } from './workspace-files'
@@ -24,13 +25,17 @@ import { SessionRecorder } from './session/session-recorder'
 import { getDeviceId } from './subscription/device-id'
 import { fetchSubscription, detectRegion } from './proxy/subscription'
 import { parseProxyUrl } from './proxy/sing-box-config'
+import { defaultDetection, type DetectionSettings } from '../shared/detection'
+import { NetworkMonitor } from './proxy/network-monitor'
+import { resolveEnvironment, validateDetection } from './proxy/environment-resolver'
+import { detectNetwork } from './proxy/network-detector'
 import { NetworkController } from './proxy/network-controller'
 import { readNetworkPreferences, saveNetworkPreferences, validateNetworkProfile, type NetworkPreferences } from './proxy/network-preferences'
-import { REGION_ENV, type NetworkProfile } from '../shared/network'
+import { REGION_ENV, type NetworkProfile, type NetworkStage } from '../shared/network'
 import { SingBoxManager } from './proxy/sing-box-manager'
 import { StatsCollector } from './stats/stats-collector'
 import { BrowserInterceptor } from './browser/browser-interceptor'
-import { openBrowserWindow, openBrowserEmpty, closeAllBrowserWindows } from './browser/browser-window'
+import { openBrowserWindow, openBrowserEmpty, closeAllBrowserWindows, getAllBrowserWindows } from './browser/browser-window'
 import { ChatStore } from './chat/chat-store'
 import { ChatManager } from './chat/chat-manager'
 import { registerChatIPC, unregisterChatIPC } from './chat/chat-ipc'
@@ -69,6 +74,9 @@ const terminalSessions = new Map<string, {
   channel: OutputChannel
   cwd: string
   environmentVersion: number
+  region: string
+  environmentKey: string
+  timeZone: string
   exited: boolean
   exitCode?: number
 }>()
@@ -201,6 +209,7 @@ function createWindow(): void {
   mainWindow.webContents.on('will-navigate', (e) => e.preventDefault())
 
   mainWindow.on('closed', () => {
+    monitor.stop()
     mainWindow = null
   })
 
@@ -295,7 +304,7 @@ ipcMain.handle('tun:getInfo', async () => {
  * Timeout is aggressive (8s) — we're just checking if the TCP path works,
  * not benchmarking. Returns true if cloudflare trace returns HTTP 200.
  */
-async function probeDirectProxy(proxyUrl: string): Promise<boolean> {
+async function probeDirectProxy(proxyUrl: string, signal: AbortSignal): Promise<boolean> {
   try {
     const { execFile } = await import('child_process')
     const { promisify } = await import('util')
@@ -306,7 +315,7 @@ async function probeDirectProxy(proxyUrl: string): Promise<boolean> {
       '-o', '/dev/null',
       '-w', '%{http_code}',
       'https://www.cloudflare.com/cdn-cgi/trace',
-    ], { timeout: 10000 })
+    ], { timeout: 10000, signal })
     const ok = stdout.trim() === '200'
     log.info(`[probeDirectProxy] HTTP ${stdout.trim()} → ${ok ? 'OK' : 'FAIL'}`)
     return ok
@@ -322,7 +331,7 @@ async function probeDirectProxy(proxyUrl: string): Promise<boolean> {
  * any), picks the best tunnel node, and starts sing-box. Throws on failure
  * so callers can do their own error reporting / IPC return value.
  */
-async function startTunInternal(proxyUrl: string, tunnelUrl: string, useHelper: boolean, signal: AbortSignal): Promise<string> {
+async function prepareTunnel(proxyUrl: string, tunnelUrl: string, signal: AbortSignal) {
   if (typeof proxyUrl !== 'string' || proxyUrl.length > 500 || proxyUrl.length < 5) {
     log.error(`[startTun] invalid proxy URL (len=${proxyUrl?.length})`)
     throw new Error('Invalid proxy URL')
@@ -334,7 +343,7 @@ async function startTunInternal(proxyUrl: string, tunnelUrl: string, useHelper: 
   if (tunnelUrl && typeof tunnelUrl === 'string' && tunnelUrl.length > 5) {
     try {
       log.info(`[startTun] fetching tunnel subscription...`)
-      const nodes = await fetchSubscription(tunnelUrl)
+      const nodes = await fetchSubscription(tunnelUrl, 15000, signal)
       const tunnelNode = nodes.find(n => n.type === 'hysteria2')
         || nodes.find(n => n.type === 'vless')
         || nodes.find(n => n.type === 'trojan')
@@ -350,6 +359,12 @@ async function startTunInternal(proxyUrl: string, tunnelUrl: string, useHelper: 
     }
   }
 
+  signal.throwIfAborted()
+  return tunnelOutbound
+}
+
+async function startTunInternal(proxyUrl: string, tunnelOutbound: Awaited<ReturnType<typeof prepareTunnel>>,
+  useHelper: boolean, signal: AbortSignal): Promise<string> {
   // ─── Smart tunnel fallback ───────────────────────────────────────
   // When a tunnel is available, try direct SOCKS5 first (faster, lower
   // latency). Only fall back to the chain (tunnel → SOCKS5) if direct
@@ -362,7 +377,8 @@ async function startTunInternal(proxyUrl: string, tunnelUrl: string, useHelper: 
   signal.throwIfAborted()
   if (tunnelOutbound) {
     log.info(`[startTun] smart fallback: probing direct SOCKS5 before deciding mode...`)
-    const directOk = await probeDirectProxy(proxyUrl)
+    const directOk = await probeDirectProxy(proxyUrl, signal)
+    signal.throwIfAborted()
     if (directOk) {
       log.info(`[startTun] direct SOCKS5 works → skipping tunnel (faster)`)
       tunnelOutbound = undefined
@@ -425,9 +441,10 @@ ipcMain.handle('helper:uninstall', async () => {
   }
 })
 
-ipcMain.handle('tun:testConnectivity', async (_event, exitIp?: string) => {
+ipcMain.handle('tun:testConnectivity', async (_event, exitIp?: string, manual = false) => {
+  if (network.state.phase !== 'on') return { success: false, error: 'Network unavailable' }
   if (MOCK_MODE) return { success: true, latency: 42, actualIp: '1.2.3.4' }
-  const result = await singBoxManager.testConnectivity(exitIp)
+  const result = await singBoxManager.testConnectivity(exitIp, manual)
   if (!result.success) {
     errorReporter.reportBizError('tun_connectivity', result.error || 'Connectivity test failed', {
       deviceId: getDeviceId(),
@@ -461,7 +478,7 @@ ipcMain.handle('tun:recentActivity', (_event, windowMs?: number) => {
 /** Validate and sanitize proxy settings from renderer */
 // Resolve proxy URL: if it's a subscription URL (https://), fetch and return first usable node
 const ALLOWED_PROXY_PROTOCOLS = ['socks5:', 'socks:', 'http:', 'https:']
-async function resolveProxyUrl(url: string) {
+async function resolveProxyUrl(url: string, signal: AbortSignal) {
   if (typeof url !== 'string' || !url) return { resolved: url, isSubscription: false }
 
   // Distinguish proxy URL from subscription URL:
@@ -490,7 +507,7 @@ async function resolveProxyUrl(url: string) {
 
   // Subscription URL — fetch and filter usable nodes only
   try {
-    const nodes = await fetchSubscription(url)
+    const nodes = await fetchSubscription(url, 15000, signal)
     log.info(`[resolveUrl] fetched ${nodes.length} nodes: ${nodes.map(n => `${n.name}(${n.type}, usable=${n.usable})`).join(', ')}`)
     if (!nodes.length) return { resolved: '', isSubscription: true, error: 'No nodes found in subscription' }
 
@@ -517,6 +534,7 @@ const preferencePath = join(app.getPath('userData'), 'network-settings.enc')
 let preferences: NetworkPreferences = { enabled: false, profile: null }
 try {
   preferences = readNetworkPreferences(preferencePath)
+  if (preferences.enabled && preferences.profile) preferences.lastGood ??= preferences.profile
 } catch (error) {
   log.warn('Unable to load local network settings', error)
 }
@@ -528,27 +546,28 @@ function remember(value: NetworkPreferences): void {
 
 let tunnelTouched = false
 
-async function connectProfile(profile: NetworkProfile, signal: AbortSignal) {
+async function connectProfile(profile: NetworkProfile, signal: AbortSignal, progress: (stage: NetworkStage) => void) {
   await startupCleanup
   signal.throwIfAborted()
-  const resolved = await resolveProxyUrl(profile.proxyUrl)
+  const resolved = await resolveProxyUrl(profile.proxyUrl, signal)
   if (resolved.error || !resolved.resolved) throw new Error(resolved.error || 'No proxy endpoint')
   const region = resolved.detectedRegion && resolved.detectedRegion !== 'auto' ? resolved.detectedRegion : profile.region
   signal.throwIfAborted()
   if (MOCK_MODE) return { region, endpoint: resolved.resolved, exitIp: profile.exitIp }
-  if (!singBoxManager.isInstalled()) {
-    await singBoxManager.install((step, pct) => safeSend('tun:installProgress', { step, pct }))
-  }
+  const tunnel = await prepareTunnel(resolved.resolved, profile.tunnelUrl, signal)
+  await singBoxManager.ensureInstalled((step, pct) => safeSend('tun:installProgress', { step, pct }), signal)
   signal.throwIfAborted()
+  progress('switching')
   tunnelTouched = true
   if ((await singBoxManager.getInfoFresh()).tunRunning) await singBoxManager.stop(false)
   signal.throwIfAborted()
-  const endpoint = await startTunInternal(resolved.resolved, profile.tunnelUrl, profile.useHelper, signal)
+  const endpoint = await startTunInternal(resolved.resolved, tunnel, profile.useHelper, signal)
+  progress('verifying')
   let lastError = 'Connectivity test failed'
   for (const delay of [500, 2000, 4000]) {
-    await new Promise(resolve => setTimeout(resolve, delay))
+    await delayFor(delay, undefined, { signal })
     signal.throwIfAborted()
-    const test = await singBoxManager.testConnectivity(profile.exitIp || undefined)
+    const test = await singBoxManager.testConnectivity(profile.exitIp || undefined, false, signal)
     if (test.success) return { region, endpoint, exitIp: test.actualIp || profile.exitIp }
     lastError = test.error || lastError
     if (delay === 4000 && !(profile.exitIp && test.actualIp && test.actualIp !== profile.exitIp)
@@ -558,6 +577,11 @@ async function connectProfile(profile: NetworkProfile, signal: AbortSignal) {
   }
   throw new Error(lastError)
 }
+
+// Never perform a public lookup in the desktop test harness.
+const monitor = new NetworkMonitor((signal, details, shellReady) => detectNetwork(signal, details,
+  MOCK_MODE ? async path => JSON.parse(process.env.INKESS_MOCK_EXITS || '{}')[path] : undefined, shellReady,
+), publishNetwork)
 
 let browserEnvironment = 0
 const network = new NetworkController({
@@ -573,7 +597,8 @@ const network = new NetworkController({
       closeAllBrowserWindows()
       browserEnvironment = state.version
     }
-    safeSend('network:changed', state)
+    syncMonitor()
+    publishNetwork()
   },
 })
 
@@ -586,26 +611,49 @@ async function runNetworkAction(action: () => Promise<void>) {
   }
 }
 
-ipcMain.handle('network:state', () => network.state)
+function syncMonitor() {
+  const { enabled, phase } = network.state
+  const available = !!mainWindow && _quitState === 'idle' && !enabled && !tunnelTouched &&
+    (phase === 'off' || phase === 'error')
+  monitor.configure(available, preferences.detection ?? defaultDetection)
+}
+
+function networkSnapshot() {
+  return { ...network.state, detection: {
+    settings: preferences.detection ?? defaultDetection, checking: monitor.checking,
+    report: monitor.report, effective: shellEnvironment().effective,
+  } }
+}
+
+function publishNetwork() {
+  safeSend('network:changed', networkSnapshot())
+}
+
+ipcMain.handle('network:state', networkSnapshot)
+ipcMain.handle('network:detection', (_event, input: DetectionSettings) => runNetworkAction(async () => {
+  remember({ ...preferences, detection: validateDetection(input) })
+  syncMonitor()
+  publishNetwork()
+}))
+ipcMain.handle('network:refresh', (_event, details?: boolean) => monitor.refresh(details === true))
 ipcMain.handle('network:profile', () => preferences.profile)
+ipcMain.handle('network:lastGood', () => preferences.lastGood ?? (preferences.enabled ? preferences.profile : null))
+ipcMain.handle('browser:hasWindows', () => getAllBrowserWindows().some(w => !w.isDestroyed()))
+ipcMain.handle('network:cancel', () => runNetworkAction(async () => {
+  await network.cancel()
+  if (network.state.phase === 'off' && preferences.enabled) remember({ ...preferences, enabled: false })
+}))
 ipcMain.handle('network:save', (_event, input: NetworkProfile) => runNetworkAction(async () => {
   if (network.state.phase !== 'off') throw new Error('Stop the network before saving an inactive profile')
-  remember({ enabled: false, profile: validateNetworkProfile(input) })
+  remember({ ...preferences, enabled: false, profile: validateNetworkProfile(input) })
 }))
 ipcMain.handle('network:enable', (_event, input: NetworkProfile) => runNetworkAction(async () => {
   if (['connecting', 'stopping'].includes(network.state.phase)) throw new Error('Network is busy')
   const wasEnabled = network.state.enabled
   const profile = validateNetworkProfile(input)
-  remember({ enabled: false, profile })
   singBoxManager.clearAuthDenyCooldown()
-  await network.connect(profile)
+  await network.connect(profile, true, () => remember({ ...preferences, enabled: true, profile, lastGood: profile }))
   if (network.state.phase !== 'on') return
-  try {
-    remember({ enabled: true, profile })
-  } catch (error) {
-    await network.stop()
-    throw error
-  }
   if (!wasEnabled && !MOCK_MODE) {
     void openBrowserWindow('https://browserleaks.com/ip', getBrowserConfig(), true)
       .catch(err => log.warn('IP check page:', err.message))
@@ -623,19 +671,17 @@ ipcMain.handle('tun:reconnect', (_event, manual?: boolean) => runNetworkAction(a
   const retry = manual === true && network.state.phase === 'error'
   if (!profile || (!enabled && !retry) || network.state.phase === 'stopping') throw new Error('Network is disabled')
   if (manual === true) singBoxManager.clearAuthDenyCooldown()
-  await network.connect(profile)
-  if (retry && network.state.phase === 'on') remember({ enabled: true, profile })
+  await network.connect(profile, false, retry ? () => remember({ ...preferences, enabled: true, profile, lastGood: profile }) : undefined)
 }))
 
-function terminalRegionEnvironment(): Record<string, string> {
-  if (network.state.enabled) return REGION_ENV[network.state.region] || {}
+function shellEnvironment() {
   const language = process.env.LANG || app.getSystemLocale().replace(/-/g, '_') + '.UTF-8'
-  return {
+  return resolveEnvironment(network.state, {
     TZ: process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone,
     LANG: language,
     LC_ALL: process.env.LC_ALL || '',
     LC_CTYPE: process.env.LC_CTYPE || language,
-  }
+  }, monitor.report, preferences.detection)
 }
 
 ipcMain.handle('pty:cwd', async (_event, id: string) => {
@@ -657,6 +703,7 @@ ipcMain.handle('pty:create', async (_event, options: {
       return { error: `Directory does not exist: ${options.cwd}` }
     }
 
+    await monitor.beforeLaunch()
     if (_quitState !== 'idle' || _event.sender.isDestroyed()) return { error: 'Workspace closed' }
 
     let command: string | undefined
@@ -674,7 +721,7 @@ ipcMain.handle('pty:create', async (_event, options: {
     mkdirSync(codexConfigDir, { recursive: true })
 
     // Snapshot the committed region and generation in the same synchronous PTY creation.
-    const regionOverrides = terminalRegionEnvironment()
+    const { values: regionOverrides, effective } = shellEnvironment()
 
     // Browser interceptor env (BROWSER, INKESS_BROWSER_SOCK, ZDOTDIR)
     const interceptorEnv = browserInterceptor.getEnv()
@@ -735,7 +782,9 @@ ipcMain.handle('pty:create', async (_event, options: {
       () => ptyManager.setPaused(id, true),
       () => ptyManager.setPaused(id, false),
     )
-    const terminal = { exitCode: undefined as number | undefined, channel, cwd: options.cwd, environmentVersion: network.state.version, exited: false }
+    const metadata = { environmentVersion: network.state.version, region: effective.region,
+      environmentKey: effective.key, timeZone: effective.timeZone }
+    const terminal = { exitCode: undefined as number | undefined, channel, cwd: options.cwd, ...metadata, exited: false }
     terminalSessions.set(id, terminal)
     ptyMonitor.watch(id)
     const title = options.cwd.replace(/\\/g, '/').split('/').pop() || 'terminal'
@@ -757,15 +806,15 @@ ipcMain.handle('pty:create', async (_event, options: {
       sessionRecorder.closeSession(id)
     })
     analytics.track('tab_create')
-    return { id, environmentVersion: network.state.version }
+    return { id, ...metadata }
   } catch (err) {
     log.error('pty:create failed:', err)
     return { error: (err as Error).message }
   }
 })
 
-ipcMain.handle('pty:sessions', () => Array.from(terminalSessions, ([id, { cwd, environmentVersion, exited }]) => ({
-  id, cwd, environmentVersion, exited,
+ipcMain.handle('pty:sessions', () => Array.from(terminalSessions, ([id, { cwd, environmentVersion, region, timeZone, environmentKey, exited }]) => ({
+  id, cwd, environmentVersion, region, timeZone, environmentKey, exited,
 })))
 ipcMain.on('pty:attach', (_event, id, token) => {
   const terminal = terminalSessions.get(id)
@@ -1095,7 +1144,7 @@ async function initChatMode(): Promise<void> {
         const info = mgr.getInfo()
         return info.installed ? info.path : ''
       },
-      regionEnv: terminalRegionEnvironment,
+      regionEnv: () => shellEnvironment().values,
       extraEnv: () => {
         // PATH parity with PTY mode: tools env + Homebrew/.local/bin/etc. via
         // buildBasePath, plus the active engine bin dirs prepended so codex/claude
@@ -1127,6 +1176,10 @@ async function initChatMode(): Promise<void> {
 
     registerChatIPC({
       mainWindow: () => mainWindow,
+      beforeLaunch: async () => {
+        await monitor.beforeLaunch()
+        if (_quitState !== 'idle' || !mainWindow) throw new Error('Workspace closed')
+      },
       store: chatStore,
       manager: chatManager,
       claudeConfigDir,
@@ -1190,10 +1243,13 @@ app.whenReady().then(async () => {
   // --- Chat mode wiring (spec §3) -----------------------------------------
   await initChatMode()
 
+  powerMonitor.on('resume', () => monitor.networkChanged())
   createWindow()
   setupMenu()
   if (preferences.enabled && preferences.profile) {
     void network.connect(preferences.profile).catch(err => log.warn('Network restore:', err.message))
+  } else {
+    syncMonitor()
   }
 
   analytics.track('app_launch', {
@@ -1219,6 +1275,7 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow()
+      syncMonitor()
     }
   })
 })
@@ -1306,6 +1363,7 @@ app.on('before-quit', (event) => {
   }
 
   _quitState = 'running'
+  monitor.stop()
   doQuitWork()
     .catch((err) => log.error('[before-quit] doQuitWork rejected:', err))
     .finally(() => {

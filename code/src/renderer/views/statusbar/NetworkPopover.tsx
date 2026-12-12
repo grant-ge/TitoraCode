@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { DetectionSummary } from '../settings/NetworkDetectionPanel'
 import { useNetworkStore } from '../../stores/network'
 import { useI18n } from '../../i18n'
 
 interface NetworkPopoverProps {
   anchorEl: HTMLElement | null
   onClose: () => void
+  onSettings: () => void
 }
 
 /**
@@ -16,7 +18,7 @@ interface NetworkPopoverProps {
  * Reads + writes useNetworkStore; does not manage its own async state.
  * Network errors from actions are surfaced via the store's lastError.
  */
-export function NetworkPopover({ anchorEl, onClose }: NetworkPopoverProps) {
+export function NetworkPopover({ anchorEl, onClose, onSettings }: NetworkPopoverProps) {
   const { t } = useI18n()
   const phase = useNetworkStore(s => s.environment.phase)
   const tunRunning = useNetworkStore(s => s.tunRunning)
@@ -94,7 +96,7 @@ export function NetworkPopover({ anchorEl, onClose }: NetworkPopoverProps) {
     try {
       // Pass current expectedIp so the probe also verifies the exit IP
       // matches the subscription's allocated one.
-      const result = await window.api.tun.testConnectivity(expectedIp || undefined)
+      const result = await window.api.tun.testConnectivity(expectedIp || undefined, true)
       if (!result.success && result.error) safeSetActionError(result.error)
     } catch (err) {
       safeSetActionError(err instanceof Error ? err.message : String(err))
@@ -139,19 +141,33 @@ export function NetworkPopover({ anchorEl, onClose }: NetworkPopoverProps) {
     ? t('network.offline')
     : lastError
     ? t('network.error')
-    : t('network.connected')
+    : !actualIp ? t('network.unverified') : t('network.connected')
 
   const statusColor = reconnecting || testing || phase === 'off'
     ? 'var(--text-muted)'
     : !tunRunning || lastError
     ? 'var(--error, #ef4444)'
-    : 'var(--success, #22c55e)'
+    : !actualIp ? 'var(--text-muted)' : 'var(--success, #22c55e)'
 
   const ipMismatch = actualIp && expectedIp && actualIp !== expectedIp
   const testDisabled = testing || reconnecting || phase !== 'on'
   const reconnectDisabled = testing || reconnecting || (phase !== 'on' && phase !== 'error')
 
   if (!pos) return null
+  if (phase === 'off') return (
+    <div ref={popoverRef} style={{
+      position: 'fixed', left: pos.left, bottom: pos.bottom, width: 280,
+      background: 'var(--bg-secondary)', border: '1px solid var(--border)',
+      borderRadius: 8, boxShadow: '0 8px 24px #0003', padding: 12,
+      color: 'var(--text-primary)', fontSize: 12, zIndex: 1000, whiteSpace: 'normal',
+      maxHeight: 'calc(100vh - 60px)', overflowY: 'auto',
+    }}>
+      <DetectionSummary compact />
+      <button className="settings-action" style={{ width: '100%', marginTop: 8 }} onClick={onSettings}>
+        {t('detect.settings')}
+      </button>
+    </div>
+  )
   return (
     <div
       ref={popoverRef}
@@ -183,9 +199,10 @@ export function NetworkPopover({ anchorEl, onClose }: NetworkPopoverProps) {
       <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 12px', color: 'var(--text-secondary)', marginBottom: 10 }}>
         <span>{t('network.exitIp')}</span>
         <span style={{ fontFamily: 'var(--font-mono, monospace)', color: ipMismatch ? 'var(--error, #ef4444)' : 'var(--text-primary)' }}>
-          {actualIp || '—'}
+          {actualIp || (phase === 'on' ? t('network.unverified') : '—')}
         </span>
 
+        {expectedIp && <><span>{t('network.expectedExit')}</span><span>{expectedIp}</span></>}
         <span>{t('network.latency')}</span>
         <span>{latencyMs != null ? `${latencyMs} ms` : '—'}</span>
 

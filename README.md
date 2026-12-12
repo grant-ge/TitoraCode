@@ -17,9 +17,23 @@ TitoraCode is a desktop terminal workspace for Claude Code and Codex on macOS an
 2. Open a project folder and start a terminal. Starting with v1.4.14, Apple Silicon builds include Claude Code and Codex. You can run `claude` or `codex` immediately. Windows fetches missing CLIs and developer tools during setup.
 3. To use your own proxy, open **Settings → Network**, enter the proxy address, choose a region, and enable the profile. TitoraCode saves it on your machine. Terminals use the system network by default.
 
-After a network change, existing terminals stay open and show a **Previous environment** indicator. Open a new terminal to use the new network, language, and time zone. If you are moving from Inkess Code, reopen your project folders and configure your network profile in TitoraCode, which uses its own application ID and data directory.
+Existing terminals retain their startup language and time zone. Their traffic still follows changes to system routing. If you are moving from Inkess Code, reopen your project folders and configure your network profile in TitoraCode, which uses its own application ID and data directory.
 
-## Workspace changes on main
+## What's new in 1.4.15
+
+- **Network switching** shows preparation, switching and verification progress. You can cancel a connection attempt or restore your last working profile. A failed subscription lookup leaves the current connection in place.
+- **Terminal switching** returns to the last live shell in each project. Choose another shell from the sidebar, or reopen an exited shell. When time zone or language settings change, you can keep working or open a new terminal in the same directory. The new shell starts a separate CLI session.
+- **System network detection** can match new shells to a VPN exit without enabling a TitoraCode proxy. See the [settings screenshot](docs/network-detection.png) and [switching behavior and measurements in Chinese](docs/workspace-continuity.zh-CN.md).
+
+### Using a VPN on your computer
+
+Leave TitoraCode network enhancement off and select **Settings → Network → Enable detection**. Click the network indicator to compare the system and Shell exits. New processes use the Shell exit time zone by default. You can override the IANA time zone or opt into language matching. Enabling a TitoraCode proxy pauses detection and gives the proxy region priority.
+
+By default TitoraCode checks both paths with [GeoJS](https://www.geojs.io/docs/v1/endpoints/geo/) at startup, on network interface changes and wake, and every five minutes. Failed checks retry after 30 seconds. The optional IPv4 and IPv6 comparison also contacts Cloudflare. Each service sees the public IP of the request. Reports stay in memory and the interface shows masked addresses. Turn detection off to return to system settings.
+
+The Shell check uses the CLI launch environment. Shell profiles and VPN rules for different apps or domains may route Claude and Codex differently. If auto-detection cannot determine a time zone, new shells use the system time zone.
+
+### Terminals and files
 
 - Close a terminal from its tab. Opening History keeps live terminals running. If the workspace reloads while the app is running, it reconnects to surviving shells and replays recent output. History marks incomplete recordings.
 - Expand a large folder to see up to 500 entries at a time. Text previews load in pages, and long lines use plain text. Chat history opens at the most recent messages and lets you load older messages on demand.
@@ -58,7 +72,7 @@ cd code
 npm run dist:mac:local
 ```
 
-The signing step uses a Developer ID Application certificate from your macOS keychain. Set `CSC_NAME` to select an identity. Apple Silicon builds verify both upstream CLI archives and include their binaries and license files.
+The signing step uses a Developer ID Application certificate from your macOS keychain. Set `CSC_NAME` to select an identity. Apple Silicon builds verify both upstream CLI archives and include their binaries and license files. The local script skips notarization. For distribution, submit the signed DMG to Apple, staple and validate the accepted ticket, then compute the checksum of the final DMG.
 
 ## License
 

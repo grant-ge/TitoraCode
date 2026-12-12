@@ -10,9 +10,17 @@
 
 import { existsSync, chmodSync } from 'fs'
 import { join } from 'path'
-import { execSync } from 'child_process'
+import { execFile } from 'child_process'
+import { promisify } from 'util'
 import log from '../logger'
 import { HelperClient } from './helper-client'
+
+const execFileAsync = promisify(execFile)
+
+async function runAdminScript(script: string, timeout: number) {
+  const source = `do shell script ${JSON.stringify(script)} with administrator privileges`
+  await execFileAsync('osascript', ['-e', source], { timeout })
+}
 
 const HELPER_LABEL = 'com.titora.code.helper'
 const HELPER_INSTALL_DIR = '/Library/PrivilegedHelperTools'
@@ -103,10 +111,7 @@ export class HelperInstaller {
     log.info('[helper-installer] installing helper daemon (one-time admin prompt)...')
 
     try {
-      execSync(
-        `osascript -e 'do shell script "${script.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" with administrator privileges'`,
-        { timeout: 60_000, stdio: 'pipe' },
-      )
+      await runAdminScript(script, 60_000)
       log.info('[helper-installer] helper daemon installed successfully')
     } catch (err) {
       const msg = (err as Error).message
@@ -129,10 +134,7 @@ export class HelperInstaller {
     ].join('; ')
 
     try {
-      execSync(
-        `osascript -e 'do shell script "${script.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" with administrator privileges'`,
-        { timeout: 30_000, stdio: 'pipe' },
-      )
+      await runAdminScript(script, 30_000)
       log.info('[helper-installer] helper daemon uninstalled')
     } catch (err) {
       throw new Error(`Helper uninstallation failed: ${(err as Error).message}`)
@@ -234,14 +236,11 @@ export class HelperInstaller {
         const reloadScript = [
           `launchctl bootout system/${HELPER_LABEL} 2>/dev/null || true`,
           `sleep 2`,
-          `launchctl bootstrap system \\"${PLIST_DEST}\\" 2>/dev/null || { sleep 1; launchctl bootstrap system \\"${PLIST_DEST}\\"; }`,
+          `launchctl bootstrap system "${PLIST_DEST}" 2>/dev/null || { sleep 1; launchctl bootstrap system "${PLIST_DEST}"; }`,
           `for i in 1 2 3 4 5 6 7 8; do [ -e '${SOCKET_PATH}' ] && break; sleep 1; done`,
           `chmod 666 '${SOCKET_PATH}' 2>/dev/null || true`,
         ].join('; ')
-        execSync(
-          `osascript -e 'do shell script "${reloadScript}" with administrator privileges'`,
-          { timeout: 30_000, stdio: 'pipe' },
-        )
+        await runAdminScript(reloadScript, 30_000)
         await this.waitForHelper(10000)
         await this.ensureUpToDate()
         return false
