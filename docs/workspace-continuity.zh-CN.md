@@ -63,6 +63,8 @@ date
 
 ## 实施记录与复测
 
+1.4.15 在 macOS 26.2 的 Apple Silicon 设备上通过类型检查、编译、220 项单元测试、12 项 Rust 助手测试和 6 项桌面回归。已公证的 DMG 为 307.6 MiB。从镜像复制的应用通过 Gatekeeper 检查，全新配置可启动两个内置 CLI。[安装包校验值和验收记录](performance-and-validation.md#1415-local-release-verification)
+
 主进程改动集中在 `network-controller.ts`、`sing-box-manager.ts`、`main-http.ts` 和 `main/index.ts`。设置和状态栏通过预加载桥接获取阶段和上次可用配置。终端会话顺序仅在窗口的 sessionStorage 记录 ID，路由凭据沿用本地加密文件。旧配置仍可读取。关闭最后一个存活终端与其他标签一致，需在 3 秒内再次确认。
 
 桌面复测使用临时用户目录、模拟隧道和真实本地 Shell。下表记录单机观察值，不能外推到实际运营商、Windows 或授权弹窗。
