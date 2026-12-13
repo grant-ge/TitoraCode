@@ -90,202 +90,16 @@ export function TerminalApp() {
   }, [chatDrawerOpen])
 
   const handleNewTabRef = useRef<(cwd?: string) => void>(() => {})
-  const expectedIp = environment.expectedIp
-  // TUN health monitoring:
-  // 1. Process check: 30s fallback poll. Real-time updates come from the
-  //    helper-pushed `tun:statusUpdate` event (see useEffect below) — the
-  //    poll is only here in case the push channel is somehow degraded
-  //    (helper bouncing, IPC dropped). 2 consecutive failures disconnect.
-  // 2. Exit IP check: 60s poll, verify exit IP matches expected.
-  // 3. Interface alert: detect new TUN devices (e.g. Clash Verge), trigger immediate IP check.
   useEffect(() => {
-    if (environment.phase !== 'on') return
-    let failCount = 0
-
-    // Process liveness fallback (every 30s)
-    // Helper-pushed status updates are the primary signal; this just catches
-    // edge cases where the push channel is unavailable.
-    // Ignore the brief stop between manual reconnect attempts.
-    const processInterval = setInterval(async () => {
-      if (useNetworkStore.getState().reconnecting) {
-        failCount = 0
-        return
-      }
-      const info = await window.api.tun.getInfo()
-      if (!info.tunRunning) {
-        failCount++
-        if (failCount >= 2) {
-          void triggerReconnect()
-        }
-      } else {
-        failCount = 0
-      }
-    }, 30000)
-
-    // Exit IP verification — adaptive cadence:
-    //   - Healthy: 60s between probes.
-    //   - Failing: probe again in 15s to quickly confirm (vs wait a full minute).
-    //
-    // Outcomes:
-    //   - success → reset counters, clear any alert.
-    //   - IP changed → recover the configured route while preserving terminal sessions.
-    //   - fetch failed (consecutive):
-    //       1 fail  → silent, wait the short retry
-    //       2 fails → toast "unstable, retrying"
-    //       3 fails → auto tun.reconnect() once; reconnect re-runs Smart
-    //                 Fallback (probeDirectProxy), which will now see the
-    //                 failing direct path and switch to chain mode.
-    //       post-reconnect fail → toast "reconnect failed", stop auto-retry
-    //                             (avoid reconnect loop); user can retry manually
-    //                             via NetworkPopover.
-    const exitIp = expectedIp || undefined
-    let consecutiveFailures = 0
-    let autoReconnectAttempted = false
-    let retryTimer: ReturnType<typeof setTimeout> | null = null
-    let cancelled = false
-
-    const scheduleNextCheck = (delay: number) => {
-      if (cancelled) return
-      if (retryTimer) clearTimeout(retryTimer)
-      retryTimer = setTimeout(runCheck, delay)
-    }
-
-    const runCheck = async () => {
-      if (cancelled) return
-      if (useNetworkStore.getState().reconnecting) {
-        scheduleNextCheck(60 * 1000)
-        return
-      }
-      try {
-        const result = await window.api.tun.testConnectivity(exitIp)
-        if (cancelled) return
-
-        if (result.success) {
-          consecutiveFailures = 0
-          autoReconnectAttempted = false
-          setNetworkAlert(null)
-          scheduleNextCheck(60 * 1000)
-          return
-        }
-
-        if (exitIp && result.actualIp && result.actualIp !== exitIp) {
-          console.warn(`[App] exit IP changed: expected ${exitIp}, got ${result.actualIp} — reconnecting`)
-          void triggerReconnect()
-          return
-        }
-
-        // Probe failed without an IP mismatch. Before counting this as a
-        // failure, ask sing-box whether it's actually moving traffic. If yes,
-        // the user is online but a probe target was throttled — don't punish
-        // them with an unnecessary reconnect (which interrupts active claude
-        // sessions and may trigger a sudo prompt).
-        try {
-          const activity = await window.api.tun.recentActivity(30000)
-          if (activity.successes >= 3) {
-            console.log(`[App] probe failed but sing-box has ${activity.successes} successful outbounds in last 30s — keeping connection`)
-            consecutiveFailures = 0
-            setNetworkAlert(null)
-            scheduleNextCheck(60 * 1000)
-            return
-          }
-        } catch { /* ignore — fall through to normal failure path */ }
-
-        // Fetch failed / no actualIp.
-        consecutiveFailures++
-        console.warn(`[App] exit IP check failed (${consecutiveFailures}): ${result.error}`)
-
-        if (consecutiveFailures === 2) {
-          setNetworkAlert({
-            type: 'warning',
-            message: t('network.alert.unstable'),
-            actionLabel: t('network.alert.reconnectNow'),
-            // Mark auto-reconnect as done so the next runCheck iteration (already
-            // scheduled) won't race with this manual reconnect and trigger a
-            // second tun.reconnect() once the failure count crosses 3.
-            onAction: () => { autoReconnectAttempted = true; void triggerReconnect() },
-          })
-        }
-
-        if (consecutiveFailures >= 3 && !autoReconnectAttempted) {
-          autoReconnectAttempted = true
-          setNetworkAlert({ type: 'error', message: t('network.alert.reconnecting') })
-          void triggerReconnect()
-          return
-        }
-
-        scheduleNextCheck(15 * 1000)
-      } catch (err) {
-        console.warn('[App] exit IP check error', err)
-        scheduleNextCheck(60 * 1000)
-      }
-    }
-
-    const triggerReconnect = async () => {
-      const store = useNetworkStore.getState()
-      if (cancelled || store.reconnecting || store.environment.phase !== 'on') return
-      store.setReconnecting(true)
-      try {
-        const result = await window.api.tun.reconnect()
-        if (cancelled) return
-        if (result.success) {
-          // Re-verify immediately; on success the probe resets counters.
-          try {
-            const verify = await window.api.tun.testConnectivity(exitIp)
-            if (cancelled) return
-            if (verify.success) {
-              consecutiveFailures = 0
-              autoReconnectAttempted = false
-              setNetworkAlert(null)
-            } else {
-              setNetworkAlert({ type: 'error', message: t('network.alert.reconnectFailed') })
-            }
-          } catch {
-            setNetworkAlert({ type: 'error', message: t('network.alert.reconnectFailed') })
-          }
-        } else {
-          setNetworkAlert({ type: 'error', message: result.error || t('network.alert.reconnectFailed') })
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setNetworkAlert({
-            type: 'error',
-            message: err instanceof Error ? err.message : t('network.alert.reconnectFailed'),
-          })
-        }
-      } finally {
-        useNetworkStore.getState().setReconnecting(false)
-        if (!cancelled) scheduleNextCheck(60 * 1000)
-      }
-    }
-
-    // Kick off the adaptive loop. Uses chained setTimeout rather than setInterval
-    // so cadence can switch between healthy (60s) and failing (15s).
-    scheduleNextCheck(60 * 1000)
-
-    // Interface alert: external VPN detected, immediately verify IP.
-    // Skipped during manual reconnect (see ipCheckInterval rationale above).
-    const unsubscribeAlert = window.api.tun.onInterfaceAlert?.(async (event) => {
-      console.warn(`[App] external TUN detected: ${event.interfaces.join(', ')}`)
-      if (!exitIp) return
-      if (useNetworkStore.getState().reconnecting) return
-      try {
-        const result = await window.api.tun.testConnectivity(exitIp)
-        if (exitIp && result.actualIp && result.actualIp !== exitIp) {
-          // IP changed after external VPN appeared — route hijacked
-          console.warn(`[App] IP changed after external TUN: expected ${exitIp}, got ${result.actualIp}`)
-          void triggerReconnect()
-        }
-      } catch { /* ignore */ }
-    })
-
-    return () => {
-      cancelled = true
-      clearInterval(processInterval)
-      if (retryTimer) clearTimeout(retryTimer)
-      unsubscribeAlert?.()
-      setNetworkAlert(null)
-    }
-  }, [environment.phase, expectedIp, t])
+    if (environment.health === 'unstable') {
+      setNetworkAlert({ type: 'warning', message: t('network.alert.unstable'),
+        actionLabel: t('network.alert.reconnectNow'), onAction: () => { void window.api.tun.reconnect(true) } })
+    } else if (environment.health === 'recovering') {
+      setNetworkAlert({ type: 'error', message: t('network.alert.reconnecting') })
+    } else if (environment.health === 'failed') {
+      setNetworkAlert({ type: 'error', message: t('network.alert.reconnectFailed') })
+    } else setNetworkAlert(null)
+  }, [environment.health, t])
 
   const checkCliAndProceed = useCallback(async () => {
     const { setInstallError, setInstallSteps } = useAppStore.getState()
@@ -455,9 +269,6 @@ export function TerminalApp() {
     })
     const offStatus = window.api.tun.onStatusUpdate(update => {
       store.applyStatusUpdate(update)
-      if (!update.tunRunning && useNetworkStore.getState().environment.phase === 'on') {
-        void window.api.tun.reconnect()
-      }
     })
     return () => { mounted = false; offEnvironment(); offStatus() }
   }, [])

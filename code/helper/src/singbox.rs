@@ -70,7 +70,7 @@ pub async fn start(
     }
 
     // Stop any previous sing-box before starting a new one
-    stop(state.clone()).await.ok();
+    stop(state.clone()).await?;
 
     log::info!(
         "[singbox] spawning {} -c {} (app_pid={})",
@@ -133,6 +133,7 @@ pub async fn start(
 async fn monitor_child_exit(state: Arc<Mutex<HelperState>>, pid: u32) {
     loop {
         sleep(EXIT_POLL_INTERVAL).await;
+        let _guard = crate::state::LIFECYCLE.lock().await;
 
         let mut s = state.lock().await;
         // If the tracked child is no longer ours, another path took over.
@@ -163,9 +164,13 @@ async fn monitor_child_exit(state: Arc<Mutex<HelperState>>, pid: u32) {
 
         // Pull the child out so subsequent `is_running()` returns false.
         s.singbox = None;
-        s.app_pid = None;
         s.started_at = None;
 
+        drop(s);
+        if let Err(e) = restore(&state).await {
+            log::error!("child exit DNS recovery pending: {}", e);
+        }
+        let s = state.lock().await;
         let exit_code = exit_status.code();
         #[cfg(unix)]
         let signal = {
@@ -188,17 +193,31 @@ async fn monitor_child_exit(state: Arc<Mutex<HelperState>>, pid: u32) {
     }
 }
 
+/// Caller holds LIFECYCLE. Retain ownership on failure so recovery is retryable.
+pub async fn restore(state: &Arc<Mutex<HelperState>>) -> Result<()> {
+    if state.lock().await.dns_pending {
+        crate::dns::restore_dns().await?;
+    }
+    let mut s = state.lock().await;
+    s.dns_pending = false;
+    if !s.is_running() {
+        s.app_pid = None;
+        s.lease = None;
+    }
+    Ok(())
+}
+
 /// Stop the currently-running sing-box gracefully: SIGTERM, wait 5s, then
 /// SIGKILL if still alive. Idempotent — a no-op if sing-box is not running.
 /// Also clears the app-pid watchdog target.
 pub async fn stop(state: Arc<Mutex<HelperState>>) -> Result<()> {
+    let recovery = restore(&state).await;
     let (mut child, pid_for_event) = {
         let mut s = state.lock().await;
-        s.app_pid = None;
         s.started_at = None;
         let child = match s.singbox.take() {
             Some(c) => c,
-            None => return Ok(()),
+            None => return recovery,
         };
         let pid = child.id().unwrap_or(0);
         (child, pid)
@@ -265,6 +284,15 @@ pub async fn stop(state: Arc<Mutex<HelperState>>) -> Result<()> {
         }
     };
 
+    if exit_status_opt.is_none() {
+        state.lock().await.singbox = Some(child);
+        anyhow::bail!("child exit not confirmed");
+    }
+    if recovery.is_ok() {
+        let mut s = state.lock().await;
+        s.app_pid = None;
+        s.lease = None;
+    }
     // Emit the `singbox_exited` event for this stop. The monitor task will
     // exit silently on its next tick (it sees the child is gone). We emit
     // here directly so subscribers see the event even when stop wins the
@@ -288,7 +316,7 @@ pub async fn stop(state: Arc<Mutex<HelperState>>) -> Result<()> {
     // so the next start() doesn't hit "device busy" / "route exists".
     sleep(Duration::from_millis(200)).await;
 
-    Ok(())
+    recovery
 }
 
 /// Validate that a filesystem path:

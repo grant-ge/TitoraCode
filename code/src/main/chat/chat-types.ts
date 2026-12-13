@@ -21,7 +21,8 @@ export interface ChatMeta {
   updatedAt: number                       // last message time
   cwd: string                             // absolute path to this chat's workspace
   mountedDirs: string[]                   // user-granted extra directories
-  claudeSessionId: string | null          // populated after first turn (Claude) / thread id (Codex)
+  claudeSessionId: string | null          // legacy Codex records also used this field
+  codexThreadId?: string | null
   cliVersion: string                      // CLI version at creation time
   messageCount: number
   starred: boolean                        // reserved for v0.2+
@@ -69,6 +70,7 @@ export interface ChatEndPayload {
   ok: boolean
   error?: string
   claudeSessionId?: string
+  codexThreadId?: string
 }
 
 export interface SearchHit {

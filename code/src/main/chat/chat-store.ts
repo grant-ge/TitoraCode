@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto'
-import { mkdirSync, existsSync, readFileSync, writeFileSync, renameSync, rmSync } from 'fs'
+import { mkdirSync, existsSync, readFileSync, renameSync } from 'fs'
+import { rename, rm, writeFile } from 'fs/promises'
 import { join, resolve } from 'path'
 import type { ChatMeta, ChatsIndex } from './chat-types'
 
@@ -26,7 +27,7 @@ export class ChatStore {
 
   constructor(
     private readonly baseDir: string,
-    private readonly cliVersion: string,
+    private readonly cliVersion: string | ((engine: 'claude' | 'codex') => string),
   ) {
     this.chatsDir = join(baseDir, 'chats')
     this.workspaceDir = join(baseDir, 'ai-workspace')
@@ -47,7 +48,29 @@ export class ChatStore {
     return this.chats.find((c) => c.id === chatId)
   }
 
-  async create(opts?: string | { cwd?: string; engine?: 'claude' | 'codex' }): Promise<ChatMeta> {
+  private queued: Promise<void> = Promise.resolve()
+
+  private serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.queued.then(operation)
+    this.queued = result.then(() => {}, () => {})
+    return result
+  }
+
+  drain() { return this.queued }
+
+  create(opts?: string | { cwd?: string; engine?: 'claude' | 'codex' }) {
+    return this.serialize(() => this.createChat(opts))
+  }
+
+  update(chatId: string, patch: Partial<ChatMeta>) {
+    return this.serialize(() => this.updateChat(chatId, patch))
+  }
+
+  delete(chatId: string, opts: { removeFiles: boolean }) {
+    return this.serialize(() => this.deleteChat(chatId, opts))
+  }
+
+  private async createChat(opts?: string | { cwd?: string; engine?: 'claude' | 'codex' }): Promise<ChatMeta> {
     // Backward compat: callers used to pass a bare cwd string.
     const o: { cwd?: string; engine?: 'claude' | 'codex' } =
       typeof opts === 'string' ? { cwd: opts } : (opts ?? {})
@@ -67,17 +90,20 @@ export class ChatStore {
       cwd,
       mountedDirs,
       claudeSessionId: null,
-      cliVersion: this.cliVersion,
+      cliVersion: typeof this.cliVersion === 'string' ? this.cliVersion : this.cliVersion(o.engine ?? 'claude'),
       messageCount: 0,
       starred: false,
       engine: o.engine === 'codex' ? 'codex' : 'claude',
     }
     this.chats.unshift(meta)
-    await this.writeIndex()
+    try { await this.writeIndex() } catch (err) {
+      this.chats.shift()
+      throw err
+    }
     return { ...meta }
   }
 
-  async update(chatId: string, patch: Partial<ChatMeta>): Promise<void> {
+  private async updateChat(chatId: string, patch: Partial<ChatMeta>): Promise<void> {
     const i = this.chats.findIndex((c) => c.id === chatId)
     if (i < 0) throw new Error(`chat ${chatId} not found`)
 
@@ -100,19 +126,17 @@ export class ChatStore {
     }
   }
 
-  async delete(chatId: string, opts: { removeFiles: boolean }): Promise<void> {
+  private async deleteChat(chatId: string, opts: { removeFiles: boolean }): Promise<void> {
     const i = this.chats.findIndex((c) => c.id === chatId)
     if (i < 0) return
     const victim = this.chats[i]
-    this.chats.splice(i, 1)
-    await this.writeIndex()
-
     if (opts.removeFiles && this.isManagedWorkspacePath(victim.id, victim.cwd)) {
-      try {
-        rmSync(victim.cwd, { recursive: true, force: true })
-      } catch {
-        // Swallow — index already reflects the deletion
-      }
+      await rm(victim.cwd, { recursive: true, force: true })
+    }
+    this.chats.splice(i, 1)
+    try { await this.writeIndex() } catch (err) {
+      this.chats.splice(i, 0, victim)
+      throw err
     }
   }
 
@@ -155,8 +179,8 @@ export class ChatStore {
   private async writeIndex(): Promise<void> {
     const idx: ChatsIndex = { version: 1, chats: this.chats }
     const tmp = `${this.indexPath}.tmp`
-    writeFileSync(tmp, JSON.stringify(idx, null, 2), 'utf8')
-    renameSync(tmp, this.indexPath)
+    await writeFile(tmp, JSON.stringify(idx, null, 2), 'utf8')
+    await rename(tmp, this.indexPath)
   }
 }
 

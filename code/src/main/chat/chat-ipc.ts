@@ -2,7 +2,7 @@ import { ipcMain, type BrowserWindow } from 'electron'
 import type { ChatManager } from './chat-manager'
 import type { ChatStore } from './chat-store'
 import { validateChatId, validateDirPath, validateText } from './validators'
-import { loadHistoryPage } from './history-loader'
+import { getEngineHandler } from './engines'
 
 export interface ChatIpcDeps {
   mainWindow: () => BrowserWindow | null
@@ -10,6 +10,7 @@ export interface ChatIpcDeps {
   store: ChatStore
   manager: ChatManager
   claudeConfigDir: string
+  codexConfigDir: string
 }
 
 /**
@@ -27,6 +28,7 @@ export interface ChatIpcDeps {
 export function registerChatIPC(deps: ChatIpcDeps): void {
   const { store, manager, claudeConfigDir } = deps
 
+  const deleting = new Set<string>()
   const broadcastListChanged = () => {
     try {
       deps.mainWindow()?.webContents.send('chat:listChanged')
@@ -59,6 +61,7 @@ export function registerChatIPC(deps: ChatIpcDeps): void {
     validateChatId(a?.chatId)
     validateText(a?.text)
     await deps.beforeLaunch?.()
+    if (deleting.has(a.chatId)) throw new Error('chat_deleting')
     return manager.send(a.chatId, a.text)
   })
 
@@ -73,7 +76,8 @@ export function registerChatIPC(deps: ChatIpcDeps): void {
     validateChatId(a?.chatId)
     const meta = store.get(a.chatId)
     if (!meta) throw new Error('invalid_chat_id')
-    return loadHistoryPage(meta, claudeConfigDir, a.before)
+    const home = meta.engine === 'codex' ? deps.codexConfigDir : claudeConfigDir
+    return getEngineHandler(meta.engine).history(meta, home, a.before)
   })
 
   ipcMain.handle('chat:rename', async (_event, args: unknown) => {
@@ -89,17 +93,15 @@ export function registerChatIPC(deps: ChatIpcDeps): void {
     const a = args as { chatId?: unknown; removeFiles?: unknown }
     validateChatId(a?.chatId)
     const removeFiles = a?.removeFiles !== false // default true per spec §2
-    // Spec §6.5: if a turn is running, cancel AND wait for the child to exit
-    // before wiping files — otherwise the Claude Code subprocess can keep
-    // writing to the soon-to-be-deleted cwd during the SIGTERM→SIGKILL grace
-    // window (3s), leaving orphaned files in a re-created directory.
-    if (removeFiles) {
+    if (deleting.has(a.chatId)) throw new Error('chat_deleting')
+    deleting.add(a.chatId)
+    try {
       await manager.cancelAndWait(a.chatId)
-    } else {
-      manager.cancel(a.chatId)
+      await store.delete(a.chatId, { removeFiles })
+      broadcastListChanged()
+    } finally {
+      deleting.delete(a.chatId)
     }
-    await store.delete(a.chatId, { removeFiles })
-    broadcastListChanged()
   })
 }
 

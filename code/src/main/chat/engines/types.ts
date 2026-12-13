@@ -12,6 +12,10 @@ import type { ChatMeta, ChatEvent } from '../chat-types'
  * object to `engine.normalize()`.
  */
 export interface EngineHandler {
+  preflight?(env: Record<string, string>): void
+  session(meta: ChatMeta): string | null
+  sessionField: 'claudeSessionId' | 'codexThreadId'
+  history(meta: ChatMeta, home: string, before?: number): Promise<{ events: ChatEvent[]; before: number | null; skipped: boolean }>
   /** Compose the CLI invocation for a single turn. */
   buildArgs(input: { meta: ChatMeta; text: string }): string[]
   /** Translate one stream-json line into 0..N ChatEvents. */

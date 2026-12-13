@@ -1,3 +1,4 @@
+import { codexEngine } from '../../src/main/chat/engines/codex'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -99,4 +100,24 @@ describe('loadHistory', () => {
     const events = await loadHistory(meta, configDir)
     expect(events.some((e) => e.kind === 'text' && (e as any).delta === 'survived')).toBe(true)
   })
+})
+
+it('resumes legacy Codex metadata with restricted permissions and reads only Codex events', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'titora-codex-'))
+  const meta = makeMeta({ engine: 'codex', claudeSessionId: 'thread-1', createdAt: Date.now() })
+  const args = codexEngine.buildArgs({ meta, text: '--help' })
+  expect(args.slice(-4)).toEqual(['resume', 'thread-1', '--', '--help'])
+  expect(args).toContain('workspace-write')
+  expect(args.join(' ')).not.toContain('dangerously')
+  expect(codexEngine.normalize({ type: 'thread.started', thread_id: 'thread-1' })[0]).toMatchObject({ sessionId: 'thread-1' })
+  expect(codexEngine.normalize({ type: 'item.completed', item: { type: 'agent_message', text: 'ok' } }))
+    .toEqual([{ kind: 'text', delta: 'ok' }])
+  const day = join(home, 'sessions', ...new Date().toISOString().slice(0, 10).split('-'))
+  mkdirSync(day, { recursive: true })
+  writeJsonl(join(day, 'rollout-test-thread-1.jsonl'), [
+    { type: 'event_msg', payload: { type: 'user_message', message: 'hello' } },
+    { type: 'event_msg', payload: { type: 'agent_message', message: 'ok' } },
+  ])
+  const page = await codexEngine.history(meta, home)
+  expect(page.events).toEqual([{ kind: 'user_text', text: 'hello' }, { kind: 'text', delta: 'ok' }])
 })

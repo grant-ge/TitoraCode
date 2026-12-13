@@ -24,23 +24,13 @@ pub async fn run(state: Arc<Mutex<HelperState>>) {
     loop {
         ticker.tick().await;
 
-        // Fast path: read app_pid under the lock, then drop it before doing
-        // anything potentially expensive. We only hold the lock to read.
-        let app_pid = {
-            let s = state.lock().await;
-            s.app_pid
-        };
-
-        let Some(pid) = app_pid else {
-            // Watchdog not armed (no start with app_pid yet, or after stop)
-            continue;
-        };
-
-        if !pid_alive(pid) {
-            log::warn!(
-                "[watchdog] app pid {} is gone — killing sing-box (fail-closed)",
-                pid
-            );
+        let _guard = crate::state::LIFECYCLE.lock().await;
+        let s = state.lock().await;
+        let pending = !s.is_running() && s.dns_pending;
+        let pid = s.app_pid.unwrap_or(0);
+        drop(s);
+        if pending || (pid > 0 && !pid_alive(pid)) {
+            log::warn!("[watchdog] cleanup pending for pid {}", pid);
             // Best-effort stop; any error is logged inside singbox::stop
             if let Err(e) = singbox::stop(state.clone()).await {
                 log::error!("[watchdog] singbox::stop failed: {}", e);

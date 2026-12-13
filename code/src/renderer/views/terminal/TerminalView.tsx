@@ -102,7 +102,7 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
       fontFamily: '"Menlo", "Consolas", "DejaVu Sans Mono", "Courier New", monospace',
       fontSize: useSettingsStore.getState().fontSize,
       lineHeight: 1.5,
-      cursorBlink: true,
+      cursorBlink: false,
       cursorStyle: 'block',
       allowProposedApi: true,
       // Tell xterm.js about Windows ConPTY so it correctly detects wrapped lines.
@@ -357,8 +357,19 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
       drain()
     }) : undefined
 
+    // Stop repainting an idle cursor. Resume blinking only during interaction.
+    let idleCursor: ReturnType<typeof setTimeout> | undefined
+    const onInteraction = () => {
+      if (!activeRef.current || document.hidden) return
+      if (!term.options.cursorBlink) term.options.cursorBlink = true
+      clearTimeout(idleCursor)
+      idleCursor = setTimeout(() => { term.options.cursorBlink = false }, 4000)
+    }
+    container.addEventListener('pointerdown', onInteraction)
+
     // Terminal input → PTY
     const disposable = term.onData((data) => {
+      onInteraction()
       if (ptyId) {
         window.api.pty.write(ptyId, data)
       }
@@ -366,6 +377,8 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
 
     return () => {
       disposed = true
+      clearTimeout(idleCursor)
+      container.removeEventListener('pointerdown', onInteraction)
       disposable.dispose()
       linkDisposable.dispose()
       try { removeDataListener?.() } catch { /* ignore */ }
@@ -396,6 +409,7 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
   // Focus terminal when tab becomes active
   useEffect(() => {
     activeRef.current = isActive
+    if (!isActive && termRef.current) termRef.current.options.cursorBlink = false
     if (isActive && termRef.current) {
       termRef.current.focus()
       safeFit(containerRef.current, fitAddonRef.current)

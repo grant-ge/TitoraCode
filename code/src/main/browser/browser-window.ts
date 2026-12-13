@@ -47,7 +47,12 @@ export function getAllBrowserWindows(): BaseWindow[] {
   return allBrowserWindows
 }
 
+function closeView(view: WebContentsView | null) {
+  try { if (view && !view.webContents.isDestroyed()) view.webContents.close() } catch { /* already closed */ }
+}
+
 export function closeAllBrowserWindows(): void {
+  closeView(toolbarView)
   // Close all tab webContents
   for (const tab of tabs) {
     try { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close() } catch { /* ignore */ }
@@ -60,7 +65,10 @@ export function closeAllBrowserWindows(): void {
 
   allBrowserWindows.forEach(w => { try { if (!w.isDestroyed()) w.close() } catch { /* ignore */ } })
   allBrowserWindows = []
-  // Clear header handlers so re-opened sessions get fresh Accept-Language for current region
+  clearBrowserHeaders()
+}
+
+function clearBrowserHeaders() {
   for (const key of sessionsWithHeaderStripping) {
     electronSession.fromPartition(key).webRequest.onBeforeSendHeaders(null)
   }
@@ -147,6 +155,7 @@ function ensureBrowserWindow(config: BrowserConfig, background = false): void {
       sandbox: true,
     }
   })
+  const toolbar = toolbarView
   win.contentView.addChildView(toolbarView)
 
   // Layout
@@ -271,17 +280,19 @@ function ensureBrowserWindow(config: BrowserConfig, background = false): void {
   mkdirSync(toolbarDir, { recursive: true })
   const toolbarPath = join(toolbarDir, `toolbar-${win.id}.html`)
   writeFileSync(toolbarPath, buildToolbarHtml())
-  toolbarView.webContents.loadFile(toolbarPath)
+  void toolbarView.webContents.loadFile(toolbarPath).catch(err => { if (!win.isDestroyed()) log.warn('Toolbar load failed', err) })
 
   // Cleanup on window close
   let cleaned = false
   const cleanup = () => {
     if (cleaned) return
     cleaned = true
+    closeView(toolbar)
 
     allBrowserWindows = allBrowserWindows.filter(w => w !== win)
     try { require('fs').unlinkSync(toolbarPath) } catch { /* ignore */ }
     if (browserWindow !== win) return
+    clearBrowserHeaders()
     // Close all tab webContents to prevent memory leaks
     for (const tab of tabs) {
       try { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close() } catch { /* ignore */ }
@@ -406,10 +417,11 @@ async function addTab(url: string, activate: boolean, config: BrowserConfig): Pr
 
   if (!browserWindow || browserWindow.isDestroyed()) return null
 
+  const owner = browserWindow
   const tab = await createTab(url, config)
 
   // Re-check window after async createTab — user may have closed it
-  if (!browserWindow || browserWindow.isDestroyed()) {
+  if (browserWindow !== owner || owner.isDestroyed()) {
     try { if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close() } catch { /* ignore */ }
     return null
   }
@@ -428,7 +440,9 @@ async function addTab(url: string, activate: boolean, config: BrowserConfig): Pr
   }
 
   // Load URL
-  tab.view.webContents.loadURL(url)
+  void tab.view.webContents.loadURL(url).catch(err => {
+    if (!tab.view.webContents.isDestroyed()) log.warn('Browser load failed', err)
+  })
 
   updateTabStrip()
   return tab

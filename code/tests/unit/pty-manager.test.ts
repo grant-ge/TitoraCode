@@ -69,9 +69,22 @@ describe('PtyManager', () => {
   })
 
   describe('kill', () => {
+    it('confirms exit only once after the actual exit callback', async () => {
+      const id = manager.create('/tmp')
+      const done = vi.fn()
+      manager.onExit(id, done)
+      const result = manager.kill(id)
+      expect(manager.kill(id)).toBe(result)
+      expect(done).not.toHaveBeenCalled()
+      mockPtyProcess.onExit.mock.calls[0][0]({ exitCode: 17 })
+      await expect(result).resolves.toBe(true)
+      expect(done).toHaveBeenCalledWith(17)
+      expect(manager.size).toBe(0)
+    })
     it('kills process and removes session', () => {
       const id = manager.create('/tmp')
       manager.kill(id)
+      mockPtyProcess.onExit.mock.calls[0][0]({ exitCode: 0 })
       expect(mockPtyProcess.kill).toHaveBeenCalled()
     })
   })
@@ -81,6 +94,7 @@ describe('PtyManager', () => {
       manager.create('/tmp')
       manager.create('/tmp')
       manager.killAll()
+      for (const [exit] of mockPtyProcess.onExit.mock.calls) exit({ exitCode: 0 })
       expect(mockPtyProcess.kill).toHaveBeenCalledTimes(2)
     })
   })

@@ -1,52 +1,86 @@
 import type { EngineHandler } from './types'
 import type { ChatEvent, ChatMeta } from '../chat-types'
 
-/**
- * Codex engine — wraps `codex exec --json`.
- *
- * Stream protocol: Codex emits JSON-RPC style notifications over stdout,
- * one JSON object per line. The subset we care about:
- *
- *   { "method": "turn/start",               "params": { "turnId": "…", "threadId": "…" } }
- *   { "method": "item/agentMessage/delta",  "params": { "delta": "…" } }          // assistant text chunk
- *   { "method": "item/reasoning/delta",     "params": { "delta": "…" } }          // thinking chunk (if present)
- *   { "method": "item/toolCall/started",    "params": { "id":"…","name":"…","input":… } }
- *   { "method": "item/toolCall/completed",  "params": { "id":"…","output":"…","isError":… } }
- *   { "method": "turn/completed",           "params": { "turn": { "usage": {...} } } }
- *
- * This is a best-effort mapping — the Rust app-server may add/rename events
- * over time; unknown events fall through as `meta { raw }` so the UI can
- * still show something without crashing.
- *
- * Thread continuation (v2): Codex tracks conversation state via thread id.
- * For the MVP we start a fresh `codex exec` per turn and rely on the stored
- * threadId (persisted in meta.claudeSessionId despite the name) to resume.
- * Actual resume-flag wiring depends on the codex-rs CLI surface, which
- * we'll wire once we have a running binary to test against.
- */
+import { join } from 'path'
+import { existsSync } from 'fs'
+import { homedir } from 'os'
+import { opendir } from 'fs/promises'
+import { readHistoryPage } from '../history-loader'
+
+function threadId(meta: ChatMeta) {
+  const id = meta.codexThreadId ?? meta.claudeSessionId
+  return id && /^[a-zA-Z0-9_-]+$/.test(id) ? id : null
+}
+
+function historyEvent(raw: unknown): ChatEvent[] {
+  const row = raw as { type?: string; payload?: { type?: string; message?: string } }
+  const payload = row?.payload
+  if (row?.type !== 'event_msg' || typeof payload?.message !== 'string') return []
+  if (payload.type === 'user_message') return [{ kind: 'user_text', text: payload.message }]
+  if (payload.type === 'agent_message') return [{ kind: 'text', delta: payload.message }]
+  return []
+}
+
 export const codexEngine: EngineHandler = {
-  buildArgs(input: { meta: ChatMeta; text: string }): string[] {
-    const { meta, text } = input
-    const args: string[] = [
-      'exec',
-      '--json',
-      // Sandbox: codex has its own approval flow; skip interactive prompts.
-      '--dangerously-bypass-approvals-and-sandbox',
-      '--skip-git-repo-check',
-    ]
-    // Workspace root
-    if (meta.cwd) args.push('--cd', meta.cwd)
-    for (const dir of meta.mountedDirs || []) {
-      args.push('--add-dir', dir)
+  preflight(env) {
+    const home = env.CODEX_HOME || join(homedir(), '.codex')
+    if (!existsSync(join(home, 'auth.json'))) throw new Error('codex_not_logged_in')
+  },
+  session: threadId,
+  sessionField: 'codexThreadId',
+  async history(meta, home, before) {
+    const id = threadId(meta)
+    const empty = { events: [], before: null, skipped: false }
+    if (!id) return empty
+    // Native rollout paths follow the thread's start day. UUIDv7 embeds
+    // the timestamp. Include adjacent days for time-zone changes.
+    const start = /^[0-9a-f]{8}-[0-9a-f]{4}-7/i.test(id)
+      ? parseInt(id.slice(0, 13).replace('-', ''), 16) : meta.createdAt
+    for (const delta of [0, -1, 1]) {
+      const day = new Date(start + delta * 86400000).toISOString().slice(0, 10).split('-')
+      const directory = join(home, 'sessions', ...day)
+      const entries = await opendir(directory).catch(() => null)
+      if (!entries) continue
+      for await (const entry of entries) {
+        if (entry.isFile() && entry.name.startsWith('rollout-') && entry.name.endsWith('-' + id + '.jsonl')) {
+          return readHistoryPage(join(directory, entry.name), historyEvent, before)
+        }
+      }
     }
-    // Prompt as the final positional arg
-    args.push(text)
+    return empty
+  },
+  buildArgs({ meta, text }) {
+    const args = ['exec', '--json', '--sandbox', 'workspace-write', '--skip-git-repo-check']
+    if (meta.cwd) args.push('--cd', meta.cwd)
+    for (const dir of meta.mountedDirs || []) args.push('--add-dir', dir)
+    const id = threadId(meta)
+    if (id) args.push('resume', id)
+    args.push('--', text)
     return args
   },
 
   normalize(raw: unknown): ChatEvent[] {
     if (!raw || typeof raw !== 'object') return []
     const r = raw as Record<string, unknown>
+    if (r.type === 'thread.started') return [{ kind: 'meta', sessionId: str(r.thread_id) }]
+    if (r.type === 'item.completed' || r.type === 'item.started') {
+      const item = r.item as Record<string, unknown> | undefined
+      if (!item) return []
+      const completed = r.type === 'item.completed'
+      if (item.type === 'command_execution') {
+        return completed
+          ? [{ kind: 'tool_result', toolUseId: str(item.id), content: str(item.aggregated_output), isError: item.exit_code !== 0 }]
+          : [{ kind: 'tool_use', id: str(item.id), name: 'shell', input: item.command }]
+      }
+      if (completed && item.type === 'agent_message') return [{ kind: 'text', delta: str(item.text) }]
+      if (completed && item.type === 'reasoning') return [{ kind: 'thinking', delta: str(item.text) }]
+      return []
+    }
+    if (r.type === 'turn.completed') {
+      const usage = r.usage as Record<string, unknown> | undefined
+      return [{ kind: 'usage', inputTokens: Number(usage?.input_tokens) || 0, outputTokens: Number(usage?.output_tokens) || 0 }]
+    }
+    // Older app-server notifications.
     const method = typeof r.method === 'string' ? r.method : ''
     const params = (r.params && typeof r.params === 'object' ? (r.params as Record<string, unknown>) : {}) as Record<string, unknown>
 

@@ -22,6 +22,7 @@ export class Analytics {
   private timer: NodeJS.Timeout | null = null
 
   constructor() {
+    if (isBackgroundNetworkDisabled()) return
     this.timer = setInterval(() => this.flush(), FLUSH_INTERVAL)
   }
 

@@ -8,6 +8,8 @@ export class OutputChannel {
   private sent = ''
   private recent = ''
   private subscriber: string | null = null
+  private background = false
+  private truncated = false
   private paused = false
   private timer?: NodeJS.Timeout
 
@@ -17,7 +19,25 @@ export class OutputChannel {
     private readonly resume: () => void,
   ) {}
 
+  // A closed workspace has no consumer to acknowledge writes.
+  keepTail() {
+    this.detach()
+    this.background = true
+    const data = this.recent + this.sent + this.pending
+    this.sent = this.pending = this.recent = ''
+    this.push(data)
+    if (this.paused) {
+      this.paused = false
+      this.resume()
+    }
+  }
+
   push(data: string) {
+    if (this.background) {
+      this.truncated ||= this.recent.length + data.length > REPLAY_LIMIT
+      this.recent = (this.recent + data).slice(-REPLAY_LIMIT)
+      return
+    }
     this.pending += data
     if (!this.paused && this.pending.length + this.sent.length >= HIGH_WATER) {
       this.paused = true
@@ -28,9 +48,11 @@ export class OutputChannel {
 
   attach(token: string) {
     if (this.subscriber === token) return
-    this.pending = this.recent + this.sent + this.pending
+    this.background = false
+    this.pending = (this.truncated ? '[Earlier terminal output truncated]\r\n' : '') + this.recent + this.sent + this.pending
     this.sent = ''
     this.recent = ''
+    this.truncated = false
     this.subscriber = token
     this.flush()
   }

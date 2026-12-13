@@ -41,6 +41,8 @@ const EVENT_CHANNEL_CAPACITY: usize = 64;
 pub struct HelperState {
     pub singbox: Option<Child>,
     pub app_pid: Option<u32>,
+    pub lease: Option<String>,
+    pub dns_pending: bool,
     pub started_at: Option<DateTime<Utc>>,
     pub helper_started_at: DateTime<Utc>,
     pub events: broadcast::Sender<Response>,
@@ -52,6 +54,8 @@ impl HelperState {
         Self {
             singbox: None,
             app_pid: None,
+            lease: None,
+            dns_pending: false,
             started_at: None,
             helper_started_at: Utc::now(),
             events,
@@ -68,4 +72,27 @@ impl HelperState {
     pub fn singbox_pid(&self) -> Option<u32> {
         self.singbox.as_ref().and_then(|c| c.id())
     }
+}
+
+pub static LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+impl HelperState {
+    pub fn accepts(&self, peer: Option<u32>, lease: Option<&str>) -> bool {
+        peer.is_some()
+            && (self.app_pid.is_none()
+                || (self.app_pid == peer && self.lease.as_deref() == lease && lease.is_some()))
+    }
+}
+
+#[test]
+fn only_owner_can_replace_or_release_child() {
+    let mut state = HelperState::new();
+    assert!(state.accepts(Some(101), None));
+    state.app_pid = Some(101);
+    state.lease = Some("new".to_owned());
+    assert!(!state.accepts(None, None));
+    assert!(!state.accepts(Some(102), Some("new")));
+    assert!(!state.accepts(Some(101), Some("old")));
+    assert!(!state.accepts(Some(101), None));
+    assert!(state.accepts(Some(101), Some("new")));
 }

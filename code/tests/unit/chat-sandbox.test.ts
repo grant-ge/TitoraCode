@@ -29,7 +29,8 @@ describe('buildArgs', () => {
     expect(args).toContain('--output-format')
     expect(args).toContain('stream-json')
     expect(args).toContain('--verbose')
-    expect(args).toContain('--dangerously-skip-permissions')
+    expect(args).not.toContain('--dangerously-skip-permissions')
+    expect(args).toContain('dontAsk')
     expect(args).toContain('--mcp-config')
     expect(args[args.indexOf('--mcp-config') + 1]).toMatch(/empty-mcp\.json$/)
     expect(args).toContain('--strict-mcp-config')
@@ -71,7 +72,7 @@ describe('buildArgs', () => {
     const args = buildArgs({ meta: baseMeta, text: 'what is 2+2?' })
     const i = args.indexOf('--print')
     expect(i).toBeGreaterThanOrEqual(0)
-    expect(args[i + 1]).toBe('what is 2+2?')
+    expect(args.slice(i + 1)).toEqual(['--', 'what is 2+2?'])
   })
 
   it('keeps text literal — no shell escaping (spawn arg array bypasses shell)', () => {

@@ -99,6 +99,7 @@ export class PtyOutputMonitor extends EventEmitter {
       // Dedup: don't open the same URL twice in one session.
       if (/claude\.ai|anthropic\.com|accounts\.google|github\.com\/login|chatgpt\.com\/(auth|backend-api)|chat\.openai\.com\/auth|auth\.openai\.com|auth0\.openai\.com|platform\.openai\.com\/login/i.test(url) &&
           !session.openedUrls.has(url)) {
+        if (session.openedUrls.size >= 128) session.openedUrls.delete(session.openedUrls.values().next().value!)
         session.openedUrls.add(url)
         this.emit('activity', { id, type: 'url-open', payload: url } as PtyActivityEvent)
       }

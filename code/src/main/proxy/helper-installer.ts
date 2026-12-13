@@ -29,7 +29,7 @@ const PLIST_DEST = `/Library/LaunchDaemons/${HELPER_LABEL}.plist`
 const SOCKET_PATH = '/var/run/titoracode-helper.sock'
 
 /** Expected helper version — bump when updating the bundled binary. */
-const HELPER_VERSION = '0.2.1'
+const HELPER_VERSION = '0.2.2'
 
 export class HelperInstaller {
   private client: HelperClient

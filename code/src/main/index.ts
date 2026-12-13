@@ -1,20 +1,22 @@
+import type { ResourceSnapshot } from '../shared/terminal'
+import { registerTerminalIPC } from './pty/terminal-ipc'
+import { createLaunchEnvironment } from './utils/launch-environment'
+import { NetworkHealth } from './proxy/network-health'
 import * as dns from 'dns'
 // Force IPv4-first to prevent IPv6 bypassing TUN proxy
 dns.setDefaultResultOrder('ipv4first')
 
 import log from './logger'
-import { app, BrowserWindow, ipcMain, shell, dialog, Menu, session, nativeImage, clipboard, Notification, powerMonitor, powerSaveBlocker } from 'electron'
-import { join, resolve, normalize, delimiter, sep } from 'path'
-import { existsSync, mkdirSync } from 'fs'
-import { access, stat, writeFile } from 'fs/promises'
+import { app, webContents, BrowserWindow, ipcMain, shell, dialog, Menu, session, nativeImage, clipboard, Notification, powerMonitor, powerSaveBlocker } from 'electron'
+import { join, resolve, normalize, sep } from 'path'
+import { existsSync, readdirSync } from 'fs'
+import { PasteStore } from './utils/resource-files'
+import { access, stat } from 'fs/promises'
 import { promisify } from 'util'
 import { setTimeout as delayFor } from 'node:timers/promises'
 import { execFile } from 'child_process'
 import * as os from 'os'
 import { closeDirectories, closeDirectory, directoryPage, readPreview } from './workspace-files'
-import { OutputChannel } from './pty/output-channel'
-import { PtyManager } from './pty/pty-manager'
-import { buildCleanEnv, buildBasePath, DEFAULT_REGION_ENV } from './utils/clean-env'
 import { PtyOutputMonitor, type PtyActivityEvent } from './pty/pty-output-monitor'
 import { CliManager } from './cli/cli-manager'
 import { ToolsManager } from './tools/tools-manager'
@@ -68,18 +70,16 @@ process.on('unhandledRejection', (reason) => log.error('Unhandled:', reason))
 const MOCK_MODE = process.env.INKESS_MOCK_MODE === 'true'
 if (MOCK_MODE) log.info('[startup] MOCK_MODE enabled — IPC handlers will return mock data')
 
+if (!app.requestSingleInstanceLock()) app.exit(0)
 let mainWindow: BrowserWindow | null = null
-const ptyManager = new PtyManager()
-const terminalSessions = new Map<string, {
-  channel: OutputChannel
-  cwd: string
-  environmentVersion: number
-  region: string
-  environmentKey: string
-  timeZone: string
-  exited: boolean
-  exitCode?: number
-}>()
+app.on('second-instance', () => {
+  if (_quitState !== 'idle') return
+  if (!mainWindow && app.isReady()) {
+    createWindow()
+    syncMonitor()
+  }
+  mainWindow?.show()
+})
 const ptyMonitor = new PtyOutputMonitor()
 const cliManager = new CliManager('claude')
 const codexManager = new CliManager('codex')
@@ -88,26 +88,23 @@ type CliEngine = keyof typeof cliManagers
 function pickCliManager(engine: unknown): CliManager {
   return engine === 'codex' ? codexManager : cliManager
 }
-const chatStore = new ChatStore(app.getPath('userData'), '')  // cliVersion patched after app-ready
+const chatStore = new ChatStore(app.getPath('userData'), engine => cliManagers[engine].getInfo().version || 'unknown')
 let chatManager: ChatManager | null = null
 const toolsManager = new ToolsManager()
 const analytics = new Analytics()
 const errorReporter = new ErrorReporter()
 const sessionRecorder = new SessionRecorder()
 const singBoxManager = new SingBoxManager()
-// Clean up any stale tunnel processes from previous crashes
-const startupCleanup = MOCK_MODE ? Promise.resolve() : singBoxManager.cleanupStaleProcesses().catch(err => {
-  log.warn('[startup] Failed to clean up stale tunnel processes:', err)
+// Inspect overlapping interfaces without changing the system VPN.
+const startupCleanup = MOCK_MODE ? Promise.resolve() : singBoxManager.inspectNetwork().catch(err => {
+  log.warn('[startup] Network inspection failed:', err)
 })
-// Subscribe to helper events before the first connection. This means
-// the moment sing-box starts (or the helper bounces) we get a push and
-// avoid relying on the 5s renderer poll.
-if (!MOCK_MODE) void singBoxManager.reconcileStatus().catch(() => { /* ignored — helper may not be installed yet */ })
 // Forward tunnel status updates to renderer for the StatusBar network
 // indicator. This fires on startTun success, stop, and every connectivity
 // test — the renderer uses it to keep its cached latency / exit IP fresh.
 singBoxManager.onStatus((update) => {
   safeSend('tun:statusUpdate', update)
+  if (!update.tunRunning && network.state.phase === 'on') void health.recover()
 })
 const statsCollector = new StatsCollector()
 const browserInterceptor = new BrowserInterceptor()
@@ -182,7 +179,7 @@ function createWindow(): void {
     log.error('Workspace renderer exited', details.reason, details.exitCode)
     closeDirectories()
     previewRequest?.abort.abort()
-    for (const { channel } of terminalSessions.values()) channel.detach()
+    terminals.background()
     if (_quitState !== 'idle' || window.isDestroyed() || details.reason === 'clean-exit') return
     void dialog.showMessageBox(window, {
       type: 'error', message: 'TitoraCode workspace closed unexpectedly.',
@@ -209,6 +206,9 @@ function createWindow(): void {
   mainWindow.webContents.on('will-navigate', (e) => e.preventDefault())
 
   mainWindow.on('closed', () => {
+    closeDirectories()
+    previewRequest?.abort.abort()
+    terminals.background()
     monitor.stop()
     mainWindow = null
   })
@@ -399,6 +399,7 @@ async function startTunInternal(proxyUrl: string, tunnelOutbound: Awaited<Return
   // Start interface monitor — alert renderer if external VPN detected
   singBoxManager.startInterfaceMonitor((newInterfaces) => {
     log.warn(`[startTun] external TUN detected: ${newInterfaces.join(', ')}`)
+    void health.check()
     safeSend('tun:interfaceAlert', { interfaces: newInterfaces })
   })
   return JSON.stringify([proxyUrl, tunnelOutbound])
@@ -418,10 +419,18 @@ ipcMain.handle('helper:status', async () => {
   }
 })
 
+async function requireIdleHelper() {
+  if (network.state.phase !== 'off' || _quitState !== 'idle') throw new Error('Network is busy')
+  if (!singBoxManager.helperInstaller?.isInstalled()) return
+  const current = await singBoxManager.helperClient.getStatus()
+  if (!current.ok || current.singbox_running || current.dns_pending) throw new Error('Network helper is busy')
+}
+
 ipcMain.handle('helper:install', async () => {
   const installer = singBoxManager.helperInstaller
   if (!installer) return { success: false, error: 'Helper is only supported on macOS' }
   try {
+    await requireIdleHelper()
     await installer.install()
     await installer.waitForHelper(8000)
     return { success: true }
@@ -434,6 +443,7 @@ ipcMain.handle('helper:uninstall', async () => {
   const installer = singBoxManager.helperInstaller
   if (!installer) return { success: false, error: 'Helper is only supported on macOS' }
   try {
+    await requireIdleHelper()
     await installer.uninstall()
     return { success: true }
   } catch (err) {
@@ -445,12 +455,12 @@ ipcMain.handle('tun:testConnectivity', async (_event, exitIp?: string, manual = 
   if (network.state.phase !== 'on') return { success: false, error: 'Network unavailable' }
   if (MOCK_MODE) return { success: true, latency: 42, actualIp: '1.2.3.4' }
   const result = await singBoxManager.testConnectivity(exitIp, manual)
-  if (!result.success) {
+  if (!result.success && errorReporter.enabled) {
     errorReporter.reportBizError('tun_connectivity', result.error || 'Connectivity test failed', {
       deviceId: getDeviceId(),
       expectedIp: exitIp,
       actualIp: result.actualIp,
-      singboxLog: singBoxManager.readRecentLog(),
+      singboxLog: await singBoxManager.readRecentLog(),
     })
   }
   return result
@@ -571,7 +581,7 @@ async function connectProfile(profile: NetworkProfile, signal: AbortSignal, prog
     if (test.success) return { region, endpoint, exitIp: test.actualIp || profile.exitIp }
     lastError = test.error || lastError
     if (delay === 4000 && !(profile.exitIp && test.actualIp && test.actualIp !== profile.exitIp)
-      && singBoxManager.recentOutboundActivity(30000).successes >= 3) {
+      && (await singBoxManager.recentOutboundActivity(30000)).successes >= 3) {
       return { region, endpoint, exitIp: profile.exitIp }
     }
   }
@@ -583,6 +593,19 @@ const monitor = new NetworkMonitor((signal, details, shellReady) => detectNetwor
   MOCK_MODE ? async path => JSON.parse(process.env.INKESS_MOCK_EXITS || '{}')[path] : undefined, shellReady,
 ), publishNetwork)
 
+const health = new NetworkHealth({
+  running: async () => {
+    await singBoxManager.reconcileStatus()
+    return singBoxManager.getInfo().tunRunning
+  },
+  probe: (expected, signal) => singBoxManager.testConnectivity(expected || undefined, false, signal),
+  reconnect: async () => {
+    if (!preferences.enabled || !preferences.profile || _quitState !== 'idle') throw new Error('Network disabled')
+    await network.connect(preferences.profile)
+  },
+  publish: publishNetwork,
+})
+
 let browserEnvironment = 0
 const network = new NetworkController({
   connect: connectProfile,
@@ -593,6 +616,7 @@ const network = new NetworkController({
     }
   },
   changed: state => {
+    health.configure(!MOCK_MODE && state.phase === 'on' && _quitState === 'idle', state.expectedIp)
     if (state.version !== browserEnvironment) {
       closeAllBrowserWindows()
       browserEnvironment = state.version
@@ -604,6 +628,7 @@ const network = new NetworkController({
 
 async function runNetworkAction(action: () => Promise<void>) {
   try {
+    if (_quitState !== 'idle') throw new Error('Application is closing')
     await action()
     return { success: true }
   } catch (error) {
@@ -619,7 +644,7 @@ function syncMonitor() {
 }
 
 function networkSnapshot() {
-  return { ...network.state, detection: {
+  return { ...network.state, health: health.alert, detection: {
     settings: preferences.detection ?? defaultDetection, checking: monitor.checking,
     report: monitor.report, effective: shellEnvironment().effective,
   } }
@@ -684,178 +709,30 @@ function shellEnvironment() {
   }, monitor.report, preferences.detection)
 }
 
-ipcMain.handle('pty:cwd', async (_event, id: string) => {
-  const cwd = await ptyManager.currentDirectory(id)
-  return cwd && await isValidDirectory(cwd) ? cwd : null
-})
-
-// IPC: PTY — supports launching claude directly
-ipcMain.handle('pty:create', async (_event, options: {
-  cwd: string
-  env?: Record<string, string>
-  launchClaude?: boolean
-}) => {
-  try {
-    log.info(`[pty:create] cwd=${options.cwd} launchClaude=${options.launchClaude}`)
-    // Validate cwd exists and is a directory
-    if (!await isValidDirectory(options.cwd)) {
-      log.error(`[pty:create] invalid cwd: ${options.cwd}`)
-      return { error: `Directory does not exist: ${options.cwd}` }
+const launch = createLaunchEnvironment(app.getPath('userData'), Object.values(cliManagers), toolsManager, browserInterceptor)
+const terminals = registerTerminalIPC({
+  ptyMonitor, sessionRecorder, statsCollector, analytics, safeSend, updateSleepBlocker, isValidDirectory,
+  beforeLaunch: () => monitor.beforeLaunch(),
+  closing: () => _quitState !== 'idle',
+  prepare: options => {
+    const { values, effective } = shellEnvironment()
+    return {
+      env: launch.terminal(values, options.env),
+      command: options.launchClaude && cliManager.isInstalled() ? cliManager.getBinaryPath() : undefined,
+      metadata: { environmentVersion: network.state.version, region: effective.region,
+        environmentKey: effective.key, timeZone: effective.timeZone },
     }
-
-    await monitor.beforeLaunch()
-    if (_quitState !== 'idle' || _event.sender.isDestroyed()) return { error: 'Workspace closed' }
-
-    let command: string | undefined
-    let args: string[] = []
-
-    if (options.launchClaude && cliManager.isInstalled()) {
-      command = cliManager.getBinaryPath()
-    }
-
-    // --- Build clean PTY environment from scratch (whitelist approach) ---
-    const toolsEnv = toolsManager.getEnvPatch()
-    const claudeConfigDir = join(app.getPath('userData'), 'claude-config')
-    const codexConfigDir = join(app.getPath('userData'), 'codex-config')
-    mkdirSync(claudeConfigDir, { recursive: true })
-    mkdirSync(codexConfigDir, { recursive: true })
-
-    // Snapshot the committed region and generation in the same synchronous PTY creation.
-    const { values: regionOverrides, effective } = shellEnvironment()
-
-    // Browser interceptor env (BROWSER, INKESS_BROWSER_SOCK, ZDOTDIR)
-    const interceptorEnv = browserInterceptor.getEnv()
-    const binDir = browserInterceptor.getBinDir()
-    const existingPath = toolsEnv.PATH || buildBasePath()
-    // PATH for `claude` and `codex` commands inside the terminal: each engine's
-    // active version lives at {userData}/cli/{engine}/{ver}/{binary}. The CLI
-    // dir itself contains the binary directly (no bin/ subdir), so we add the
-    // version dir of whichever version is active.
-    const engineBinDirs: string[] = []
-    for (const mgr of [cliManager, codexManager]) {
-      const info = mgr.getInfo()
-      if (info.installed && info.path) {
-        const dir = info.path.substring(0, Math.max(info.path.lastIndexOf('/'), info.path.lastIndexOf('\\')))
-        if (dir) engineBinDirs.push(dir)
-      }
-    }
-    const cliPathPrefix = engineBinDirs.length > 0 ? engineBinDirs.join(delimiter) + delimiter : ''
-
-    // Encode region vars for zdotdir .zshrc to re-apply after user's .zshrc
-    const regionEnvStr = Object.entries({ ...DEFAULT_REGION_ENV, ...regionOverrides })
-      .filter(([k]) => ['TZ', 'LANG', 'LC_ALL', 'LC_CTYPE'].includes(k))
-      .map(([k, v]) => `${k}=${v}`).join('|')
-
-    // Filter dangerous env vars from renderer-supplied options.env
-    const BLOCKED_ENV_KEYS = new Set([
-      'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH',
-      'GIT_PROXY_COMMAND', 'GIT_SSH_COMMAND', 'NODE_OPTIONS',
-      'ELECTRON_RUN_AS_NODE', 'ZDOTDIR', 'SHELL', 'HOME',
-      'PATH', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME',
-    ])
-    const safeEnv: Record<string, string> = {}
-    if (options.env) {
-      for (const [k, v] of Object.entries(options.env)) {
-        if (!BLOCKED_ENV_KEYS.has(k) && typeof v === 'string') safeEnv[k] = v
-      }
-    }
-
-    // Build from scratch: clean base + region + tools + interceptor + caller
-    const ptyEnv = buildCleanEnv(regionOverrides, {
-      ...toolsEnv,
-      ...interceptorEnv,
-      ...safeEnv,
-      CLAUDE_CONFIG_DIR: claudeConfigDir,
-      CODEX_HOME: codexConfigDir,
-      __INKESS_CLAUDE_CONFIG_DIR: claudeConfigDir,
-      __INKESS_CODEX_HOME: codexConfigDir,
-      __INKESS_REGION_ENV: regionEnvStr,
-      // Engine bin dirs the ZDOTDIR .zshrc re-prepends after path_helper. Use
-      // the platform PATH delimiter (':' on POSIX) — the .zshrc only runs on macOS.
-      __INKESS_ENGINE_BIN_DIRS: engineBinDirs.join(delimiter),
-      PATH: `${binDir}${delimiter}${cliPathPrefix}${existingPath}`,
-    })
-
-    const id = ptyManager.create(options.cwd, ptyEnv, command, args)
-    const channel = new OutputChannel(
-      (token, data) => safeSend('pty:data:' + id, { token, data }),
-      () => ptyManager.setPaused(id, true),
-      () => ptyManager.setPaused(id, false),
-    )
-    const metadata = { environmentVersion: network.state.version, region: effective.region,
-      environmentKey: effective.key, timeZone: effective.timeZone }
-    const terminal = { exitCode: undefined as number | undefined, channel, cwd: options.cwd, ...metadata, exited: false }
-    terminalSessions.set(id, terminal)
-    ptyMonitor.watch(id)
-    const title = options.cwd.replace(/\\/g, '/').split('/').pop() || 'terminal'
-    sessionRecorder.startSession(id, options.cwd, title)
-    statsCollector.sessionStart(id, options.cwd)
-    statsCollector.logEvent('tab:create', options.cwd)
-    ptyManager.onData(id, (data) => {
-      channel.push(data)
-      ptyMonitor.feed(id, data)
-      sessionRecorder.recordData(id, data)
-    })
-    ptyManager.onExit(id, (exitCode) => {
-      terminal.exited = true
-      terminal.exitCode = exitCode
-      channel.flush()
-      safeSend('pty:exit', { id, exitCode })
-      ptyMonitor.unwatch(id)
-      updateSleepBlocker()
-      sessionRecorder.closeSession(id)
-    })
-    analytics.track('tab_create')
-    return { id, ...metadata }
-  } catch (err) {
-    log.error('pty:create failed:', err)
-    return { error: (err as Error).message }
-  }
+  },
 })
 
-ipcMain.handle('pty:sessions', () => Array.from(terminalSessions, ([id, { cwd, environmentVersion, region, timeZone, environmentKey, exited }]) => ({
-  id, cwd, environmentVersion, region, timeZone, environmentKey, exited,
-})))
-ipcMain.on('pty:attach', (_event, id, token) => {
-  const terminal = terminalSessions.get(id)
-  if (!terminal || typeof token !== 'string') return
-  terminal.channel.attach(token)
-  if (terminal.exited) safeSend('pty:exit', { id, exitCode: terminal.exitCode })
+ipcMain.handle('diagnostics:resources', (): ResourceSnapshot => {
+  const { heapUsed, rss } = process.memoryUsage()
+  return { ...terminals.counts(), chats: chatManager?.inflightCount() ?? 0,
+    stats: statsCollector.pendingCount, recordings: sessionRecorder.pendingCount,
+    browsers: getAllBrowserWindows().length, pages: webContents.getAllWebContents().length,
+    descriptors: process.platform === 'darwin' ? readdirSync('/dev/fd').length : undefined,
+    heapBytes: heapUsed, rssBytes: rss }
 })
-ipcMain.on('pty:detach', (_event, id, token) => terminalSessions.get(id)?.channel.detach(token))
-ipcMain.on('pty:consumed', (_event, id, token, count) => terminalSessions.get(id)?.channel.acknowledge(token, count))
-
-ipcMain.on('pty:write', (_event, payload) => {
-  if (!payload || typeof payload.id !== 'string' || typeof payload.data !== 'string') return
-  ptyManager.write(payload.id, payload.data)
-  // sessionRecorder.recordInput removed: do not record keystrokes for security
-})
-
-ipcMain.on('pty:resize', (_event, payload) => {
-  if (!payload || typeof payload.id !== 'string') return
-  ptyManager.resize(payload.id, payload.cols, payload.rows)
-})
-
-ipcMain.on('pty:kill', (_event, payload: unknown) => {
-  const { id } = (payload || {}) as { id?: string }
-  if (typeof id !== 'string') return
-  ptyManager.kill(id)
-  terminalSessions.get(id)?.channel.detach()
-  terminalSessions.delete(id)
-  statsCollector.sessionClose(id)
-  statsCollector.logEvent('tab:close', id)
-  analytics.track('tab_close')
-})
-
-ipcMain.handle('pty:killAll', () => {
-  closeAllTerminals()
-})
-
-function closeAllTerminals() {
-  ptyManager.killAll()
-  for (const { channel } of terminalSessions.values()) channel.detach()
-  terminalSessions.clear()
-}
 
 // IPC: Shell actions
 ipcMain.handle('shell:openExternal', (_event, url: string) => {
@@ -903,7 +780,7 @@ ipcMain.handle('stats:getSessions', () => statsCollector.getSessions())
 ipcMain.handle('stats:getLatency', () => statsCollector.getLatency())
 ipcMain.handle('stats:getSystemLog', () => statsCollector.getSystemLog())
 ipcMain.handle('stats:getStorageSize', () => statsCollector.getStorageSize())
-ipcMain.handle('stats:clear', () => { statsCollector.clearAll(); return { success: true } })
+ipcMain.handle('stats:clear', async () => { await statsCollector.clearAll(); return { success: true } })
 
 // IPC: Session history
 ipcMain.handle('session:list', () => sessionRecorder.listSessions())
@@ -965,20 +842,8 @@ ipcMain.handle('clipboard:writeText', (_event, text: string) => {
   clipboard.writeText(text)
 })
 
-ipcMain.handle('clipboard:saveImage', async (_event, buffer: ArrayBuffer) => {
-  const MAX_IMAGE_SIZE = 50 * 1024 * 1024 // 50MB
-  if (buffer.byteLength > MAX_IMAGE_SIZE) {
-    throw new Error('Image too large (max 50MB)')
-  }
-  const tmpDir = join(app.getPath('userData'), 'tmp')
-  mkdirSync(tmpDir, { recursive: true })
-  const now = new Date()
-  const ts = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`
-  const filename = `paste-${ts}.png`
-  const filepath = join(tmpDir, filename)
-  await writeFile(filepath, Buffer.from(buffer))
-  return filepath
-})
+const pastes = new PasteStore(join(app.getPath('userData'), 'tmp'))
+ipcMain.handle('clipboard:saveImage', (_event, buffer: ArrayBuffer) => pastes.save(buffer))
 
 ipcMain.handle('clipboard:getImageSize', async (_event, filepath: string) => {
   try {
@@ -1006,6 +871,7 @@ function getBrowserConfig() {
 }
 
 async function openBuiltinBrowser(url: string): Promise<{ success?: boolean; error?: string }> {
+  if (_quitState !== 'idle') return { error: 'Application is closing' }
   return openBrowserWindow(url, getBrowserConfig())
 }
 
@@ -1018,6 +884,7 @@ ipcMain.handle('browser:open', async (_event, url: string) => {
 })
 
 ipcMain.handle('browser:openEmpty', async () => {
+  if (_quitState !== 'idle') return { error: 'Application is closing' }
   return openBrowserEmpty(getBrowserConfig())
 })
 
@@ -1123,53 +990,22 @@ ipcMain.handle('git:getBranch', (_event, cwd: string) => {
  */
 async function initChatMode(): Promise<void> {
   try {
-    const claudeConfigDir = join(app.getPath('userData'), 'claude-config')
-    const codexConfigDir = join(app.getPath('userData'), 'codex-config')
-    mkdirSync(claudeConfigDir, { recursive: true })
-    mkdirSync(codexConfigDir, { recursive: true })
+    const { claudeConfigDir, codexConfigDir } = launch
 
     // Pre-create empty MCP config so buildArgs() never touches electron require()
     const { initEmptyMcpConfig } = await import('./chat/sandbox')
     initEmptyMcpConfig(app.getPath('userData'))
 
     await chatStore.init()
-    // Patch cliVersion so newly-created chats record which CLI they started with
-    ;(chatStore as unknown as { cliVersion: string }).cliVersion =
-      cliManager.getInfo().version || 'unknown'
-
     chatManager = new ChatManager({
       store: chatStore,
       getCliBinaryPath: (engine) => {
-        const mgr = engine === 'codex' ? codexManager : cliManager
+        const mgr = cliManagers[engine]
         const info = mgr.getInfo()
         return info.installed ? info.path : ''
       },
       regionEnv: () => shellEnvironment().values,
-      extraEnv: () => {
-        // PATH parity with PTY mode: tools env + Homebrew/.local/bin/etc. via
-        // buildBasePath, plus the active engine bin dirs prepended so codex/claude
-        // can shell out to git/node/etc. on Dock-launched apps where
-        // process.env.PATH is just /usr/bin:/bin.
-        const toolsPatch = toolsManager.getEnvPatch()
-        const enginePathSegs: string[] = []
-        for (const mgr of [cliManager, codexManager]) {
-          const info = mgr.getInfo()
-          if (info.installed && info.path) {
-            const idx = Math.max(info.path.lastIndexOf('/'), info.path.lastIndexOf('\\'))
-            if (idx > 0) enginePathSegs.push(info.path.substring(0, idx))
-          }
-        }
-        const basePath = toolsPatch.PATH || buildBasePath()
-        const chatPath = enginePathSegs.length > 0
-          ? enginePathSegs.join(delimiter) + delimiter + basePath
-          : basePath
-        return {
-          CLAUDE_CONFIG_DIR: claudeConfigDir,
-          CODEX_HOME: codexConfigDir,
-          ...toolsPatch,
-          PATH: chatPath,
-        }
-      },
+      extraEnv: launch.base,
       onEvent: (p) => safeSend('chat:stream', p),
       onEnd: (p) => safeSend('chat:end', p),
     })
@@ -1182,7 +1018,7 @@ async function initChatMode(): Promise<void> {
       },
       store: chatStore,
       manager: chatManager,
-      claudeConfigDir,
+      claudeConfigDir, codexConfigDir,
     })
   } catch (err) {
     log.error('[chat] init failed:', err)
@@ -1222,18 +1058,7 @@ app.whenReady().then(async () => {
     }
   })
 
-  // Clean up expired temp files (older than 7 days)
-  try {
-    const tmpDir = join(app.getPath('userData'), 'tmp')
-    if (existsSync(tmpDir)) {
-      const { readdirSync, unlinkSync: rmFile, statSync: fstat } = require('fs') as typeof import('fs')
-      const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
-      for (const f of readdirSync(tmpDir)) {
-        const fp = join(tmpDir, f)
-        try { if (fstat(fp).mtimeMs < cutoff) rmFile(fp) } catch { /* ignore */ }
-      }
-    }
-  } catch { /* ignore */ }
+  void pastes.cleanup().catch(err => log.warn('Paste cleanup failed', err))
 
   // Start browser interceptor — redirects PTY `open` / BROWSER calls to built-in browser
   browserInterceptor.start((url) => {
@@ -1273,7 +1098,7 @@ app.whenReady().then(async () => {
   statsCollector.logEvent('app:launch', app.getVersion())
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (!mainWindow && _quitState === 'idle') {
       createWindow()
       syncMonitor()
     }
@@ -1309,7 +1134,7 @@ async function doQuitWork(): Promise<void> {
   // Chat cleanup — synchronous enough to run first (just kills children,
   // waits <3s for SIGKILL grace). Removes IPC handlers so a second Cmd+Q
   // doesn't trigger stale paths.
-  const chatsClosed = chatManager?.cancelAll()
+  const chatsClosed = Promise.resolve(chatManager?.cancelAll()).then(() => chatStore.drain())
   try {
     unregisterChatIPC()
     log.info('[before-quit] chat cleanup complete')
@@ -1317,21 +1142,35 @@ async function doQuitWork(): Promise<void> {
     log.warn('[before-quit] chat cleanup failed:', err)
   }
 
-  closeAllTerminals()
-  const work = Promise.all([chatsClosed, sessionRecorder.drain(), (async () => {
+  health.configure(false)
+  analytics.flushSync()
+  errorReporter.flushSync()
+  browserInterceptor.stop()
+  monitor.stop()
+  closeAllBrowserWindows()
+  const work = Promise.allSettled([chatsClosed, terminals.dispose().then(async () => {
+    statsCollector.logEvent('app:quit')
+    await statsCollector.dispose()
+    await sessionRecorder.drain()
+  }), (async () => {
     try {
       singBoxManager.closeHelperSubscription()
-      if (network.state.phase !== 'off' || singBoxManager.getInfo().tunRunning) await network.stop()
+      await network.stop()
       log.info('[before-quit] singBoxManager.stop() returned')
     } catch (err) {
       log.error('[before-quit] Failed to stop tunnel:', err)
     }
-  })()])
+  })()]).then(results => {
+    for (const result of results) {
+      if (result.status === 'rejected') log.error('[before-quit] cleanup failure', result.reason)
+    }
+  })
 
   let timeout: NodeJS.Timeout | undefined
   const hardTimeout = new Promise<void>((resolve) => {
     timeout = setTimeout(() => {
-      log.error(`[before-quit] doQuitWork hard timeout (${QUIT_WORK_HARD_TIMEOUT_MS}ms) — aborting`)
+      log.error('[before-quit] cleanup timed out', { ...terminals.counts(),
+        chats: chatManager?.inflightCount(), recordings: sessionRecorder.pendingCount, network: network.state.phase })
       resolve()
     }, QUIT_WORK_HARD_TIMEOUT_MS)
   })
@@ -1363,7 +1202,6 @@ app.on('before-quit', (event) => {
   }
 
   _quitState = 'running'
-  monitor.stop()
   doQuitWork()
     .catch((err) => log.error('[before-quit] doQuitWork rejected:', err))
     .finally(() => {
@@ -1400,12 +1238,6 @@ app.on('window-all-closed', async () => {
   closeDirectories()
   // Close all browser windows
   closeAllBrowserWindows()
-  browserInterceptor.stop()
-  statsCollector.logEvent('app:quit')
-  statsCollector.dispose()
-  closeAllTerminals()
-  analytics.flushSync()
-  errorReporter.flushSync()
   if (sleepBlockerId !== null) {
     powerSaveBlocker.stop(sleepBlockerId)
     sleepBlockerId = null

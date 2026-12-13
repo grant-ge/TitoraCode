@@ -16,9 +16,9 @@
 
 #![cfg_attr(windows, allow(unused_imports))]
 
-use anyhow::Result;
 #[cfg(unix)]
 use anyhow::Context;
+use anyhow::Result;
 #[cfg(unix)]
 use tokio::process::Command;
 
@@ -44,19 +44,20 @@ pub async fn set_dns(server: &str) -> Result<()> {
         key = DNS_SERVICE_KEY,
     );
 
-    let output = Command::new("scutil")
+    let output = Command::new("/usr/sbin/scutil")
+        .kill_on_drop(true)
         .arg("-")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .context("spawning scutil failed")?;
     feed_stdin_and_wait(output, &script).await?;
 
     // Flush mDNSResponder cache
-    let _ = Command::new("dscacheutil").arg("-flushcache").status().await;
-    let _ = Command::new("killall").arg("-HUP").arg("mDNSResponder").status().await;
+    flush_cache().await;
 
+    anyhow::ensure!(installed().await?, "DNS override not installed");
     log::info!("[dns] system DNS set to {} via scutil", server);
     Ok(())
 }
@@ -65,18 +66,22 @@ pub async fn set_dns(server: &str) -> Result<()> {
 pub async fn restore_dns() -> Result<()> {
     let script = format!("remove {key}\nquit\n", key = DNS_SERVICE_KEY);
 
-    let output = Command::new("scutil")
+    let output = Command::new("/usr/sbin/scutil")
+        .kill_on_drop(true)
         .arg("-")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .context("spawning scutil failed")?;
     feed_stdin_and_wait(output, &script).await?;
 
-    let _ = Command::new("dscacheutil").arg("-flushcache").status().await;
-    let _ = Command::new("killall").arg("-HUP").arg("mDNSResponder").status().await;
+    flush_cache().await;
 
+    anyhow::ensure!(
+        !installed().await?,
+        "DNS_RESTORE_FAILED: override still present"
+    );
     log::info!("[dns] system DNS restored");
     Ok(())
 }
@@ -94,7 +99,7 @@ async fn feed_stdin_and_wait(mut child: tokio::process::Child, script: &str) -> 
         drop(stdin);
     }
 
-    let status = child.wait().await.context("scutil wait failed")?;
+    let status = tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await??;
     if !status.success() {
         anyhow::bail!("scutil exited with status {}", status);
     }
@@ -113,4 +118,66 @@ pub async fn set_dns(_server: &str) -> Result<()> {
 pub async fn restore_dns() -> Result<()> {
     log::info!("[dns] restore_dns is a no-op on Windows");
     Ok(())
+}
+
+#[cfg(unix)]
+pub async fn installed() -> Result<bool> {
+    use tokio::io::AsyncWriteExt;
+    let mut child = Command::new("/usr/sbin/scutil")
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().context("scutil stdin")?;
+    stdin
+        .write_all(format!("list ^{}$\nquit\n", DNS_SERVICE_KEY).as_bytes())
+        .await?;
+    drop(stdin);
+    let output =
+        tokio::time::timeout(std::time::Duration::from_secs(2), child.wait_with_output()).await??;
+    anyhow::ensure!(output.status.success(), "scutil query failed");
+    parse_query(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[cfg(unix)]
+fn parse_query(text: &str) -> Result<bool> {
+    // scutil can exit successfully even on a denied query.
+    if text.trim() == "no keys." {
+        return Ok(false);
+    }
+    anyhow::ensure!(
+        text.split_whitespace().last() == Some(DNS_SERVICE_KEY),
+        "DNS status unconfirmed"
+    );
+    Ok(true)
+}
+
+#[cfg(unix)]
+async fn flush_cache() {
+    use tokio::time::{timeout, Duration};
+    let _ = timeout(
+        Duration::from_millis(500),
+        Command::new("/usr/bin/dscacheutil")
+            .kill_on_drop(true)
+            .arg("-flushcache")
+            .status(),
+    )
+    .await;
+    let _ = timeout(
+        Duration::from_millis(500),
+        Command::new("/usr/bin/killall")
+            .kill_on_drop(true)
+            .args(["-HUP", "mDNSResponder"])
+            .status(),
+    )
+    .await;
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn dns_cleanup_requires_confirmed_absence() {
+    assert!(parse_query("  Permission denied").is_err());
+    assert!(parse_query("").is_err());
+    assert!(!parse_query("  no keys.\n").unwrap());
+    assert!(parse_query(&format!("subKey [0] = {}", DNS_SERVICE_KEY)).unwrap());
 }

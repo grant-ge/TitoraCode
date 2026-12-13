@@ -1,3 +1,4 @@
+import type { ResourceSnapshot, TerminalOptions, TerminalResult, TerminalSession } from '../shared/terminal'
 import type { DetectionSettings } from '../shared/detection'
 import type { Preview } from '../main/workspace-files'
 import type { NetworkEnvironment, NetworkProfile } from '../shared/network'
@@ -9,6 +10,9 @@ const platform = args.find(a => a.startsWith('--platform='))?.split('=')[1] || p
 const homedir = args.find(a => a.startsWith('--homedir='))?.split('=')[1] || ''
 
 const api = {
+  diagnostics: {
+    resources: (): Promise<ResourceSnapshot> => ipcRenderer.invoke('diagnostics:resources'),
+  },
   platform,
   homedir,
 
@@ -63,7 +67,7 @@ const api = {
 
   pty: {
     cwd: (id: string) => ipcRenderer.invoke('pty:cwd', id) as Promise<string | null>,
-    create: (options: { cwd: string; env?: Record<string, string>; launchClaude?: boolean }) =>
+    create: (options: TerminalOptions): Promise<TerminalResult> =>
       ipcRenderer.invoke('pty:create', options),
     write: (id: string, data: string) =>
       ipcRenderer.send('pty:write', { id, data }),
@@ -73,9 +77,7 @@ const api = {
       ipcRenderer.send('pty:kill', { id }),
     killAll: () =>
       ipcRenderer.invoke('pty:killAll'),
-    sessions: () => ipcRenderer.invoke('pty:sessions') as Promise<Array<{
-      id: string; cwd: string; environmentVersion: number; region: string; timeZone: string; environmentKey: string; exited: boolean
-    }>>,
+    sessions: (): Promise<TerminalSession[]> => ipcRenderer.invoke('pty:sessions'),
     subscribe: (id: string, token: string, callback: (data: string) => void) => {
       const listener = (_: unknown, event: { token: string; data: string }) => {
         if (event.token === token) callback(event.data)

@@ -25,3 +25,19 @@ it('joins a tool result to the previous page and preserves new messages', async 
   expect(messages[1].parts[0]).toMatchObject({ kind: 'tool', result: 'ok' })
   expect(messages[2].parts[0]).toMatchObject({ text: 'next question' })
 })
+
+it('keeps active and streaming histories while evicting old pages and cursors', async () => {
+  const ids = Array.from({ length: 16 }, (_, i) => String(i))
+  const store = useChatStore
+  store.setState({
+    messages: Object.fromEntries(ids.map(id => [id, []])),
+    historyBefore: Object.fromEntries(ids.map(id => [id, 30])),
+    inflight: { '1': { requestId: 'turn', streaming: true } },
+  })
+  await store.getState().selectChat('15')
+  const state = store.getState()
+  expect(Object.keys(state.messages)).toHaveLength(10)
+  expect(state.messages['1']).toBeDefined()
+  expect(state.messages['15']).toBeDefined()
+  expect(Object.keys(state.historyBefore)).toEqual(Object.keys(state.messages))
+})

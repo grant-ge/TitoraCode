@@ -20,6 +20,7 @@ import log from '../logger'
 const SOCKET_NAME = 'browser.sock'
 
 export class BrowserInterceptor {
+  private sockets = new Set<import('net').Socket>()
   private server: Server | null = null
   private socketPath: string
   private binDir: string
@@ -50,6 +51,8 @@ export class BrowserInterceptor {
 
   /** Stop socket server and clean up */
   stop(): void {
+    for (const socket of this.sockets) socket.destroy()
+    this.sockets.clear()
     if (this.server) {
       this.server.close()
       this.server = null
@@ -92,6 +95,9 @@ export class BrowserInterceptor {
   private createUrlHandler(): (conn: import('net').Socket) => void {
     const MAX_URL_SIZE = 4096
     return (conn) => {
+      this.sockets.add(conn)
+      conn.once('close', () => this.sockets.delete(conn))
+      conn.setTimeout(5000, () => conn.destroy())
       let data = ''
       conn.on('data', (chunk) => {
         data += chunk.toString()

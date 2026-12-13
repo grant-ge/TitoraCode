@@ -12,7 +12,7 @@
 
 use anyhow::{Context, Result};
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{broadcast, Mutex};
 
 mod client_verify;
@@ -55,6 +55,14 @@ async fn main() -> Result<()> {
 
     let state = Arc::new(Mutex::new(HelperState::new()));
 
+    #[cfg(target_os = "macos")]
+    if dns::installed().await.unwrap_or(true) {
+        state.lock().await.dns_pending = true;
+        if let Err(e) = singbox::restore(&state).await {
+            log::error!("DNS recovery pending: {}", e);
+        }
+    }
+
     // Spawn the app-pid watchdog task
     let wd_state = state.clone();
     tokio::spawn(async move {
@@ -69,6 +77,7 @@ async fn main() -> Result<()> {
     tokio::spawn(async move {
         wait_for_shutdown_signal().await;
         log::warn!("[helper] shutdown signal received — stopping sing-box");
+        let _guard = state::LIFECYCLE.lock().await;
         if let Err(e) = singbox::stop(sig_state).await {
             log::error!("[helper] singbox::stop on shutdown failed: {}", e);
         }
@@ -114,19 +123,26 @@ async fn handle_client(stream: IpcStream, state: Arc<Mutex<HelperState>>) -> Res
 
     loop {
         line.clear();
-        let n = match reader.read_line(&mut line).await {
+        // Normal requests contain two paths at most. Bound partial lines too.
+        let n = match (&mut reader).take(65536).read_line(&mut line).await {
             Ok(n) => n,
             Err(e) => {
                 log::warn!("[helper] client read error: {}", e);
                 break;
             }
         };
+        if n == 65536 && !line.ends_with('\n') {
+            anyhow::bail!("helper RPC exceeds size limit");
+        }
         if n == 0 {
             // EOF — client closed
             break;
         }
 
-        let req: Request = match serde_json::from_str(line.trim()) {
+        let rpc::Envelope {
+            request: req,
+            lease,
+        } = match serde_json::from_str(line.trim()) {
             Ok(r) => r,
             Err(e) => {
                 let resp = Response::err(format!("invalid JSON: {}", e));
@@ -151,7 +167,7 @@ async fn handle_client(stream: IpcStream, state: Arc<Mutex<HelperState>>) -> Res
             return run_subscriber_loop(reader, rx).await;
         }
 
-        let resp = dispatch(req, state.clone(), client.peer_uid).await;
+        let resp = dispatch(req, state.clone(), client.peer_uid, client.peer_pid, lease).await;
         write_response(reader.get_mut(), &resp).await?;
     }
 
@@ -227,7 +243,28 @@ fn redact_op(req: &Request) -> &'static str {
     }
 }
 
-async fn dispatch(req: Request, state: Arc<Mutex<HelperState>>, peer_uid: Option<u32>) -> Response {
+async fn dispatch(
+    req: Request,
+    state: Arc<Mutex<HelperState>>,
+    peer_uid: Option<u32>,
+    peer: Option<u32>,
+    lease: Option<String>,
+) -> Response {
+    let _guard = state::LIFECYCLE.lock().await;
+    if !matches!(req, Request::Info | Request::Status | Request::Subscribe) {
+        let s = state.lock().await;
+        if !s.accepts(peer, lease.as_deref()) {
+            return Response::err("helper is owned by another process".to_string());
+        }
+        if let Request::Start { app_pid, .. } = &req {
+            if !matches!(&lease, Some(id) if id.len() == 36) {
+                return Response::err("missing tunnel lease");
+            }
+            if Some(*app_pid) != peer {
+                return Response::err("app pid mismatch".to_string());
+            }
+        }
+    }
     match req {
         Request::Start {
             binary_path,
@@ -237,7 +274,8 @@ async fn dispatch(req: Request, state: Arc<Mutex<HelperState>>, peer_uid: Option
             .await
         {
             Ok(pid) => {
-                let s = state.lock().await;
+                let mut s = state.lock().await;
+                s.lease = lease;
                 Response {
                     ok: true,
                     singbox_pid: Some(pid),
@@ -262,6 +300,8 @@ async fn dispatch(req: Request, state: Arc<Mutex<HelperState>>, peer_uid: Option
                 ok: true,
                 singbox_pid: s.singbox_pid(),
                 singbox_running: Some(s.is_running()),
+                owner_pid: s.app_pid,
+                dns_pending: Some(s.dns_pending),
                 started_at: s.started_at.map(|t| t.to_rfc3339()),
                 ..Response::ok()
             }
@@ -278,17 +318,25 @@ async fn dispatch(req: Request, state: Arc<Mutex<HelperState>>, peer_uid: Option
                 ..Response::ok()
             }
         }
-        Request::SetDns { server } => match dns::set_dns(&server).await {
-            Ok(()) => Response::ok(),
-            Err(e) => Response::err(format!("set_dns failed: {}", e)),
-        },
-        Request::RestoreDns => match dns::restore_dns().await {
+        Request::SetDns { server } => {
+            if !state.lock().await.is_running() {
+                return Response::err("no active tunnel".to_string());
+            }
+            state.lock().await.dns_pending = true;
+            match dns::set_dns(&server).await {
+                Ok(()) => Response::ok(),
+                Err(e) => Response::err(format!("set_dns failed: {}", e)),
+            }
+        }
+        Request::RestoreDns => match singbox::restore(&state).await {
             Ok(()) => Response::ok(),
             Err(e) => Response::err(format!("restore_dns failed: {}", e)),
         },
         Request::Shutdown => {
             log::warn!("[helper] shutdown requested via RPC");
-            let _ = singbox::stop(state).await;
+            if let Err(e) = singbox::stop(state).await {
+                return Response::err(format!("shutdown cleanup failed: {}", e));
+            }
             // Write the response before exiting; return ok and rely on
             // the client's next read to see EOF.
             let endpoint = ipc::resolve_endpoint();
@@ -383,4 +431,27 @@ fn setup_logging() {
     log::set_logger(logger)
         .map(|()| log::set_max_level(level.to_level_filter()))
         .expect("logger init");
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[tokio::test]
+async fn socket_peer_and_obsolete_stop_are_checked_without_touching_system_dns() {
+    let path = std::env::temp_dir().join(format!("titora-test-{}.sock", std::process::id()));
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let _client = tokio::net::UnixStream::connect(&path).await.unwrap();
+    let (socket, _) = listener.accept().await.unwrap();
+    std::fs::remove_file(path).unwrap();
+    let peer = client_verify::verify_client(&socket).unwrap();
+    assert_eq!(peer.peer_pid, Some(std::process::id()));
+    let state = Arc::new(Mutex::new(HelperState::new()));
+    {
+        let mut s = state.lock().await;
+        s.app_pid = peer.peer_pid;
+        s.lease = Some("fresh".into());
+    }
+    let rpc::Envelope { request, lease } =
+        serde_json::from_str(r#"{"op":"stop","lease":"old"}"#).unwrap();
+    let response = dispatch(request, state.clone(), peer.peer_uid, peer.peer_pid, lease).await;
+    assert!(!response.ok);
+    assert_eq!(state.lock().await.app_pid, peer.peer_pid);
 }

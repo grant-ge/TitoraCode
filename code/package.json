@@ -1,6 +1,6 @@
 {
   "name": "titora-code",
-  "version": "1.4.15",
+  "version": "1.4.16",
   "description": "Desktop workspace for Claude Code and Codex terminals",
   "author": "TitoraCode contributors",
   "main": "./out/main/index.js",
@@ -8,7 +8,7 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
-    "postinstall": "electron-rebuild -f -w node-pty",
+    "postinstall": "node build/rebuild-pty.cjs",
     "pack": "npm run build && electron-builder --dir",
     "dist": "npm run build && electron-builder",
     "dist:mac": "npm run build && electron-builder --mac",
@@ -140,7 +140,7 @@
   "dependencies": {
     "electron-log": "^5.4.3",
     "electron-updater": "^6.8.3",
-    "node-pty": "^1.1.0"
+    "node-pty": "1.1.0"
   },
   "license": "MIT",
   "repository": {

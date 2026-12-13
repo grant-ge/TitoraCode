@@ -15,6 +15,8 @@ The packaged `app.asar` fell from 40.2 to 11.1 MiB. The final 1.4.15 image is ab
 
 ## Runtime behavior and regression checks
 
+The [resource lifecycle and validation notes](resource-lifecycle.zh-CN.md) cover the post-1.4.15 changes, the macOS node-pty build patch, desktop measurements and the optional soak test.
+
 | Area | Behavior to preserve | Checks in `code/tests/` |
 | --- | --- | --- |
 | Live terminals | Each shell pauses when its renderer falls behind. Reloading the renderer reconnects to surviving shells and replays recent output. | `unit/pty-flow-integration.test.ts`, `e2e/output-recovery.test.ts` |

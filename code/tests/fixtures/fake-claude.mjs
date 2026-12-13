@@ -85,6 +85,11 @@ async function badLines() {
 
 const runners = {
   happy,
+  'child-pipe': async () => {
+    const { spawn } = await import('node:child_process')
+    spawn(process.execPath, ['-e', 'setTimeout(() => {}, 8000)'], { stdio: 'inherit' })
+    return cancelMe()
+  },
   'cancel-me': cancelMe,
   crash,
   hang,

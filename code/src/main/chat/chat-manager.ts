@@ -1,8 +1,5 @@
-import { spawn, type ChildProcess } from 'child_process'
+import { execFile, spawn, type ChildProcess } from 'child_process'
 import { randomUUID } from 'crypto'
-import { existsSync } from 'fs'
-import { join } from 'path'
-import * as os from 'os'
 import log from '../logger'
 import { buildCleanEnv } from '../utils/clean-env'
 import { StreamJsonParser } from './stream-parser'
@@ -35,6 +32,8 @@ interface Inflight {
   killTimer: NodeJS.Timeout | null
   cancelled: boolean
   timedOut: boolean
+  closed: Promise<void>
+  reaped?: boolean
 }
 
 export class ChatManager {
@@ -60,7 +59,7 @@ export class ChatManager {
     const meta = this.deps.store.get(chatId)
     if (!meta) throw new Error('invalid_chat_id')
 
-    const engine: Engine = meta.engine === 'codex' ? 'codex' : 'claude'
+    const engine: Engine = meta.engine ?? 'claude'
     const handler = getEngineHandler(engine)
 
     const binary = this.deps.getCliBinaryPath(engine)
@@ -70,27 +69,13 @@ export class ChatManager {
     const args = [...(this.deps.argsPrefix ?? []), ...baseArgs]
     const env = buildCleanEnv(this.deps.regionEnv(), this.deps.extraEnv())
 
-    // Codex pre-flight: `codex exec` requires an auth file. Codex stores it at
-    // $CODEX_HOME/auth.json (defaulting to ~/.codex/auth.json). We check both
-    // locations so the friendly `codex_not_logged_in` error fires regardless
-    // of how the user logged in (terminal with our isolated CODEX_HOME, or a
-    // pre-existing system-wide login at ~/.codex/auth.json).
-    if (engine === 'codex') {
-      const candidates: string[] = []
-      if (env.CODEX_HOME) candidates.push(join(env.CODEX_HOME, 'auth.json'))
-      candidates.push(join(os.homedir(), '.codex', 'auth.json'))
-      const hasAuth = candidates.some((p) => {
-        try { return existsSync(p) } catch { return false }
-      })
-      if (!hasAuth) {
-        throw new Error('codex_not_logged_in')
-      }
-    }
+    handler.preflight?.(env)
 
     let child: ChildProcess
     try {
       child = spawn(binary, args, {
         cwd: meta.cwd,
+        detached: process.platform !== 'win32',
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
       })
@@ -142,7 +127,9 @@ export class ChatManager {
       if (text) log.warn('[chat] stderr:', text)
     })
 
+    let finish!: () => void
     const rec: Inflight = {
+      closed: new Promise<void>(resolve => { finish = resolve }),
       child,
       requestId,
       watchdog: undefined as unknown as NodeJS.Timeout,
@@ -165,12 +152,18 @@ export class ChatManager {
       log.warn('[chat] child error:', err)
     })
 
-    child.on('close', (code, signal) => {
+    child.once('close', async (code, signal) => {
       clearTimeout(rec.watchdog)
       if (rec.killTimer) clearTimeout(rec.killTimer)
-      this.inflight.delete(chatId)
+      // Never send a delayed signal after the child/group has been reaped.
+      rec.reaped = true
+      // Descendants may close the pipes before exiting.
+      if (this.hasGroup(rec)) {
+        this.signal(rec, 'SIGKILL')
+        while (this.hasGroup(rec)) await new Promise(resolve => setTimeout(resolve, 100))
+      }
 
-      const finalSession = sessionFromInit ?? meta.claudeSessionId ?? null
+      const finalSession = sessionFromInit ?? handler.session(meta)
 
       let ok = code === 0
       let error: string | undefined
@@ -189,24 +182,26 @@ export class ChatManager {
 
       if (ok) {
         // Successful turn — bump counter and persist session id
-        this.deps.store
+        await this.deps.store
           .update(chatId, {
             messageCount: meta.messageCount + 1,
-            claudeSessionId: finalSession,
+            [handler.sessionField]: finalSession,
           })
           .catch((err) => log.warn('[chat] store.update failed:', err))
-      } else if (finalSession && !meta.claudeSessionId) {
+      } else if (finalSession && !handler.session(meta)) {
         // First-turn failure — still persist the session id so retry can resume
-        this.deps.store
-          .update(chatId, { claudeSessionId: finalSession })
+        await this.deps.store
+          .update(chatId, { [handler.sessionField]: finalSession })
           .catch((err) => log.warn('[chat] failed to persist sessionId on first-turn failure:', err))
       }
 
+      this.inflight.delete(chatId)
+      finish()
       this.deps.onEnd({
         requestId,
         ok,
         error,
-        claudeSessionId: finalSession ?? undefined,
+        [handler.sessionField]: finalSession ?? undefined,
       })
     })
 
@@ -228,41 +223,44 @@ export class ChatManager {
    * grace window (spec §6.5).
    */
   async cancelAndWait(chatId: string): Promise<void> {
-    if (!this.inflight.has(chatId)) return
-    const deadline = Date.now() + CANCEL_GRACE_MS + 500
+    const rec = this.inflight.get(chatId)
+    if (!rec) return
     this.cancel(chatId)
-    while (this.inflight.has(chatId) && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 30))
+    let timer: NodeJS.Timeout | undefined
+    try {
+      await Promise.race([rec.closed, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('chat_exit_unconfirmed')), CANCEL_GRACE_MS + 500)
+      })])
+    } finally {
+      clearTimeout(timer)
     }
   }
 
   async cancelAll(): Promise<void> {
-    await Promise.all(Array.from(this.inflight.keys(), id => this.cancelAndWait(id)))
+    await Promise.allSettled(Array.from(this.inflight.keys(), id => this.cancelAndWait(id)))
+    if (this.inflight.size) log.error('Unconfirmed chat exits', [...this.inflight.keys()])
+  }
+
+  private hasGroup({ child }: Inflight): boolean {
+    if (!child.pid || process.platform === 'win32') return false
+    try { return process.kill(-child.pid, 0) } catch { return false }
+  }
+
+  private signal({ child }: Inflight, signal: NodeJS.Signals) {
+    if (!child.pid) return
+    if (process.platform === 'win32') {
+      if (child.exitCode === null && child.signalCode === null) {
+        execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 2000 },
+          err => { if (err) log.warn('Chat tree stop failed', err) })
+      }
+      return
+    }
+    try { process.kill(-child.pid, signal) } catch { /* group already exited */ }
   }
 
   private killChild(rec: Inflight): void {
-    // Note on Windows: Node's child.kill('SIGTERM') is internally translated
-    // to TerminateProcess(), which is equivalent to SIGKILL — there is no
-    // graceful-exit signal for non-GUI processes. The CANCEL_GRACE_MS delay
-    // and SIGKILL escalation below are therefore no-ops on Windows but harmless.
-    // Callers that need to flush filesystem state (e.g. before deleting a
-    // chat's cwd) should use cancelAndWait() and accept that codex on Windows
-    // cannot run cleanup handlers.
-    if (rec.killTimer) return
-    try {
-      rec.child.kill('SIGTERM')
-    } catch {
-      // ignore
-    }
-    rec.killTimer = setTimeout(() => {
-      rec.killTimer = null
-      if (rec.child.exitCode === null && rec.child.signalCode === null) {
-        try {
-          rec.child.kill('SIGKILL')
-        } catch {
-          // ignore
-        }
-      }
-    }, CANCEL_GRACE_MS)
+    if (rec.killTimer || rec.reaped) return
+    this.signal(rec, 'SIGTERM')
+    rec.killTimer = setTimeout(() => this.signal(rec, 'SIGKILL'), CANCEL_GRACE_MS)
   }
 }

@@ -8,7 +8,7 @@ TitoraCode 是一个可直接打开本地项目的桌面终端工作台，支持
 
 ## 下载安装包
 
-- **macOS 1.4.14 预发布版（Apple Silicon）**。安装包已使用 Developer ID 签名并通过 Apple 公证。[下载 DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.14/TitoraCode-1.4.14-arm64.dmg) · [发布说明和校验文件](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.14)
+- **macOS 1.4.15 正式版（Apple Silicon）**。安装包已使用 Developer ID 签名并通过 Apple 公证。[下载 DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.15/TitoraCode-1.4.15-arm64.dmg) · [发布说明和校验文件](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.15)
 - **Windows 1.4.13 预发布版（x64）**。安装程序未签名。[下载 EXE](https://github.com/grant-ge/TitoraCode/releases/download/v1.4.13/TitoraCode-1.4.13-Windows-x64.exe) · [发布说明和校验文件](https://github.com/grant-ge/TitoraCode/releases/tag/v1.4.13)
 
 ## 使用
@@ -17,6 +17,15 @@ TitoraCode 是一个可直接打开本地项目的桌面终端工作台，支持
 - 默认使用系统网络。在设置中填写自有线路和地区后，可以保存到本机并启用。已有终端保留启动时的时区和语言，实际流量仍受系统路由变化影响。
 - 从 v1.4.14 起，Apple Silicon 安装包内置 Claude Code 和 Codex，首次打开终端即可运行 `claude` 或 `codex`。Windows 版会在初始化时下载缺少的 CLI 和开发工具。
 - 本项目使用独立的应用标识和用户数据目录。可在 TitoraCode 中重新打开已有项目并设置线路。
+
+## 1.4.16 更新
+
+- **终端稳定性**。修复 macOS 反复新建和关闭终端后可能耗尽系统描述符、无法启动 Shell 的问题。空闲 4 秒后光标暂停闪烁。
+- **关闭与恢复**。macOS 关闭工作台窗口后，正在运行的任务可继续执行。重新打开工作台可查看最近的终端输出。关闭标签会结束对应的 Shell，退出应用会清理全部受管任务。
+- **网络切换**。主进程统一管理重连。网络助手只清理自己创建的资源，DNS 恢复失败时会报告错误并重试。助手升级到 0.2.2，首次使用时 macOS 可能要求管理员授权。
+- **Chat**。Codex 支持续接线程和读取历史消息。默认执行权限收紧，部分需额外授权的操作可能被拒绝。任务退出未得到确认时会保留工作目录。
+
+[查看资源上限、压测记录与复测方法](docs/resource-lifecycle.zh-CN.md)
 
 ## 1.4.15 更新
 

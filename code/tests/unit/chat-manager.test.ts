@@ -192,3 +192,15 @@ describe('ChatManager — timeout watchdog', () => {
     expect(end.error).toBe('timeout')
   })
 })
+
+it('cancels a CLI with descendants holding its pipes open', async () => {
+  const { store, mgr, ends } = wireUp(['--scenario=child-pipe'])
+  await store.init()
+  const chat = await store.create()
+  await mgr.send(chat.id, 'hello')
+  await new Promise(resolve => setTimeout(resolve, 250))
+  await mgr.cancelAndWait(chat.id)
+  expect(mgr.inflightCount()).toBe(0)
+  expect(ends).toHaveLength(1)
+  expect(ends[0].error).toBe('cancelled')
+})

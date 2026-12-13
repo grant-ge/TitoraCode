@@ -27,3 +27,18 @@ it('flushes the final batch in order before recording its size and never recreat
   recorder.recordData('def', 'ignored')
   await expect(readFile(join(root, 'sessions/def.jsonl'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
+
+it('persists all final sizes when multiple recordings close together', async () => {
+  const recorder = new SessionRecorder()
+  for (let i = 0; i < 24; i++) {
+    const id = 'session-' + i
+    recorder.startSession(id, root, 'demo')
+    recorder.recordData(id, 'terminal output'.repeat(100))
+    void recorder.closeSession(id)
+  }
+  await recorder.drain()
+  const restored = new SessionRecorder()
+  await restored.drain()
+  expect(restored.listSessions()).toHaveLength(24)
+  expect(restored.listSessions().every(meta => meta.size > 0 && !!meta.closedAt)).toBe(true)
+})

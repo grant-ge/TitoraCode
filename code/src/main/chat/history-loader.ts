@@ -21,8 +21,13 @@ export function encodeCwd(cwd: string): string {
 /** Read complete JSONL records backwards by byte offset while keeping each page chronological. */
 export async function loadHistoryPage(meta: ChatMeta, claudeConfigDir: string, before?: number) {
   const empty = { events: [] as ChatEvent[], before: null as number | null, skipped: false }
-  if (!meta.claudeSessionId) return empty
+  if (meta.engine === 'codex' || !meta.claudeSessionId || !/^[a-zA-Z0-9_-]+$/.test(meta.claudeSessionId)) return empty
   const path = join(claudeConfigDir, 'projects', encodeCwd(meta.cwd), meta.claudeSessionId + '.jsonl')
+  return readHistoryPage(path, normalize, before)
+}
+
+export async function readHistoryPage(path: string, parse: (raw: unknown) => ChatEvent[], before?: number) {
+  const empty = { events: [] as ChatEvent[], before: null as number | null, skipped: false }
   let file
   try {
     file = await open(path, 'r')
@@ -51,7 +56,7 @@ export async function loadHistoryPage(meta: ChatMeta, claudeConfigDir: string, b
       for (const line of buffer.toString('utf8', first).split('\n')) {
         if (!line) continue
         try {
-          for (const event of normalize(JSON.parse(line))) events.push(event)
+          for (const event of parse(JSON.parse(line))) events.push(event)
         } catch { /* An interrupted write can leave an incomplete last line. */ }
       }
       return { events, before: start ? start + first : null, skipped: false }

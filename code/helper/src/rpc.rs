@@ -10,6 +10,13 @@
 
 use serde::{Deserialize, Serialize};
 
+#[derive(Deserialize)]
+pub struct Envelope {
+    pub lease: Option<String>,
+    #[serde(flatten)]
+    pub request: Request,
+}
+
 /// Request envelope. `op` determines which fields are meaningful.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -87,6 +94,10 @@ pub struct Response {
     /// Populated by `Start` / `Stop` / `Status`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub singbox_running: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dns_pending: Option<bool>,
 
     /// Populated by `Start` / `Status`. ISO 8601.
     #[serde(skip_serializing_if = "Option::is_none")]

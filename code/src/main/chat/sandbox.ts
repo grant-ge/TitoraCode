@@ -38,8 +38,7 @@ export interface BuildArgsInput {
  * Sandbox policy (spec §4):
  *   - stream-json + verbose output for ChatManager to parse (--verbose required
  *     by CLI ≥2.1.98 when combining --print with --output-format stream-json)
- *   - --dangerously-skip-permissions silences Claude Code's built-in per-tool
- *     Y/N prompt; the whitelist passed via --allowedTools still applies
+ *   - deny tools that require interactive confirmation in headless mode
  *   - --mcp-config empty-mcp.json + --strict-mcp-config disables MCP entirely
  *     (strict prevents CLI from loading ~/.claude.json or .mcp.json servers)
  *   - --add-dir for each user-mounted directory (empty on v0.1)
@@ -51,7 +50,7 @@ export function buildArgs(input: BuildArgsInput): string[] {
     '-p',
     '--output-format', 'stream-json',
     '--verbose',
-    '--dangerously-skip-permissions',
+    '--permission-mode', 'dontAsk',
     '--allowedTools', ALLOWED_TOOLS.join(','),
     '--disallowedTools', '',
     '--mcp-config', getEmptyMcpConfig(),
@@ -66,6 +65,6 @@ export function buildArgs(input: BuildArgsInput): string[] {
     args.push('--add-dir', dir)
   }
 
-  args.push('--print', text)
+  args.push('--print', '--', text)
   return args
 }

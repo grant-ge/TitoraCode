@@ -12,6 +12,8 @@ export { buildCleanEnv, DEFAULT_REGION_ENV } from '../utils/clean-env'
 
 interface PtySession {
   process: pty.IPty
+  closing?: Promise<boolean>
+  finish?: (ok: boolean) => void
   onDataCallbacks: ((data: string) => void)[]
   onExitCallbacks: ((exitCode: number) => void)[]
 }
@@ -56,10 +58,13 @@ export class PtyManager {
       })
 
       ptyProcess.onExit(({ exitCode }) => {
-        session.onExitCallbacks.forEach((cb) => cb(exitCode))
+        this.sessions.delete(id)
+        session.finish?.(true)
+        for (const cb of session.onExitCallbacks) {
+          try { cb(exitCode) } catch (err) { log.error('PTY cleanup failed', err) }
+        }
         session.onDataCallbacks = []
         session.onExitCallbacks = []
-        this.sessions.delete(id)
       })
 
       this.sessions.set(id, session)
@@ -107,22 +112,41 @@ export class PtyManager {
     } catch { /* PTY already exited — ignore resize */ }
   }
 
-  kill(id: string): void {
+  get size(): number { return this.sessions.size }
+
+  kill(id: string): Promise<boolean> {
     const session = this.sessions.get(id)
-    if (session) {
-      const exitCbs = session.onExitCallbacks.slice()
-      session.onDataCallbacks = []
-      session.onExitCallbacks = []
-      this.sessions.delete(id)
-      try { session.process.kill() } catch { /* already exited */ }
-      exitCbs.forEach(cb => cb(-1))
-    }
+    if (!session) return Promise.resolve(true)
+    if (session.closing) return session.closing
+    session.closing = new Promise(resolve => {
+      const signal = (name: string) => {
+        if (this.sessions.get(id) !== session) return
+        try { session.process.kill(name) } catch { /* wait for onExit */ }
+      }
+      const term = setTimeout(() => signal('SIGTERM'), 300)
+      const force = setTimeout(() => signal('SIGKILL'), 1200)
+      const deadline = setTimeout(() => {
+        log.error('PTY exit not confirmed', id)
+        session.closing = undefined
+        session.finish?.(false)
+      }, 2300)
+      session.finish = ok => {
+        clearTimeout(term)
+        clearTimeout(force)
+        clearTimeout(deadline)
+        session.finish = undefined
+        resolve(ok)
+      }
+      try { session.process.resume() } catch { /* already exited */ }
+      signal('SIGHUP')
+    })
+    return session.closing
   }
 
-  killAll(): void {
-    for (const [id] of this.sessions) {
-      this.kill(id)
-    }
+  async killAll(): Promise<string[]> {
+    const ids = [...this.sessions.keys()]
+    const results = await Promise.all(ids.map(id => this.kill(id)))
+    return ids.filter((_, i) => !results[i])
   }
 
   onData(id: string, callback: (data: string) => void): void {

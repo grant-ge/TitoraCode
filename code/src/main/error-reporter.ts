@@ -38,7 +38,10 @@ export class ErrorReporter {
   private flushing = false
   private bizFlushing = false
 
+  get enabled() { return !isBackgroundNetworkDisabled() }
+
   constructor() {
+    if (!this.enabled) return
     this.timer = setInterval(() => { this.flush(); this.flushBiz() }, FLUSH_INTERVAL)
 
     // Hook electron-log: intercept error-level logs from main process

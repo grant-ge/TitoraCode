@@ -1,3 +1,5 @@
+import { readTail } from '../utils/resource-files'
+import { randomUUID } from 'crypto'
 import { app } from 'electron'
 import { join } from 'path'
 import { existsSync, mkdirSync, writeFileSync, unlinkSync, chmodSync, readFileSync } from 'fs'
@@ -97,11 +99,7 @@ export class SingBoxManager {
   private _helperInstaller: HelperInstaller | null = null
   /** Whether the helper was freshly installed this session (user saw password prompt). */
   private _helperJustInstalled = false
-  /** Latched true once we've successfully talked to the helper this session.
-   *  Once latched, status reconciliation prefers the helper as the source of
-   *  truth. Stays true across transient socket errors so we don't fall back
-   *  to the legacy PID-file check (which is wrong in helper mode — the helper
-   *  spawns sing-box but does NOT write to our app's PID file path). */
+  /** True from start RPC until cleanup is confirmed for this launch. */
   private _helperAuthoritative = false
   /** Cached status snapshot. Updated by reconcileStatus(). Lets sync callers
    *  (getInfo, browser config, PTY env) read a recent value without I/O. */
@@ -177,8 +175,11 @@ export class SingBoxManager {
     return join(this.singboxDir, name)
   }
 
+  private launchId = randomUUID()
+  private manualDnsPending = false
+  private helperPid?: number
   private get pidFilePath(): string {
-    return join(this.singboxDir, 'sing-box.pid')
+    return join(this.singboxDir, `sing-box-${this.launchId}.pid`)
   }
 
   private get platformKey(): string {
@@ -218,70 +219,12 @@ export class SingBoxManager {
     }
   }
 
-  /** Wait for a process to die, polling every 200ms. Returns true if dead. */
-  private async waitForProcessDeath(pid: number, timeoutMs: number): Promise<boolean> {
-    const start = Date.now()
-    while (Date.now() - start < timeoutMs) {
-      if (!this.isProcessAlive(pid)) return true
-      await new Promise(r => setTimeout(r, 200))
-    }
-    return !this.isProcessAlive(pid)
-  }
-
-  /** Kill a process by PID.
-   *  - macOS: tries non-sudo kill first, falls back to osascript if needed
-   *  - Windows with sudo: UAC via PowerShell
-   *  Note: the helper path in _stopImpl bypasses this method entirely.
-   */
-  private async killProcess(pid: number, signal: 'TERM' | 'KILL', sudo = true): Promise<void> {
-    const sig = signal === 'KILL' ? '-9' : '-TERM'
-    try {
-      if (os.platform() === 'win32') {
-        if (sudo) {
-          await execAsync(
-            `powershell -NoProfile -Command "Start-Process -FilePath 'taskkill' -ArgumentList '/F','/PID','${pid}' -Verb RunAs -WindowStyle Hidden -Wait"`,
-            { timeout: 15000 }
-          )
-        } else {
-          await execAsync(`taskkill /F /PID ${pid}`, { timeout: 5000 })
-        }
-      } else if (sudo) {
-        // Try non-sudo first
-        try {
-          await execAsync(`kill ${sig} ${pid}`, { timeout: 3000 })
-          log.info(`[sing-box] killed pid=${pid} signal=${signal} (non-sudo)`)
-          return
-        } catch {
-          // Expected: "Operation not permitted" for root-owned process
-        }
-        // Fallback to osascript (only reached if helper is unavailable)
-        try {
-          await execAsync(
-            `osascript -e 'do shell script "kill ${sig} ${pid}" with administrator privileges'`,
-            { timeout: 15000 }
-          )
-        } catch (sudoErr) {
-          if (!this.isProcessAlive(pid)) {
-            log.info(`[sing-box] kill pid=${pid}: sudo denied but process is already dead`)
-            return
-          }
-          throw sudoErr
-        }
-      } else {
-        await execAsync(`kill ${sig} ${pid}`, { timeout: 3000 })
-      }
-      log.info(`[sing-box] killed pid=${pid} signal=${signal}`)
-    } catch (err) {
-      log.warn(`[sing-box] kill pid=${pid} signal=${signal} failed: ${(err as Error).message}`)
-    }
-  }
-
   /** Read PID from PID file. Returns 0 if not found or invalid. */
   private readPidFile(): number {
     try {
       if (!existsSync(this.pidFilePath)) return 0
       const content = readFileSync(this.pidFilePath, 'utf-8').trim()
-      const pid = parseInt(content)
+      const pid = Number(content)
       return pid > 0 ? pid : 0
     } catch {
       return 0
@@ -294,79 +237,20 @@ export class SingBoxManager {
   }
 
   /** Read last N lines of sing-box log (for error reporting). */
-  readRecentLog(maxLines = 30): string {
+  async readRecentLog(maxLines = 30): Promise<string> {
     try {
-      const logPath = join(this.singboxDir, 'sing-box.log')
-      if (!existsSync(logPath)) return ''
-      const content = readFileSync(logPath, 'utf-8').trim()
-      if (!content) return ''
-      const lines = content.split('\n')
-      return lines.slice(-maxLines).join('\n')
-    } catch {
-      return ''
-    }
+      const { content, truncated } = await readTail(join(this.singboxDir, 'sing-box.log'))
+      return (truncated ? '[truncated]\n' : '') + content.trim().split('\n').slice(-maxLines).join('\n')
+    } catch { return '' }
   }
 
   // --- Public API ---
 
-  /**
-   * Clean up stale sing-box processes from previous app crashes.
-   * Uses non-interactive kill (no sudo dialog). If the root process can't be killed
-   * without sudo, it will be killed when startTun() calls stop() with sudo.
-   *
-   * Also detects and cleans up orphan network state (utun interfaces + split
-   * routes) left behind by ungraceful shutdowns — see detectStaleNetworkState().
-   */
-  async cleanupStaleProcesses(): Promise<void> {
-    const pid = this.readPidFile()
-    if (pid > 0) {
-      if (this.isProcessAlive(pid)) {
-        log.info(`[sing-box] startup cleanup: found stale process pid=${pid}`)
-        // Try non-interactive kill (may fail for root/elevated processes, that's OK)
-        if (os.platform() === 'win32') {
-          // taskkill may work if Electron has sufficient rights
-          try { await execAsync(`taskkill /F /PID ${pid}`, { timeout: 3000 }) } catch { /* ignore */ }
-        } else {
-          await this.killProcess(pid, 'TERM', false)
-        }
-        const dead = await this.waitForProcessDeath(pid, 2000)
-        if (!dead) {
-          // Root process can't be killed without sudo — leave it for stop() to handle
-          log.info(`[sing-box] startup cleanup: pid=${pid} needs sudo to kill, will clean up on next startTun`)
-          // Mark it as running so reconcileStatus works correctly
-          this._mode = 'tun'
-          this._status = 'running'
-          return
-        }
-      }
-      this.removePidFile()
-    }
-
-    // After the process is gone (or was never running), check for orphan
-    // network state — utun interfaces and split routes left behind by
-    // SIGKILL / force-quit scenarios. Cleanup is deferred until startTun()
-    // so we don't force a sudo dialog at app launch.
-    try {
-      const stale = await this.detectStaleNetworkState()
-      if (stale.hasResiduals) {
-        log.warn(
-          `[sing-box] startup cleanup: detected stale network state — ` +
-          `interfaces=${JSON.stringify(stale.interfaces)} routes=${stale.routeDestinations.length}. ` +
-          `Will clean up on next startTun().`,
-        )
-        this._hasStaleNetworkState = true
-      }
-    } catch (err) {
-      log.warn(`[sing-box] detectStaleNetworkState failed: ${(err as Error).message}`)
-    }
-
-    this._mode = 'off'
-    this._status = 'stopped'
-    this._lastError = null
+  // A subnet or PID file cannot establish ownership. Leave foreign VPNs alone.
+  async inspectNetwork(): Promise<void> {
+    const stale = await this.detectStaleNetworkState()
+    if (stale.hasResiduals) log.warn('[sing-box] overlapping VPN routes detected, leaving intact')
   }
-
-  /** Set when cleanupStaleProcesses finds orphan network state at startup. */
-  private _hasStaleNetworkState = false
 
   /**
    * Scan the system for orphan sing-box network state.
@@ -426,132 +310,19 @@ export class SingBoxManager {
     }
   }
 
-  /**
-   * Actively clean up orphan network state.
-   * macOS: uses helper daemon (no sudo prompt) — stop + restore_dns.
-   * Windows: uses PowerShell UAC.
-   */
-  private async cleanupStaleNetworkState(): Promise<void> {
-    log.info('[sing-box] cleanupStaleNetworkState — starting (20s timeout)')
-    const CLEANUP_TIMEOUT_MS = 20_000
-    try {
-      await Promise.race([
-        this._cleanupStaleNetworkStateImpl(),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('stale network cleanup timed out')), CLEANUP_TIMEOUT_MS),
-        ),
-      ])
-    } catch (err) {
-      log.error(`[sing-box] cleanupStaleNetworkState failed/timed out: ${(err as Error).message}`)
-      this._hasStaleNetworkState = true
-    }
-  }
-
-  private async _cleanupStaleNetworkStateImpl(): Promise<void> {
-    const stale = await this.detectStaleNetworkState()
-    if (!stale.hasResiduals) {
-      this._hasStaleNetworkState = false
-      return
-    }
-
-    log.warn(
-      `[sing-box] cleaning up stale network state: ` +
-      `interfaces=${JSON.stringify(stale.interfaces)} ` +
-      `routes=${JSON.stringify(stale.routeDestinations)}`,
-    )
-
-    if (os.platform() === 'win32') {
-      const ifNames = stale.interfaces.filter(n => /^[\w-]+$/.test(n))
-      try {
-        const cmds = [
-          ...ifNames.map(n => `netsh interface set interface '${n}' admin=disable 2>$null`),
-          `Remove-NetFirewallRule -DisplayName 'sing-tun*' -ErrorAction SilentlyContinue`,
-          `ipconfig /flushdns 2>$null`,
-        ]
-        const script = cmds.join('; ')
-        await execAsync(
-          `powershell -NoProfile -Command "Start-Process powershell -ArgumentList '-NoProfile','-Command','${script.replace(/'/g, "''")}' -Verb RunAs -WindowStyle Hidden -Wait"`,
-          { timeout: 15000 },
-        )
-        log.info('[sing-box] Windows stale network state cleanup complete')
-        this._hasStaleNetworkState = false
-      } catch (err) {
-        log.error(`[sing-box] Windows stale cleanup failed: ${(err as Error).message}`)
-      }
-      return
-    }
-
-    if (os.platform() !== 'darwin') return
-
-    // macOS: use helper daemon for cleanup (stop sing-box + restore DNS)
-    try {
-      if (await this._helperClient.isAvailable()) {
-        await this._helperClient.stop().catch(() => {})
-        await this._helperClient.restoreDns().catch(() => {})
-        log.info('[sing-box] stale network state cleanup complete (via helper)')
-        this._hasStaleNetworkState = false
-        return
-      }
-    } catch {
-      log.warn('[sing-box] helper not available for stale cleanup, falling back to osascript')
-    }
-
-    // Fallback: osascript (if helper not installed yet)
-    const safeDests = stale.routeDestinations.filter((d) => /^[\d./]+$/.test(d))
-    const safeIfaces = stale.interfaces.filter((i) => /^utun\d+$/.test(i))
-
-    const routeCleanup = safeDests
-      .map((dest) => `route -n delete -net ${dest} 198.18.0.1 2>/dev/null || true`)
-      .join('; ')
-    const extraRoutes = [
-      'route -n delete -net 0.0.0.0/1 198.18.0.1 2>/dev/null || true',
-      'route -n delete -net 128.0.0.0/1 198.18.0.1 2>/dev/null || true',
-      'route -n delete -host 198.18.0.1 2>/dev/null || true',
-    ].join('; ')
-    const ifaceCleanup = safeIfaces
-      .map((iface) => `ifconfig ${iface} destroy 2>/dev/null || true`)
-      .join('; ')
-    const dnsCleanup = `scutil <<DNSEOF 2>/dev/null
-remove State:/Network/Service/sing-box-tun/DNS
-DNSEOF
-dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
-
-    const parts = [routeCleanup, extraRoutes, ifaceCleanup, dnsCleanup].filter(Boolean)
-    const fullScript = parts.join('; ')
-
-    try {
-      await execAsync(
-        `osascript -e 'do shell script "${fullScript.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" with administrator privileges'`,
-        { timeout: 15000 },
-      )
-      log.info('[sing-box] stale network state cleanup complete (osascript fallback)')
-      this._hasStaleNetworkState = false
-    } catch (err) {
-      log.error(`[sing-box] stale network state cleanup failed: ${(err as Error).message}`)
-    }
-  }
-
-  /**
-   * Stop sing-box. Async — waits for process to be confirmed dead.
-   * Safe to call multiple times (mutex prevents concurrent stop).
-   */
-  /**
-   * @param restoreDns - Restore system DNS on stop. Default true.
-   *   false: used by startTun restart (keep DNS pointing to sing-box, avoid leak window)
-   *   true: used by app quit, tun:stop IPC, logout (restore DNS to system default)
-   */
-  async stop(restoreDns = true): Promise<void> {
+  /** An internal restart also releases DNS. Only an external stop cancels startup. */
+  async stop(cancelStartup = true): Promise<void> {
     this.probeGeneration++
-    log.info(`[sing-box] stop() entry — restoreDns=${restoreDns}, mode=${this._mode}, status=${this._status}, hasMutex=${!!this._stopPromise}`)
+    log.info(`[sing-box] stop() entry — cancelStartup=${cancelStartup}, mode=${this._mode}, status=${this._status}, hasMutex=${!!this._stopPromise}`)
     // Signal any in-progress startTun to abort after its internal stop()
-    if (restoreDns) this._stopRequested = true
+    if (cancelStartup) this._stopRequested = true
     // Mutex: if already stopping, wait for that to finish
     if (this._stopPromise) {
       log.info('[sing-box] stop() — waiting for existing stop to finish')
       await this._stopPromise
       return
     }
-    this._stopPromise = this._stopImpl(restoreDns)
+    this._stopPromise = this._stopImpl()
     try {
       await this._stopPromise
     } finally {
@@ -559,121 +330,50 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
     }
   }
 
-  // DNS setup is handled by the helper daemon (setDns RPC) or inside the
-  // osascript fallback shell command. See startViaHelper() / startWithSudoFallback().
-
-  /** Restore macOS system DNS to default. Awaits helper, falls back to osascript. */
-  private async restoreSystemDns(): Promise<void> {
-    if (os.platform() !== 'darwin') return
-    log.info(`[sing-box] restoreSystemDns — helperAuthoritative=${this._helperAuthoritative}`)
-    try {
-      await this._helperClient.restoreDns()
-    } catch (err) {
-      log.warn(`[sing-box] helper DNS restore failed, trying osascript fallback: ${(err as Error).message}`)
-      try {
-        const cmd = `scutil <<EOF
-remove State:/Network/Service/sing-box-tun/DNS
-EOF
-dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
-        await execAsync(
-          `osascript -e 'do shell script "${cmd.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" with administrator privileges'`,
-          { timeout: 15000 }
-        )
-        log.info('[sing-box] system DNS restored (osascript fallback)')
-      } catch (fallbackErr) {
-        log.error(`[sing-box] CRITICAL: failed to restore system DNS: ${(fallbackErr as Error).message}`)
-        this._lastError = 'DNS_RESTORE_FAILED: System DNS may be misconfigured. Check Network settings.'
-      }
-    }
-  }
-
-  private async _stopImpl(restoreDns: boolean): Promise<void> {
-    log.info(`[sing-box] stop() called, mode=${this._mode} status=${this._status} restoreDns=${restoreDns}`)
+  private async _stopImpl(): Promise<void> {
     this.stopInterfaceMonitor()
-
-    // macOS with helper: delegate stop + DNS restore to the helper daemon (no sudo prompt)
-    // Retry once after 500ms — helper may be mid-restart (launchd KeepAlive bounce)
-    let helperAvail1 = false
-    if (os.platform() === 'darwin') {
-      helperAvail1 = await this._helperClient.isAvailable()
-      if (!helperAvail1) {
-        log.info('[sing-box] _stopImpl: helper not available on first try, waiting 500ms...')
+    try {
+      if (this.manualDnsPending && !this.process) {
+        // Query/remove only the UUID-scoped key from this exact fallback.
+        const key = `State:/Network/Service/titoracode-manual-${this.launchId}/DNS`
+        const script = `echo 'remove ${key}' | scutil; echo 'list ^${key}$' | scutil | grep -q 'no keys[.]'`
+        await execFileAsync('osascript', ['-e', `do shell script "${script}" with administrator privileges`], { timeout: 15000 })
+        this.manualDnsPending = false
       }
-    }
-    const helperReady = os.platform() === 'darwin' && (
-      helperAvail1 ||
-      await new Promise<boolean>(r => setTimeout(async () => r(await this._helperClient.isAvailable()), 500))
-    )
-    log.info(`[sing-box] _stopImpl: helperReady=${helperReady}`)
-    if (helperReady) {
-      try {
-        // Restore DNS first (while sing-box is still routing), then stop sing-box
-        if (restoreDns) {
-          await this._helperClient.restoreDns().catch((err) =>
-            log.warn(`[sing-box] helper DNS restore failed: ${err.message}`)
-          )
-        }
+      if (this._helperAuthoritative) {
+        // 0.2.2+ restores and verifies its own DNS entry as part of stop.
         await this._helperClient.stop()
-        log.info('[sing-box] stopped via helper')
-      } catch (err) {
-        log.warn(`[sing-box] helper stop failed: ${(err as Error).message}, trying direct kill`)
-        await this._stopImplManual(restoreDns)
-        return
+        this._helperAuthoritative = false
+        this.helperPid = undefined
+        this.closeHelperSubscription()
+      } else if (this.process) {
+        const child = this.process
+        const wrapped = this._mode === 'tun' && ['darwin', 'win32'].includes(os.platform())
+        if (wrapped) {
+          // Ask the launching watchdog to release its own child and DNS.
+          // Never signal a PID loaded from disk.
+          this.removePidFile()
+        } else {
+          child.kill('SIGTERM')
+        }
+        const deadline = Date.now() + 8500
+        let force = !wrapped
+        while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
+          if (force && Date.now() > deadline - 7000) {
+            force = false
+            child.kill('SIGKILL')
+          }
+          await new Promise(resolve => setTimeout(resolve, 100))
+        }
+        if (child.exitCode === null && child.signalCode === null) throw new Error('Tunnel exit not confirmed')
+        if (wrapped && child.exitCode !== 0) throw new Error('Tunnel cleanup failed')
       }
-      this.removePidFile()
-      this._mode = 'off'
-      this._status = 'stopped'
-      this._lastError = null
-      this._internetReachable = null
-      this._latencyMs = null
-      this._lastActualIp = null
-      this._lastSeenHealthyAt = 0
-      resetProbeAgent()
-      this.emitStatus(null, null)
-      return
+    } catch (err) {
+      this._status = 'error'
+      this._lastError = (err as Error).message
+      this.emitStatus(null, this._lastError)
+      throw err
     }
-
-    // Non-helper path (Windows, Linux, or helper unavailable)
-    if (restoreDns) await this.restoreSystemDns()
-    await this._stopImplManual(restoreDns)
-  }
-
-  /** Manual stop — kill via PID file. Used when helper is unavailable or on Windows. */
-  private async _stopImplManual(_restoreDns = true): Promise<void> {
-    // Kill the osascript/powershell wrapper process (if any)
-    const proc = this.process
-    this.process = null
-    if (proc) {
-      if (process.platform === 'win32') {
-        try { await execAsync(`taskkill /F /PID ${proc.pid}`, { timeout: 5000 }) } catch { /* ignore */ }
-      } else {
-        try { proc.kill('SIGTERM') } catch { /* ignore */ }
-      }
-    }
-
-    // Kill the actual sing-box root process via PID file.
-    const pid = this.readPidFile()
-    if (pid > 0 && this.isProcessAlive(pid)) {
-      log.info(`[sing-box] stopping pid=${pid} with SIGTERM...`)
-      await this.killProcess(pid, 'TERM')
-      const dead = await this.waitForProcessDeath(pid, 5000)
-
-      if (!dead) {
-        log.warn(`[sing-box] pid=${pid} still alive after SIGTERM, sending SIGKILL`)
-        await this.killProcess(pid, 'KILL')
-        await this.waitForProcessDeath(pid, 3000)
-      }
-
-      if (this.isProcessAlive(pid)) {
-        log.error(`[sing-box] FAILED to kill pid=${pid} — leaving PID file, marking error`)
-        this._status = 'error'
-        this._lastError = `ORPHAN_PROCESS: previous sing-box (pid=${pid}) is still running and could not be terminated`
-        this.emitStatus(null, this._lastError)
-        throw new Error(this._lastError)
-      }
-      log.info(`[sing-box] pid=${pid} confirmed dead`)
-    }
-
     this.removePidFile()
     this._mode = 'off'
     this._status = 'stopped'
@@ -729,25 +429,11 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       await this.reconcileStatus()
 
       await this.ensureInstalled()
-      await this.stop(false) // stop without restoring DNS (avoid leak window on restart)
+      await this.stop(false)
 
       // Check if an external stop() was requested while we were stopping
       if (this._stopRequested) {
         log.info(`[sing-box] startTun aborted — stop was requested during startup`)
-        return { error: 'Start cancelled — stop requested' }
-      }
-
-      // After stop() completes, the process is dead. If it was killed
-      // ungracefully (SIGKILL, force-quit, user cancelled sudo last time),
-      // utun interfaces and split routes may still be lingering. Clean them
-      // up now so the new sing-box can claim a fresh interface. Checks both
-      // the startup-detected flag and a fresh scan for runtime residuals.
-      if (this._hasStaleNetworkState || (await this.detectStaleNetworkState()).hasResiduals) {
-        await this.cleanupStaleNetworkState()
-      }
-
-      if (this._stopRequested) {
-        log.info(`[sing-box] startTun aborted — stop requested after stale cleanup`)
         return { error: 'Start cancelled — stop requested' }
       }
 
@@ -805,17 +491,8 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       return { success: true }
     } catch (err) {
       const error = (err as Error).message
-      // If the start failed AFTER we wrote the config / kicked off sudo, the
-      // half-baked attempt may have left a utun interface or split route on
-      // the system (especially when sing-box exited mid-init). Schedule a
-      // best-effort cleanup so the next retry starts clean instead of
-      // racing the residual.
-      try {
-        if (os.platform() !== 'win32' && (await this.detectStaleNetworkState()).hasResiduals) {
-          this._hasStaleNetworkState = true
-          log.warn('[sing-box] startTun failed — stale network state detected, will clean on next attempt')
-        }
-      } catch { /* ignore — detection is best-effort */ }
+      this._status = 'error'
+      this._lastError = error
       this.emitStatus(null, error)
       return { error }
     }
@@ -867,21 +544,12 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
 
   private async _reconcileStatusImpl(): Promise<void> {
     if (os.platform() === 'darwin') {
-      if (!this._helperAuthoritative) {
-        try {
-          const avail = await this._helperClient.isAvailable()
-          if (avail) {
-            log.info('[sing-box] reconcile: helper became authoritative (first successful contact)')
-            this._helperAuthoritative = true
-            this.ensureHelperSubscription()
-          }
-        } catch { /* ignore — helper not yet installed */ }
-      }
       if (this._helperAuthoritative) {
         try {
           const status = await this._helperClient.getStatus()
           this._helperConsecutiveFailures = 0
-          if (status.ok && status.singbox_running) {
+          if (!this._helperAuthoritative || this._stopPromise) return
+          if (status.ok && status.owner_pid === process.pid && status.singbox_running) {
             if (this._status !== 'running') {
               this._status = 'running'
               if (this._mode === 'off') this._mode = 'tun'
@@ -903,7 +571,6 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
             this._status = 'stopped'
             this._mode = 'off'
             this._lastError = 'Helper daemon unreachable — TUN status unknown'
-            this._helperAuthoritative = false
             this._helperConsecutiveFailures = 0
             this.emitStatus(null, this._lastError)
           } else {
@@ -914,13 +581,13 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       }
     }
 
-    // Non-helper path: PID file + process liveness
+    if (!this.process || this._mode !== 'tun' || this._stopPromise) return
+    // Manual wrapper, scoped to the current launch
     const pid = this.readPidFile()
     if (pid > 0) {
       if (this.isProcessAlive(pid)) {
         if (this._status !== 'running') {
           this._status = 'running'
-          if (this._mode === 'off') this._mode = 'tun'
         }
         return
       }
@@ -997,17 +664,7 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
    *  as the renderer's status polling, but with millisecond-level latency. */
   private handleHelperEvent(event: HelperEvent): void {
     log.info(`[sing-box] helper event: ${event.event} pid=${event.singbox_pid ?? 'n/a'}`)
-    if (event.event === 'singbox_started') {
-      // Helper confirmed a fresh sing-box is running. If our _status was
-      // already 'running' (we just called start), no-op; otherwise sync up.
-      if (this._status !== 'running') {
-        this._status = 'running'
-        if (this._mode === 'off') this._mode = 'tun'
-      }
-      this._lastReconcileAt = Date.now()
-      this.emitStatus(null, null)
-      return
-    }
+    if (!this._helperAuthoritative || !this.helperPid || event.singbox_pid !== this.helperPid || this._stopPromise) return
     if (event.event === 'singbox_exited') {
       // Helper saw the sing-box child terminate (graceful stop, crash,
       // OOM, force-kill). Flip state to stopped + emit so the renderer
@@ -1169,7 +826,9 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       // itself has been moving real bytes recently — if yes, the user is
       // online but our probes happen to all be blocked. Don't lie that
       // they're disconnected.
-      const recent = this.recentOutboundActivity(30000)
+      const recent = await this.recentOutboundActivity(30000)
+      signal?.throwIfAborted()
+      if (generation !== this.probeGeneration) return { success: false, error: 'Route changed' }
       if (!manual && recent.successes >= 3) {
         log.warn(`[testConnectivity] all probes failed but sing-box has ${recent.successes} successful outbounds in last 30s — treating as healthy (single-probe outage)`)
         this._internetReachable = true
@@ -1237,11 +896,10 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
    * Returns counts of `outbound connection to` (success) and various error
    * lines (timeout / rejected / refused).
    */
-  recentOutboundActivity(windowMs = 30000): { successes: number; failures: number } {
+  async recentOutboundActivity(windowMs = 30000) {
     try {
       const logPath = join(this.singboxDir, 'sing-box.log')
-      if (!existsSync(logPath)) return { successes: 0, failures: 0 }
-      const content = readFileSync(logPath, 'utf-8')
+      const { content, truncated } = await readTail(logPath)
       const lines = content.split('\n')
       // Sing-box log lines look like:
       //   -0700 2026-05-08 15:55:35 INFO [...] outbound/socks[proxy]: outbound connection to host:443
@@ -1266,7 +924,7 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
           failures++
         }
       }
-      return { successes, failures }
+      return { successes, failures, truncated }
     } catch {
       return { successes: 0, failures: 0 }
     }
@@ -1283,13 +941,9 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
    */
   async runDiagnostics(): Promise<Record<string, unknown>> {
     const results: Record<string, unknown> = { timestamp: new Date().toISOString(), tunStatus: this._status }
-    const addRecentLog = () => {
-      try {
-        const logPath = join(this.singboxDir, 'sing-box.log')
-        const content = readFileSync(logPath, 'utf-8')
-        const lines = content.trim().split('\n')
-        results.recentLog = lines.slice(-20)
-      } catch { results.recentLog = [] }
+    const addRecentLog = async () => {
+      const text = await this.readRecentLog(20)
+      results.recentLog = text ? text.split('\n') : []
     }
 
     // 1. DNS resolution speed (local DNS, 114.114.114.114)
@@ -1308,7 +962,7 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
 
     if (os.platform() === 'darwin' && process.env.INKESS_ENABLE_MAC_PROBES !== '1') {
       results.networkDiagnostics = 'skipped on macOS to avoid Electron main-process network probe crashes'
-      addRecentLog()
+      await addRecentLog()
       log.info(`[diagnostics] results: ${JSON.stringify(results, null, 2)}`)
       return results
     }
@@ -1344,7 +998,7 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
     } catch (e) { results.proxyGoogle = { ms: -1, error: (e as Error).message } }
 
     // 6. Read recent sing-box log (last 20 lines)
-    addRecentLog()
+    await addRecentLog()
 
     log.info(`[diagnostics] results: ${JSON.stringify(results, null, 2)}`)
     return results
@@ -1466,7 +1120,7 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
   }
 
   private startProcess(): void {
-    this.process = spawn(this.binaryPath, ['run', '-c', this.configPath], {
+    const child = this.process = spawn(this.binaryPath, ['run', '-c', this.configPath], {
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
@@ -1484,14 +1138,20 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       this._lastError = msg
     })
 
-    this.process.on('exit', (code) => {
+    child.once('error', err => {
+      this._lastError = err.message
+      this._status = 'error'
+    })
+    child.once('close', (code) => {
+      clearTimeout(startTimer)
+      if (this.process !== child) return
       log.info(`[sing-box] exited with code ${code}`)
       this._status = code === 0 ? 'stopped' : 'error'
       this.process = null
     })
 
-    setTimeout(() => {
-      if (this._status === 'starting' && this.process) {
+    const startTimer = setTimeout(() => {
+      if (this._status === 'starting' && this.process === child) {
         this._status = 'running'
       }
     }, 2000)
@@ -1504,6 +1164,10 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
    */
   private async startViaHelper(): Promise<void> {
     log.info(`[sing-box] startViaHelper entry — helperInstaller=${!!this._helperInstaller}, helperAuthoritative=${this._helperAuthoritative}`)
+    if (await this._helperClient.isAvailable()) {
+      const current = await this._helperClient.getStatus()
+      if (current.singbox_running || current.owner_pid) throw new Error('Tunnel in use by another process')
+    }
     // Ensure the helper daemon is installed and running
     if (this._helperInstaller) {
       try {
@@ -1540,6 +1204,11 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       }
     }
 
+    const ready = await this._helperClient.getStatus()
+    if (ready.singbox_running || ready.owner_pid) throw new Error('Network helper is busy')
+    if (!ready.ok || ready.dns_pending === undefined) throw new Error('Network helper upgrade required')
+    // Keep cleanup responsibility even if the start response is lost.
+    this._helperAuthoritative = true
     // Start sing-box via helper RPC
     log.info(`[sing-box] startViaHelper — calling helper.start(binary=${this.binaryPath}, appPid=${process.pid})`)
     try {
@@ -1552,21 +1221,16 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
     // Abort gate: if stop was requested while helper was starting, roll back
     if (this._stopRequested) {
       log.info('[sing-box] startViaHelper: stop requested after start, stopping immediately')
-      await this._helperClient.stop().catch(() => {})
+      await this.stop()
       throw new Error('Start cancelled — stop requested during helper start')
     }
 
-    // Set DNS via helper
-    try {
-      await this._helperClient.setDns(SYSTEM_DNS_OVERRIDE)
-    } catch (err) {
-      log.warn(`[sing-box] helper DNS setup failed: ${(err as Error).message}`)
-      // Non-fatal — sing-box hijack-dns can still work in some configurations
-    }
+    await this._helperClient.setDns(SYSTEM_DNS_OVERRIDE)
 
     // Verify sing-box is running via helper status
     const status = await this._helperClient.getStatus()
-    if (status.singbox_running) {
+    if (status.singbox_running && status.owner_pid === process.pid) {
+      this.helperPid = status.singbox_pid
       this._status = 'running'
       this._helperAuthoritative = true
       this._lastReconcileAt = Date.now()
@@ -1580,7 +1244,8 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
       // Give it a moment to start
       await new Promise(r => setTimeout(r, 2000))
       const retry = await this._helperClient.getStatus()
-      if (retry.singbox_running) {
+      if (retry.singbox_running && retry.owner_pid === process.pid) {
+        this.helperPid = retry.singbox_pid
         this._status = 'running'
         this._helperAuthoritative = true
         this._lastReconcileAt = Date.now()
@@ -1598,200 +1263,110 @@ dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
    */
   private startWithSudoFallback(): Promise<void> {
     log.info('[sing-box] startWithSudoFallback entry — will prompt for password via osascript')
-    return new Promise((resolve, reject) => {
-      const safeBin = this.binaryPath.replace(/'/g, "'\\''")
-      const safeCfg = this.configPath.replace(/'/g, "'\\''")
-      const safePid = this.pidFilePath.replace(/'/g, "'\\''")
-      const logFile = join(this.singboxDir, 'sing-box.log').replace(/'/g, "'\\''")
-      const parentPid = process.pid
+    this.launchId = randomUUID()
+    const safeBin = this.binaryPath.replace(/'/g, "'\\''")
+    const safeCfg = this.configPath.replace(/'/g, "'\\''")
+    const safePid = this.pidFilePath.replace(/'/g, "'\\''")
+    const logFile = join(this.singboxDir, 'sing-box.log').replace(/'/g, "'\\''")
+    const parentPid = process.pid
 
-      const dnsSetup = `scutil <<DNSEOF
+    const dnsSetup = `scutil <<DNSEOF
 d.init
 d.add ServerAddresses * ${SYSTEM_DNS_OVERRIDE}
 d.add SupplementalMatchDomains * ""
-set State:/Network/Service/sing-box-tun/DNS
+set State:/Network/Service/titoracode-manual-${this.launchId}/DNS
 DNSEOF
 dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
 
-      const dnsCleanup = `scutil <<DNSEOF
-remove State:/Network/Service/sing-box-tun/DNS
+    const dnsCleanup = `scutil <<DNSEOF
+remove State:/Network/Service/titoracode-manual-${this.launchId}/DNS
 DNSEOF
 dscacheutil -flushcache 2>/dev/null; killall -HUP mDNSResponder 2>/dev/null`
 
-      const shellCmd = `'${safeBin}' run -c '${safeCfg}' > '${logFile}' 2>&1 & SB_PID=$!; echo $SB_PID > '${safePid}'; sleep 1; ${dnsSetup}; while kill -0 ${parentPid} 2>/dev/null && kill -0 $SB_PID 2>/dev/null; do sleep 2; done; ${dnsCleanup}; kill -TERM $SB_PID 2>/dev/null; for _i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $SB_PID 2>/dev/null || break; sleep 0.5; done; kill -9 $SB_PID 2>/dev/null`
+    const shellCmd = `'${safeBin}' run -c '${safeCfg}' > '${logFile}' 2>&1 &
+SB_PID=$!
+sleep 1
+kill -0 $SB_PID 2>/dev/null || exit 1
+${dnsSetup}
+if echo 'list ^State:/Network/Service/titoracode-manual-${this.launchId}/DNS$' | scutil | grep -q titoracode-manual; then
+  (set -C; echo $SB_PID > '${safePid}') || true
+fi
+while test -f '${safePid}' && kill -0 ${parentPid} 2>/dev/null && kill -0 $SB_PID 2>/dev/null; do sleep 0.5; done
+${dnsCleanup}
+if kill -TERM $SB_PID 2>/dev/null; then
+  for _i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $SB_PID 2>/dev/null || break; sleep 0.5; done
+  kill -9 $SB_PID 2>/dev/null || true
+fi
+wait $SB_PID 2>/dev/null || true
+echo 'list ^State:/Network/Service/titoracode-manual-${this.launchId}/DNS$' | scutil | grep -q 'no keys[.]' || exit 2
+exit 0`
 
-      let settled = false
-      let pidPollInterval: ReturnType<typeof setInterval> | null = null
-      let timeoutTimer: ReturnType<typeof setTimeout> | null = null
-
-      const cleanup = () => {
-        if (pidPollInterval) { clearInterval(pidPollInterval); pidPollInterval = null }
-        if (timeoutTimer) { clearTimeout(timeoutTimer); timeoutTimer = null }
-      }
-
-      const settle = (ok: boolean, err?: string) => {
-        if (settled) return
-        settled = true
-        cleanup()
-        if (ok) {
-          this._status = 'running'
-          log.info('[sing-box] confirmed running via PID file (osascript fallback)')
-          resolve()
-        } else {
-          this._status = 'error'
-          this._lastError = err || 'Failed to start sing-box'
-          log.error(`[sing-box] startWithSudoFallback failed: ${err}`)
-          reject(new Error(err))
-        }
-      }
-
-      try {
-        this.process = spawn('osascript', [
-          '-e', `do shell script "${shellCmd.replace(/"/g, '\\"')}" with administrator privileges`,
-        ], {
-          stdio: ['ignore', 'pipe', 'pipe'],
-        })
-
-        pidPollInterval = setInterval(() => {
-          const pid = this.readPidFile()
-          if (pid > 0) {
-            if (this.isProcessAlive(pid)) {
-              settle(true)
-            } else if (!timeoutTimer) {
-              timeoutTimer = setTimeout(() => {
-                const retryPid = this.readPidFile()
-                if (retryPid > 0 && this.isProcessAlive(retryPid)) {
-                  settle(true)
-                } else {
-                  settle(false, 'sing-box exited immediately after start')
-                }
-              }, 15000)
-            }
-          }
-        }, 300)
-
-        this.process.on('exit', (code) => {
-          this.process = null
-          const pid = this.readPidFile()
-          if (pid > 0 && this.isProcessAlive(pid)) {
-            settle(true)
-            return
-          }
-          if (!settled) {
-            settle(false, code === 0 ? 'sing-box exited' : `osascript exited with code ${code}`)
-          }
-        })
-
-        this.process.stderr?.on('data', (data: Buffer) => {
-          const msg = data.toString().trim()
-          if (msg) log.warn(`[sing-box sudo] ${msg}`)
-          if (msg.includes('-60005') || msg.includes('密码不正确') || msg.includes('User canceled')) {
-            this._status = 'stopped'
-            this._lastError = 'AUTH_DENIED: Admin authorization was denied'
-            settle(false, 'AUTH_DENIED: Admin authorization was denied. Click Retry and enter your Mac password.')
-          }
-        })
-
-      } catch (err) {
-        settle(false, (err as Error).message)
-      }
-    })
+    return this.watchWrapper('osascript', [
+      '-e', `do shell script "${shellCmd.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" with administrator privileges`,
+    ])
   }
 
   /** Start sing-box via PowerShell UAC (Windows). Event-driven like startWithSudo. */
   private startWithAdmin(): Promise<void> {
+    this.launchId = randomUUID()
+    const safeBin = this.binaryPath.replace(/'/g, "''")
+    const safeCfg = this.configPath.replace(/'/g, "''")
+    const pidFile = this.pidFilePath.replace(/'/g, "''")
+    // Keep the watchdog and the child at the same privilege level.
+    const script = `
+$ErrorActionPreference = 'Stop'
+$p = Start-Process -FilePath '${safeBin}' -ArgumentList 'run -c "${safeCfg}"' -WindowStyle Hidden -PassThru
+try {
+  $p.Id | Out-File -NoClobber -Encoding ascii '${pidFile}'
+  while ((Test-Path -LiteralPath '${pidFile}') -and (Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue) -and !$p.HasExited) {
+    Start-Sleep -Milliseconds 500
+  }
+} finally {
+  if (!$p.HasExited) { $p.Kill() }
+  if (!$p.WaitForExit(3000)) { exit 2 }
+}`
+    const encoded = Buffer.from(script, 'utf16le').toString('base64')
+    const wrapper = `$ErrorActionPreference = 'Stop'; $w = Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile -EncodedCommand ${encoded}' -PassThru -Wait; exit $w.ExitCode`
+    return this.watchWrapper('powershell', ['-NoProfile', '-Command', wrapper])
+  }
+
+  private watchWrapper(command: string, args: string[]): Promise<void> {
     return new Promise((resolve, reject) => {
-      const safeBin = this.binaryPath.replace(/'/g, "''")
-      const safeCfg = this.configPath.replace(/'/g, "''")
-      const pidFile = this.pidFilePath.replace(/'/g, "''")
-      // Start sing-box elevated, write PID, then monitor parent (Electron) process.
-      // When parent dies, the watchdog kills sing-box to prevent process leak.
-      // Note: -Verb RunAs (UAC) conflicts with -RedirectStandardOutput in PowerShell,
-      // so sing-box logging is configured via log.output in the JSON config instead.
-      const parentPid = process.pid
-      // Force UTF-8 output so Chinese Windows (GBK/CP936) error messages don't garble in logs
-      // Force UTF-8 output; try/catch for Constrained Language Mode (AppLocker/WDAC)
-      const utf8Prefix = 'try{[Console]::OutputEncoding=[System.Text.Encoding]::UTF8}catch{}; '
-      const wrapper = `${utf8Prefix}$p = Start-Process -FilePath '${safeBin}' -ArgumentList 'run','-c','${safeCfg}' -Verb RunAs -WindowStyle Hidden -PassThru; $p.Id | Out-File -Encoding ascii '${pidFile}'; while ((Get-Process -Id ${parentPid} -ErrorAction SilentlyContinue) -and (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 2 }; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue`
-
-      let settled = false
-      let pidPollInterval: ReturnType<typeof setInterval> | null = null
-      let timeoutTimer: ReturnType<typeof setTimeout> | null = null
-
-      const cleanup = () => {
-        if (pidPollInterval) { clearInterval(pidPollInterval); pidPollInterval = null }
-        if (timeoutTimer) { clearTimeout(timeoutTimer); timeoutTimer = null }
-      }
-
-      const settle = (ok: boolean, err?: string) => {
-        if (settled) return
-        settled = true
-        cleanup()
-        if (ok) {
+      const child = this.process = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
+      let message = ''
+      let ready = false
+      child.stderr?.on('data', chunk => { message = (message + chunk.toString()).slice(-1024) })
+      const poll = setInterval(() => {
+        if (this.isProcessAlive(this.readPidFile())) {
+          clearInterval(poll)
+          ready = true
           this._status = 'running'
-          log.info('[sing-box] confirmed running via PID file (Windows)')
           resolve()
-        } else {
-          this._status = 'error'
-          this._lastError = err || 'Failed to start sing-box'
-          log.error(`[sing-box] startWithAdmin failed: ${err}`)
-          reject(new Error(err))
         }
-      }
-
-      try {
-        this.process = spawn('powershell', ['-NoProfile', '-Command', wrapper], {
-          stdio: ['ignore', 'pipe', 'pipe'],
-          windowsHide: true,
-        })
-
-        // No timeout while waiting for UAC prompt — user can take as long as
-        // needed. Once PID file appears, start a 15s timeout for process liveness.
-        pidPollInterval = setInterval(() => {
-          const pid = this.readPidFile()
-          if (pid > 0) {
-            if (this.isProcessAlive(pid)) {
-              settle(true)
-            } else {
-              if (!timeoutTimer) {
-                timeoutTimer = setTimeout(() => {
-                  const retryPid = this.readPidFile()
-                  if (retryPid > 0 && this.isProcessAlive(retryPid)) {
-                    settle(true)
-                  } else {
-                    settle(false, 'sing-box exited immediately after start')
-                  }
-                }, 15000)
-              }
-            }
-          }
-        }, 300)
-
-        this.process.on('exit', (code) => {
-          this.process = null
-          const pid = this.readPidFile()
-          if (pid > 0 && this.isProcessAlive(pid)) {
-            settle(true)
-            return
-          }
-          if (!settled) {
-            settle(false, code === 0 ? 'sing-box exited' : `PowerShell exited with code ${code}`)
-          }
-        })
-
-        this.process.stderr?.on('data', (data: Buffer) => {
-          const msg = data.toString().trim()
-          if (msg) {
-            this._lastError = msg
-            log.warn(`[sing-box admin] ${msg}`)
-          }
-        })
-
-      } catch (err) {
-        settle(false, (err as Error).message)
-      }
+      }, 300)
+      child.once('error', err => {
+        clearInterval(poll)
+        if (this.process === child) this.process = null
+        reject(err)
+      })
+      child.once('close', code => {
+        clearInterval(poll)
+        if (this.process !== child) return
+        this.process = null
+        this.manualDnsPending = command === 'osascript' && (code === 2 || (ready && code !== 0))
+        const denied = /-60005|-128|User canceled|密码不正确/.test(message)
+        const reason = denied ? 'AUTH_DENIED: Admin authorization was denied' :
+          this.manualDnsPending ? 'DNS_RESTORE_FAILED' : `Tunnel wrapper exited (${code})`
+        if (!ready) reject(new Error(reason))
+        else if (!this._stopPromise) {
+          this._status = 'error'
+          this._lastError = reason
+          this.emitStatus(null, reason)
+        }
+      })
     })
   }
+
 }
 
 // ---------------------------------------------------------------------------

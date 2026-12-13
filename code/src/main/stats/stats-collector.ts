@@ -1,7 +1,9 @@
+import { appendFile, writeFile, rename } from 'fs/promises'
+import { readTail } from '../utils/resource-files'
 import { app } from 'electron'
 import { join } from 'path'
 import {
-  existsSync, mkdirSync, appendFileSync, readFileSync, writeFileSync, statSync,
+  existsSync, mkdirSync, statSync,
   readdirSync,
 } from 'fs'
 import { fetchWithTimeout } from '../utils/fetch'
@@ -51,7 +53,8 @@ interface ActiveSession {
   outputTokens?: number
   totalTokens?: number
   cost?: string
-  ttfbValues: number[]
+  ttfbTotal: number
+  ttfbCount: number
 }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -68,6 +71,8 @@ export class StatsCollector {
   private eventsPath: string
   private sessionsPath: string
   private latencyPath: string
+
+  get pendingCount() { return this.activeSessions.size }
 
   private activeSessions = new Map<string, ActiveSession>()
   private pingTimer: ReturnType<typeof setInterval> | null = null
@@ -89,32 +94,27 @@ export class StatsCollector {
   // ── Cleanup ────────────────────────────────────────────────────────────────
 
   /** Remove entries older than 7 days from all JSONL files */
-  private cleanup(): void {
-    const cutoff = Date.now() - RETENTION_MS
-    for (const filePath of [this.eventsPath, this.sessionsPath, this.latencyPath]) {
-      this.filterFile(filePath, cutoff)
-    }
+  private writes = Promise.resolve()
+  private count = 0
+
+  private enqueue(task: () => Promise<void>) {
+    const result = this.writes.then(task)
+    this.writes = result.catch(err => log.warn('Stats write failed', err))
+    return result
   }
 
-  private filterFile(filePath: string, cutoff: number): void {
-    if (!existsSync(filePath)) return
-    try {
-      const raw = readFileSync(filePath, 'utf-8')
-      const kept = raw
-        .split('\n')
-        .filter(line => {
-          if (!line.trim()) return false
-          try {
-            const entry = JSON.parse(line) as { ts: number }
-            return entry.ts >= cutoff
-          } catch {
-            return false
-          }
+  private cleanup() {
+    const cutoff = Date.now() - RETENTION_MS
+    for (const path of [this.eventsPath, this.sessionsPath, this.latencyPath]) {
+      void this.enqueue(async () => {
+        if (!existsSync(path)) return
+        const { content } = await readTail(path, 2 * 1024 * 1024)
+        const kept = content.split('\n').filter(line => {
+          try { return JSON.parse(line).ts >= cutoff } catch { return false }
         })
-        .join('\n')
-      writeFileSync(filePath, kept ? kept + '\n' : '')
-    } catch (err) {
-      log.warn('StatsCollector: cleanup failed for', filePath, err)
+        await writeFile(path + '.tmp', kept.length ? kept.join('\n') + '\n' : '', { mode: 0o600 })
+        await rename(path + '.tmp', path)
+      })
     }
   }
 
@@ -145,7 +145,7 @@ export class StatsCollector {
   // ── Session lifecycle ──────────────────────────────────────────────────────
 
   sessionStart(sessionId: string, cwd: string): void {
-    this.activeSessions.set(sessionId, { startTs: Date.now(), cwd, ttfbValues: [] })
+    this.activeSessions.set(sessionId, { startTs: Date.now(), cwd, ttfbTotal: 0, ttfbCount: 0 })
   }
 
   sessionSetTokens(
@@ -163,7 +163,8 @@ export class StatsCollector {
   sessionRecordTtfb(sessionId: string, ms: number): void {
     const session = this.activeSessions.get(sessionId)
     if (!session) return
-    session.ttfbValues.push(ms)
+    session.ttfbTotal += ms
+    session.ttfbCount++
     this.appendLatency({ ts: Date.now(), type: 'ttfb', ms } satisfies LatencyEntry)
   }
 
@@ -182,8 +183,8 @@ export class StatsCollector {
       ...(session.outputTokens !== undefined && { outputTokens: session.outputTokens }),
       ...(session.totalTokens !== undefined && { totalTokens: session.totalTokens }),
       ...(session.cost !== undefined && { cost: session.cost }),
-      ...(session.ttfbValues.length > 0 && {
-        avgLatency: Math.round(session.ttfbValues.reduce((a, b) => a + b, 0) / session.ttfbValues.length)
+      ...(session.ttfbCount > 0 && {
+        avgLatency: Math.round(session.ttfbTotal / session.ttfbCount)
       }),
     }
     this.appendSession(entry satisfies SessionEntry)
@@ -211,11 +212,9 @@ export class StatsCollector {
   }
 
   private appendLine(filePath: string, entry: object): void {
-    try {
-      appendFileSync(filePath, JSON.stringify(entry) + '\n')
-    } catch (err) {
-      log.warn('StatsCollector: failed to append to', filePath, err)
-    }
+    const line = JSON.stringify(entry) + '\n'
+    void this.enqueue(() => appendFile(filePath, line))
+    if (++this.count % 512 === 0) this.cleanup()
   }
 
   // ── Query methods ──────────────────────────────────────────────────────────
@@ -273,8 +272,7 @@ export class StatsCollector {
     try {
       const logPath = log.transports.file.getFile()?.path
       if (!logPath || !existsSync(logPath)) return ''
-      const { readFile } = await import('fs/promises')
-      const content = await readFile(logPath, 'utf-8')
+      const { content } = await readTail(logPath)
       const lines = content.split('\n')
       // Return last N lines, newest last (chronological)
       return lines.slice(-maxLines).join('\n')
@@ -284,20 +282,18 @@ export class StatsCollector {
     }
   }
 
-  clearAll(): void {
-    for (const filePath of [this.eventsPath, this.sessionsPath, this.latencyPath]) {
-      try {
-        if (existsSync(filePath)) writeFileSync(filePath, '')
-      } catch (err) {
-        log.warn('StatsCollector: failed to clear', filePath, err)
+  clearAll() {
+    return this.enqueue(async () => {
+      for (const path of [this.eventsPath, this.sessionsPath, this.latencyPath]) {
+        await writeFile(path, '')
       }
-    }
-    log.info('StatsCollector: cleared all stats')
+    })
   }
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────
 
-  dispose(): void {
+  async dispose(): Promise<void> {
+    await this.writes
     if (this.cleanupTimer !== null) {
       clearTimeout(this.cleanupTimer)
       this.cleanupTimer = null
@@ -311,10 +307,10 @@ export class StatsCollector {
   // ── Private helpers ────────────────────────────────────────────────────────
 
   private async readJsonl<T>(filePath: string): Promise<T[]> {
+    await this.writes
     if (!existsSync(filePath)) return []
     try {
-      const { readFile } = await import('fs/promises')
-      const raw = await readFile(filePath, 'utf-8')
+      const { content: raw } = await readTail(filePath, 2 * 1024 * 1024)
       const results: T[] = []
       for (const line of raw.split('\n')) {
         if (!line.trim()) continue

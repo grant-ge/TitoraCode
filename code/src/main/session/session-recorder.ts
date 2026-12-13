@@ -1,10 +1,9 @@
 import { app } from 'electron'
 import { join } from 'path'
 import {
-  existsSync, mkdirSync, renameSync, createReadStream, readFileSync, writeFileSync,
-  unlinkSync, statSync,
+  existsSync, mkdirSync, createReadStream, readFileSync,
 } from 'fs'
-import { appendFile, open, opendir, stat, unlink } from 'fs/promises'
+import { rename, writeFile, appendFile, open, opendir, stat, unlink } from 'fs/promises'
 import { createInterface } from 'readline'
 import log from '../logger'
 
@@ -36,6 +35,8 @@ interface Recording {
 export class SessionRecorder {
   private sessionsDir: string
   private index: SessionMeta[] = []
+  get pendingCount() { return this.activeSessions.size + this.closing.size }
+
   private activeSessions = new Map<string, Recording>()
   private closing = new Map<string, Promise<void>>()
   private searchGeneration = 0
@@ -93,17 +94,30 @@ export class SessionRecorder {
       }
     }
     if (updated) this.saveIndex()
-    this.enforceStorageLimit()
+    await this.enforceStorageLimit()
   }
 
+  private pendingIndex?: Promise<void>
+  private dirty = false
+
   private saveIndex(): void {
-    try {
-      const temp = this.indexPath + '.tmp'
-      writeFileSync(temp, JSON.stringify(this.index), { mode: 0o600 })
-      renameSync(temp, this.indexPath)
-    } catch (err) {
-      log.warn('SessionRecorder: failed to save index:', err)
-    }
+    this.dirty = true
+    if (this.pendingIndex) return
+    this.pendingIndex = Promise.resolve().then(async () => {
+      try {
+        while (this.dirty) {
+          this.dirty = false
+          const temp = this.indexPath + '.tmp'
+          await writeFile(temp, JSON.stringify(this.index), { mode: 0o600 })
+          await rename(temp, this.indexPath)
+        }
+      } catch (err) {
+        log.warn('SessionRecorder: failed to save index:', err)
+      } finally {
+        this.pendingIndex = undefined
+        if (this.dirty) this.saveIndex()
+      }
+    })
   }
 
   private static isValidId(id: string): boolean {
@@ -184,6 +198,7 @@ export class SessionRecorder {
 
   async drain(): Promise<void> {
     await Promise.all([this.startupMaintenance, ...this.closing.values()])
+    while (this.pendingIndex) await this.pendingIndex
   }
 
   private async finishSession(sessionId: string): Promise<void> {
@@ -197,11 +212,11 @@ export class SessionRecorder {
     // Get actual file size
     const path = this.getSessionPath(sessionId)
     let actualSize = 0
-    try { actualSize = statSync(path).size } catch { /* file may not exist */ }
+    try { actualSize = (await stat(path)).size } catch { /* file may not exist */ }
 
     // Delete empty/tiny sessions
     if (actualSize < MIN_SESSION_SIZE && !session.meta.incomplete) {
-      try { if (existsSync(path)) unlinkSync(path) } catch { /* ignore */ }
+      try { await unlink(path) } catch { /* ignore */ }
       this.index = this.index.filter(m => m.id !== sessionId)
       log.info(`SessionRecorder: deleted empty session ${sessionId} (${actualSize} bytes)`)
       this.saveIndex()
@@ -216,7 +231,7 @@ export class SessionRecorder {
     this.saveIndex()
 
     // Check total storage and clean up if needed
-    this.enforceStorageLimit()
+    await this.enforceStorageLimit()
   }
 
   /** Get list of all sessions (newest first) */
@@ -354,7 +369,7 @@ export class SessionRecorder {
   }
 
   /** Enforce total storage limit by removing oldest sessions */
-  private enforceStorageLimit(): void {
+  private async enforceStorageLimit(): Promise<void> {
     const totalSize = this.index.reduce((sum, meta) => sum + (this.activeSessions.get(meta.id)?.size ?? meta.size), 0)
     if (totalSize <= MAX_TOTAL_SIZE) return
 
@@ -366,8 +381,8 @@ export class SessionRecorder {
       if (this.activeSessions.has(meta.id)) continue
       const path = this.getSessionPath(meta.id)
       try {
-        const size = statSync(path).size
-        unlinkSync(path)
+        const size = meta.size
+        await unlink(path)
         removed += size
         this.index = this.index.filter(m => m.id !== meta.id)
       } catch { /* ignore */ }

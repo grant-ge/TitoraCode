@@ -59,6 +59,9 @@ pub fn verify_client(stream: &IpcStream) -> Result<VerifiedClient> {
         Ok(VerifiedClient {
             peer_uid: Some(peer_uid),
             peer_gid: Some(peer_gid),
+            #[cfg(target_os = "macos")]
+            peer_pid: Some(socket_pid(fd)?),
+            #[cfg(not(target_os = "macos"))]
             peer_pid: None,
         })
     }
@@ -111,4 +114,21 @@ fn get_named_pipe_client_pid(stream: &IpcStream) -> Result<u32> {
         ));
     }
     Ok(pid)
+}
+
+#[cfg(target_os = "macos")]
+fn socket_pid(fd: i32) -> Result<u32> {
+    let mut pid: libc::pid_t = 0;
+    let mut size = std::mem::size_of_val(&pid) as libc::socklen_t;
+    let result = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            (&mut pid as *mut libc::pid_t).cast(),
+            &mut size,
+        )
+    };
+    anyhow::ensure!(result == 0 && pid > 0, "could not identify peer process");
+    Ok(pid as u32)
 }

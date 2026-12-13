@@ -11,6 +11,7 @@ export interface NetworkProfile {
 export type NetworkStage = 'preparing' | 'switching' | 'verifying' | 'cancelling'
 
 export interface NetworkEnvironment {
+  health?: 'unstable' | 'recovering' | 'failed'
   detection?: DetectionState
   stage?: NetworkStage
   expectedIp: string

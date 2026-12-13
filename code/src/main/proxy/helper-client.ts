@@ -8,11 +8,12 @@
  * Each request is a short-lived connection: connect → write JSON line → read response → close.
  */
 
+import { randomUUID } from 'crypto'
 import * as net from 'net'
 import log from '../logger'
 
 const SOCKET_PATH = '/var/run/titoracode-helper.sock'
-const REQUEST_TIMEOUT_MS = 10_000
+const REQUEST_TIMEOUT_MS = 14_000
 
 // --- Request types (must match Rust enum Request) ---
 
@@ -37,6 +38,8 @@ type HelperRequest =
 // --- Response types ---
 
 export interface HelperStatusResponse {
+  owner_pid?: number
+  dns_pending?: boolean
   ok: boolean
   singbox_pid?: number
   singbox_running?: boolean
@@ -82,6 +85,7 @@ export interface HelperEvent {
 
 export class HelperClient {
   private socketPath: string
+  private lease?: string
 
   constructor(socketPath = SOCKET_PATH) {
     this.socketPath = socketPath
@@ -96,10 +100,12 @@ export class HelperClient {
     retries = 3,
     delayMs = 500,
   ): Promise<HelperResponse> {
+    // Bind every retry to the original launch, even if a new tunnel starts.
+    const message = { ...request, lease: this.lease }
     let lastError: Error | null = null
     for (let attempt = 1; attempt <= retries; attempt++) {
       try {
-        const resp = await this.send(request)
+        const resp = await this.send(message)
         if (attempt > 1) log.info(`[helper] ${request.op} succeeded on attempt ${attempt}/${retries}`)
         return resp
       } catch (err) {
@@ -154,6 +160,7 @@ export class HelperClient {
 
       socket.on('data', (chunk) => {
         data += chunk.toString()
+        if (data.length > 65536) return settle(new Error('Oversized helper response'))
         const newlineIdx = data.indexOf('\n')
         if (newlineIdx >= 0) {
           const line = data.slice(0, newlineIdx).trim()
@@ -212,6 +219,7 @@ export class HelperClient {
    * and starts a watchdog monitoring `appPid`.
    */
   async start(binaryPath: string, configPath: string, appPid: number): Promise<void> {
+    this.lease = randomUUID()
     const resp = await this.sendWithRetry({
       op: 'start',
       binary_path: binaryPath,
@@ -286,18 +294,22 @@ export class HelperClient {
       if (closed) return
       let buffer = ''
       let acked = false
-      socket = net.connect({ path: this.socketPath })
+      const connection = net.connect({ path: this.socketPath })
+      socket = connection
+      connection.setTimeout(5000, () => connection.destroy())
 
       socket.on('connect', () => {
         // Socket connected — helper is listening. Cap backoff to reduce
         // blind time if we disconnect again before receiving the ack.
         log.info(`[helper] subscribe: socket connected, sending subscribe request (backoff was ${backoffMs}ms)`)
         backoffMs = Math.min(backoffMs, 2000)
-        socket!.write(JSON.stringify({ op: 'subscribe' }) + '\n')
+        connection.write(JSON.stringify({ op: 'subscribe' }) + '\n')
       })
 
       socket.on('data', (chunk) => {
+        if (socket !== connection || closed) return
         buffer += chunk.toString()
+        if (buffer.length > 65536) return connection.destroy()
         let idx: number
         while ((idx = buffer.indexOf('\n')) >= 0) {
           const line = buffer.slice(0, idx).trim()
@@ -313,6 +325,7 @@ export class HelperClient {
           if (!acked) {
             // First line is the ack for our subscribe request.
             acked = true
+            connection.setTimeout(0)
             if (!resp.ok) {
               log.warn(`[helper] subscribe ack error: ${resp.error}`)
               socket?.destroy()
@@ -348,6 +361,7 @@ export class HelperClient {
       })
 
       const onClosed = (err?: Error) => {
+        if (socket !== connection) return
         socket = null
         if (closed) return
         try { opts.onDisconnect?.(err) } catch { /* swallow */ }

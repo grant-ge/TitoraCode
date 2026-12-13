@@ -89,6 +89,31 @@ function mergeTextDelta(messages: RenderMessage[], delta: string): RenderMessage
   return pushAssistantPart(messages, { kind: 'text', text: delta })
 }
 
+// Keep active, streaming and pending turns pinned. Only evict reloadable history.
+const sending = new Set<string>()
+const recent = new Map<string, number>()
+let order = 0
+
+function trimHistory(s: ChatState, id: string | null): Partial<ChatState> {
+  if (id) recent.set(id, ++order)
+  const result = { messages: { ...s.messages }, historyBefore: { ...s.historyBefore },
+    historyHead: { ...s.historyHead }, historySkipped: { ...s.historySkipped } }
+  let remaining = 8 * 1024 * 1024
+  let slots = 8
+  for (const key of Object.keys(s.messages).sort((a, b) => (recent.get(b) ?? 0) - (recent.get(a) ?? 0))) {
+    if (key === id || s.inflight[key] || sending.has(key)) continue
+    const size = JSON.stringify([s.messages[key], s.historyHead[key]]).length * 2
+    if (slots > 0 && remaining >= size) {
+      slots--
+      remaining -= size
+      continue
+    }
+    recent.delete(key)
+    for (const cache of Object.values(result)) delete cache[key]
+  }
+  return result
+}
+
 export const useChatStore = create<ChatState>((set, get) => ({
   chats: [],
   activeChatId: null,
@@ -110,7 +135,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   selectChat: async (id) => {
-    set({ activeChatId: id })
+    set(s => ({ ...trimHistory(s, id), activeChatId: id }))
     if (!get().messages[id]) await get().loadEarlier(id)
   },
 
@@ -137,6 +162,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   send: async (chatId, text) => {
+    sending.add(chatId)
     // Optimistically add the user bubble
     const prevMessages = get().messages[chatId] ?? []
     set((s) => ({
@@ -155,7 +181,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // Rollback the optimistic user message on failure
       set((s) => ({ messages: { ...s.messages, [chatId]: prevMessages } }))
       throw err
-    }
+    } finally { sending.delete(chatId) }
   },
 
   cancel: async (chatId) => {
@@ -169,6 +195,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   delete: async (id, removeFiles = true) => {
     await window.api.chat.delete(id, removeFiles)
+    recent.delete(id)
     set((s) => {
       const { [id]: _removedMessages, ...restMessages } = s.messages
       const { [id]: _removedInflight, ...restInflight } = s.inflight
@@ -207,6 +234,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       ]
       return { inflight: rest, messages: { ...s.messages, [chatId]: withError } }
     })
+    set(s => trimHistory(s, s.activeChatId))
   },
 
   findChatByRequestId: (requestId) => {

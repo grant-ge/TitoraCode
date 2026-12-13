@@ -8,16 +8,25 @@ TitoraCode is a desktop terminal workspace for Claude Code and Codex on macOS an
 
 ## Download
 
-- **macOS 1.4.14 preview (Apple Silicon)**. Developer ID signed and notarized by Apple. [Download DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.14/TitoraCode-1.4.14-arm64.dmg) · [Release notes and checksums](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.14)
+- **macOS 1.4.15 (Apple Silicon)**. Developer ID signed and notarized by Apple. [Download DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.15/TitoraCode-1.4.15-arm64.dmg) · [Release notes and checksums](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.15)
 - **Windows 1.4.13 preview (x64)**. The installer is unsigned. [Download EXE](https://github.com/grant-ge/TitoraCode/releases/download/v1.4.13/TitoraCode-1.4.13-Windows-x64.exe) · [Release notes and checksums](https://github.com/grant-ge/TitoraCode/releases/tag/v1.4.13)
 
 ## Getting started
 
-1. Download the preview above. On macOS, open the DMG and drag TitoraCode into Applications. On Windows, run the installer.
+1. Download the installer for your platform. On macOS, open the DMG and drag TitoraCode into Applications. On Windows, run the installer.
 2. Open a project folder and start a terminal. Starting with v1.4.14, Apple Silicon builds include Claude Code and Codex. You can run `claude` or `codex` immediately. Windows fetches missing CLIs and developer tools during setup.
 3. To use your own proxy, open **Settings → Network**, enter the proxy address, choose a region, and enable the profile. TitoraCode saves it on your machine. Terminals use the system network by default.
 
 Existing terminals retain their startup language and time zone. Their traffic still follows changes to system routing. If you are moving from Inkess Code, reopen your project folders and configure your network profile in TitoraCode, which uses its own application ID and data directory.
+
+## What's new in 1.4.16
+
+- **Terminal stability**. Fixed a macOS descriptor leak that could prevent new shells from starting after repeated use. The cursor stops blinking after four seconds of inactivity.
+- **Workspace recovery**. On macOS, closing the workspace keeps running tasks alive. Reopening it replays recent terminal output. Closing a tab ends its shell. Quitting the app stops managed tasks.
+- **Network recovery**. The main process manages reconnects. The network helper releases only resources it owns and reports and retries failed DNS cleanup. Upgrading to helper 0.2.2 may require administrator approval.
+- **Chat**. Codex can resume threads and load earlier messages. Stricter default permissions may block actions that require additional approval. Chat keeps the workspace directory if it cannot confirm the task has exited.
+
+[Resource budgets, stress test results and reproduction steps in Chinese](docs/resource-lifecycle.zh-CN.md)
 
 ## What's new in 1.4.15
 

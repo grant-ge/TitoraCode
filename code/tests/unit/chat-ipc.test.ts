@@ -38,12 +38,12 @@ function registerWithCreate(create = vi.fn(async (args) => ({ id: 'chat-id', ...
     mainWindow: () => null,
     store: store as any,
     manager: manager as any,
-    claudeConfigDir: '',
+    claudeConfigDir: '', codexConfigDir: '',
   })
 
   const handler = handlers.get('chat:create')
   if (!handler) throw new Error('chat:create handler not registered')
-  return { create, handler }
+  return { create, handler, store, manager }
 }
 
 describe('chat:create IPC', () => {
@@ -96,4 +96,21 @@ describe('chat:create IPC', () => {
 
     expect(create).not.toHaveBeenCalled()
   })
+})
+
+it('blocks sends while deleting and keeps files when cancellation times out', async () => {
+  const { store, manager } = registerWithCreate()
+  const chatId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+  let fail!: () => void
+  manager.cancelAndWait.mockReturnValueOnce(new Promise((_, reject) => {
+    fail = () => reject(new Error('chat_exit_unconfirmed'))
+  }))
+  const deletion = handlers.get('chat:delete')!({}, { chatId })
+  await expect(handlers.get('chat:send')!({}, { chatId, text: 'hi' })).rejects.toThrow('chat_deleting')
+  fail()
+  await expect(deletion).rejects.toThrow('chat_exit_unconfirmed')
+  expect(store.delete).not.toHaveBeenCalled()
+  await handlers.get('chat:delete')!({}, { chatId })
+  expect(store.delete).toHaveBeenCalledOnce()
+  unregisterChatIPC()
 })
