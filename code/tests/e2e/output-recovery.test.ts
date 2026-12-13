@@ -18,12 +18,21 @@ test('a live shell survives fast output, opening history and reloading the works
     }, directory)
     await expect(page.getByTestId('terminal-tab')).toHaveCount(1)
     const [shell] = await page.evaluate(() => window.api.pty.sessions())
+    const screen = page.locator('.xterm-rows').first()
+    await expect(screen).toBeVisible()
     await page.keyboard.press('Meta+Shift+h')
+    // Send Escape to the history view, never to Bash's readline while the
+    // workspace is still switching views.
+    const search = page.getByPlaceholder(/Search history|搜索历史/)
+    await expect(search).toBeVisible()
+    await search.focus()
+    await expect(search).toBeFocused()
     await page.evaluate(id => {
       window.api.pty.write(id, "awk 'BEGIN {for(i=0;i<40000;i++) print i; print 7319*29}'\r")
     }, shell.id)
     await page.keyboard.press('Escape')
-    const screen = page.locator('.xterm-rows').first()
+    await expect(search).toBeHidden()
+    await expect(screen).toBeVisible()
     await expect(screen).toContainText(String(7319 * 29), { timeout: 20_000 })
     await page.reload()
     await expect(page.getByTestId('terminal-tab')).toHaveCount(1)

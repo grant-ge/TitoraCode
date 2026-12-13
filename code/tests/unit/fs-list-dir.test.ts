@@ -6,7 +6,9 @@ import { homedir, tmpdir } from 'os'
 import { closeDirectory, directoryPage, readPreview } from '@main/workspace-files'
 import { randomUUID } from 'crypto'
 
-const TEST_ROOT = realpathSync(mkdtempSync(join(tmpdir(), 'titora-workspace-')))
+// Use the same native path form as fs.promises.realpath, including on
+// Windows runners whose TEMP contains an 8.3 short name.
+const TEST_ROOT = realpathSync.native(mkdtempSync(join(tmpdir(), 'titora-workspace-')))
 vi.mock('os', async importOriginal => ({
   ...await importOriginal<typeof import('os')>(),
   homedir: () => TEST_ROOT,
