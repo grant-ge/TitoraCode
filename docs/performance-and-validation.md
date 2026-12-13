@@ -10,6 +10,7 @@ In the notarized 1.4.14 Apple Silicon app, the two bundled CLIs account for 741.
 | Same release image converted to ULMO | 311.5 MiB | Decompressed disk sectors matched the published image |
 | Local validation DMG with the updated app | 306.9 MiB | Ad-hoc app in an HFS image produced with `hdiutil makehybrid` and converted to ULMO |
 | Signed and stapled 1.4.15 DMG | 307.6 MiB | 322,521,320 bytes in the final ULMO image after Apple notarization |
+| Signed and stapled 1.4.16 DMG | 307.5 MiB | 322,485,957 bytes after Apple notarization |
 
 The packaged `app.asar` fell from 40.2 to 11.1 MiB. The final 1.4.15 image is about 27.6% smaller than the published 1.4.14 image.
 
@@ -29,6 +30,21 @@ On a local Apple Silicon machine, four concurrent terminals delivered 100 MiB of
 ## Release checks
 
 Run the unit tests, type check and build from `code/` as described in the [README](../README.md#local-development). On macOS, use a logged-in desktop session for Playwright.
+
+### 1.4.16 local release verification
+
+The Apple Silicon image was built from [98b55cb](https://github.com/grant-ge/TitoraCode/commit/98b55cbe586190ebb171a01fead4b25a50c4e963) and tested on macOS 26.2. The [macOS and Windows workflow](https://github.com/grant-ge/TitoraCode/actions/runs/49080809240) passed after a test-only change to normalize Windows paths and wait for focus in history.
+
+- TypeScript, the Electron build, 232 unit tests, 15 Rust tests and eight desktop regression cases passed locally. The network tests used simulated exits.
+- Apple accepted the Developer ID–signed DMG. The stapled ticket and disk image checksum passed validation. Gatekeeper accepted both the DMG and the app copied from the read-only mount. The app passed deep, strict signature verification. The packaged PTY module and spawn helper matched the locally patched binaries by build UUID.
+- A fresh profile located and ran the bundled Claude Code 2.1.337 and Codex 0.175.0 without installing tools. The signed network helper reported 0.2.2.
+- After 50 real shell open/close cycles, the main process still had 74 file descriptors. Managed process, output channel, recording and statistics counts returned to zero. Three Bash runs with 40,000 output lines each preserved the shell and accepted the next command after history and reload. These runs waited for the history search field to receive focus. The [validation notes](resource-lifecycle.zh-CN.md) document a separate timing issue when pressing Escape immediately.
+
+This SHA-256 identifies the local notarized image. CI generates separate test artifacts.
+
+```text
+710106ce1ced9ce9b516b954560f288e8035e1084fb3e3de274d3ab556e9e6c5  TitoraCode-1.4.16-arm64.dmg
+```
 
 ### 1.4.15 local release verification
 

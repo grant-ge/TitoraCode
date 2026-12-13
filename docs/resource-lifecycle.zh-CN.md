@@ -47,6 +47,13 @@ npm run test:e2e -- accountless.test.ts output-recovery.test.ts resource-lifecyc
 
 需要持续负载时，在 `code/` 下运行 `TITORA_SOAK_SECONDS=70 npm run test:e2e -- resource-lifecycle.test.ts --workers=1`。设为 `86400` 可在专用测试机运行 24 小时，测试会反复创建真实窗口与本地 Shell。记录各轮描述符、RSS、堆大小、退出时间和任务归零情况。压力测试使用隔离的用户目录、回环 HTTP 页面及模拟网络。
 
+## 安装包与跨平台验证
+
+- macOS 26.2 上的 Apple Silicon 签名包已通过 Apple 公证。票据、镜像和应用签名校验均通过。Gatekeeper 接受镜像和从只读挂载点复制出的应用。[安装包大小与 SHA-256](performance-and-validation.md#1416-local-release-verification) 对应本地最终文件。
+- 新配置可直接运行 Claude Code 2.1.337 和 Codex 0.175.0。复制出的应用连续开关 50 次真实终端后，主进程文件描述符从 74 回到 74，受管进程、输出通道、统计和录像计数归零。等待历史页搜索框获得焦点后，连续三轮 Bash 各输出 4 万行，重载均保留会话并正常执行下一条命令。
+- 1.4.16 的应用代码对应 [98b55cb](https://github.com/grant-ge/TitoraCode/commit/98b55cbe586190ebb171a01fead4b25a50c4e963)。后续 [b483729](https://github.com/grant-ge/TitoraCode/commit/b483729e191ac896d3a2a3d881e5ab5880c4dd00) 仅调整测试，在 Windows 统一临时路径的长短文件名，在 macOS 等待历史页搜索框获取焦点。调整后的 [macOS arm64 和 Windows x64 构建](https://github.com/grant-ge/TitoraCode/actions/runs/49080809240) 均通过。CI 产物仅供测试。
+- 快速切换仍有一个待复核的边界。首次 CI 在重载后观察到 Bash 收到 `cho`，预期输入为 `echo`。本地签名应用在历史页刚出现就自动发送 Esc 时，有一次页面未关闭，随后三轮均成功。已确认焦点的测试覆盖稳定进入历史页后的恢复流程，尚不能排除切换瞬间的按键竞争。
+
 ## 发布前仍需验证
 
 本轮没有执行 24 小时持续测试、Windows 真机测试、真实模型账号端到端测试或真实系统 VPN 和 DNS 切换。需要在专用 macOS 设备覆盖旧助手升级、真实手动授权、助手与应用异常退出、双 VPN 共存及睡眠唤醒。强制杀死助手后遗留的进程缺少可验证的父子句柄时，不会凭 PID 文件自动结束。测试期间没有修改当前电脑的 VPN 或 DNS，也没有发布安装包。
