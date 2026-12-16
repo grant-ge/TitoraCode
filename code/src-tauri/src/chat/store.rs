@@ -282,9 +282,9 @@ mod tests {
             let page = store.history(id, before).unwrap();
             let events = page["events"].as_array().unwrap();
             assert_eq!(events.len(), count * 2);
-            for (i, pair) in events.chunks_exact(2).enumerate() {
-                assert_eq!(pair[0]["text"], format!("问题 {}", first + i));
-                assert_eq!(pair[1]["delta"], format!("line\n{}🌱", first + i));
+            for (i, [prompt, answer]) in events.as_chunks::<2>().0.iter().enumerate() {
+                assert_eq!(prompt["text"], format!("问题 {}", first + i));
+                assert_eq!(answer["delta"], format!("line\n{}🌱", first + i));
             }
             before = page["before"].as_u64().map(|n| n as usize);
             assert_eq!(before, (first > 0).then_some(first));
