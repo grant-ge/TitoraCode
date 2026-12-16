@@ -1,3 +1,4 @@
+import { useDismiss } from '../../components/useDismiss'
 import { useState, useEffect, useRef } from 'react'
 import { useSettingsStore, resolveTheme } from '../../stores/settings'
 import { useI18n } from '../../i18n'
@@ -32,7 +33,12 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
+  const [copy, setCopy] = useState<'pending' | 'copied' | 'failed'>()
+  useEffect(() => {
+    if (!copy || copy === 'pending') return
+    const timeout = setTimeout(() => setCopy(undefined), 1800)
+    return () => clearTimeout(timeout)
+  }, [copy])
   const contentRef = useRef<HTMLDivElement>(null)
   const theme = useSettingsStore((s) => s.theme)
   const { t } = useI18n()
@@ -84,22 +90,14 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
     return () => worker.terminate()
   }, [content, lang, theme])
 
-  // Escape to close
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [onClose])
+  useDismiss('preview', true, onClose)
 
   const ideChoice = useSettingsStore((s) => s.ideChoice)
   const ideScheme = ideChoice === 'cursor' ? 'cursor://' : ideChoice === 'zed' ? 'zed://' : 'vscode://'
   const ideName = ideChoice === 'cursor' ? 'Cursor' : ideChoice === 'zed' ? 'Zed' : 'VS Code'
 
   return (
-    <div style={{
-      width: '50%', minWidth: 300, maxWidth: 700,
+    <div className="file-preview" style={{
       background: 'var(--bg-primary)', borderLeft: '1px solid var(--border)',
       display: 'flex', flexDirection: 'column', overflow: 'hidden',
       animation: 'slideInRight 0.2s ease-out',
@@ -118,17 +116,17 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
           {fileName}
         </span>
         <span style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase' }}>{IMAGE_EXTS.has(ext) ? 'image' : ext.toUpperCase() || lang}</span>
-        <span
+        <button aria-label={t('preview.close')}
           onClick={onClose}
           onMouseEnter={() => setHovered('close')}
           onMouseLeave={() => setHovered(null)}
           style={{
-            width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            width: 26, height: 26, display: 'flex', alignItems: 'center', justifyContent: 'center',
             borderRadius: 4, cursor: 'pointer', fontSize: 14,
             color: 'var(--text-muted)',
             background: hovered === 'close' ? 'var(--bg-hover)' : 'transparent',
           }}
-        >×</span>
+        >×</button>
       </div>
 
       {(next !== null || offset > 0) && <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 12px' }}>
@@ -188,7 +186,7 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
         <div
           ref={contentRef}
           style={{
-            flex: 1, overflowY: 'auto', padding: '12px 0',
+            flex: 1, overflow: 'auto', padding: 12,
             fontSize: 13, lineHeight: 1.6,
             fontFamily: '"Menlo", "Consolas", "DejaVu Sans Mono", "Courier New", monospace',
           }}
@@ -202,36 +200,28 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
         display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
         background: 'var(--bg-secondary)',
       }}>
-        <button
+        <button className="settings-action primary"
           onClick={() => {
             const encodedPath = absolutePath.split(/[/\\]/).map(encodeURIComponent).join('/')
             window.api.shell.openExternal(`${ideScheme}file/${encodedPath}`)
           }}
-          onMouseEnter={() => setHovered('ide')}
-          onMouseLeave={() => setHovered(null)}
-          style={{
-            padding: '4px 10px', fontSize: 11, borderRadius: 4,
-            background: 'var(--accent)', color: '#fff', border: 'none', cursor: 'pointer',
-          }}
         >
-          Open in {ideName}
+          {t('preview.open', { name: ideName })}
         </button>
-        <button
-          onClick={() => {
-            window.api.clipboard.writeText(absolutePath)
-            setCopied(true)
-            setTimeout(() => setCopied(false), 1500)
-          }}
-          style={{
-            padding: '4px 10px', fontSize: 11, borderRadius: 4,
-            background: 'var(--bg-tertiary)', color: 'var(--text-primary)',
-            border: '1px solid var(--border)', cursor: 'pointer',
-          }}
-        >
-          {copied ? 'Copied!' : t('preview.copyPath')}
+        <button className="settings-action" aria-live="polite" disabled={copy === 'pending'}
+          onClick={async () => {
+            setCopy('pending')
+            try {
+              await window.api.clipboard.writeText(absolutePath)
+              setCopy('copied')
+            } catch {
+              setCopy('failed')
+            }
+          }}>
+          {t(copy === 'copied' ? 'preview.copied' : copy === 'failed' ? 'preview.failed' : 'preview.copyPath')}
         </button>
         <div style={{ flex: 1 }} />
-        <span style={{ fontSize: 11, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <span title={absolutePath} style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {absolutePath}
         </span>
       </div>

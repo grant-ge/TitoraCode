@@ -8,7 +8,7 @@ TitoraCode 是用 Tauri 2、Rust 和 React 开发的本地终端工作台。打�
 
 ## 快速开始
 
-在 Apple Silicon Mac 上，从 [GitHub Releases](https://github.com/grant-ge/TitoraCode/releases/latest) 下载正式版 DMG，打开后将 TitoraCode 拖入「应用程序」。升级前请保存工作并退出旧版。1.4.17 不迁移 Electron 版和 Tauri 预览版的数据，网络配置需重新导入。可使用本机已有 CLI，或在设置中安装。
+在 Apple Silicon Mac 上，从 [GitHub Releases](https://github.com/grant-ge/TitoraCode/releases/latest) 下载正式版 DMG，打开后将 TitoraCode 拖入「应用程序」。升级前请保存工作并退出旧版。从 Electron 版或 Tauri 预览版升级时，需要重新导入网络配置。可使用本机已有 CLI，或在设置中安装。
 
 从源码运行时，准备 Node.js 22、Rust stable 和 Xcode 命令行工具，在仓库根目录执行以下命令。
 
@@ -21,7 +21,15 @@ npm run dev
 - 打开项目后可在终端执行 `claude` 或 `codex`。可用版本和安装选项见设置中的 CLI 页面。
 - 在 macOS 上关闭工作台窗口会保留任务，重新打开可继续操作。关闭标签会结束对应 Shell，退出应用会清理受管终端。
 - 默认使用系统网络。在网络设置中可保存多条固定代理和订阅，选节点、测速并核对出口。底部状态栏可快速切换已保存的配置。更新订阅后，点击保存或应用才会替换原配置。使用应用代理时，新建终端和 Chat 中支持代理变量的客户端会采用当前线路。切换后请重新打开需要新环境的终端。
-- 1.4.17 正式版 DMG 和本地预览包均不安装系统服务。全机 TUN 需要单独签名安装的服务，启用前需要用户确认。
+- 1.4.18 正式版 DMG 和本地预览包均不安装系统服务。全机 TUN 需要单独签名安装的服务，启用前需要用户确认。
+
+## 1.4.18 工作台与网络设置
+
+- **选择线路**。在「设置 → 网络」中测速和优选节点，核对底部的当前线路与待应用节点，再点「应用更改」。想立即切换时，从底部状态栏打开网络菜单，直接选择节点或点击「优选并切换」。
+- **继续编辑**。切换设置分类会保留网络草稿。关闭设置前会提示处理未保存的更改。Chat 草稿按对话保存在内存中，关闭面板再打开可继续输入，退出应用后清空。
+- **键盘与布局**。按 Esc 逐层关闭面板。在弹窗中按 Shift+Tab 可反向移动焦点。在较窄的窗口中打开 Chat 会暂时收起项目栏，关闭 Chat 后恢复原有布局。删除历史记录前可核对项目和时间。
+
+![网络设置中的当前线路和待应用节点](docs/reviews/network-layout.png)
 
 ## 开发与验证
 
@@ -29,6 +37,7 @@ npm run dev
 | --- | --- |
 | `npm test`、`npx tsc --noEmit` | 前端测试和严格类型检查 |
 | `npm run tauri:test`、`npm run tauri:check:tunnel` | Rust 主程序和隧道服务测试 |
+| `npm run tauri:test:ui` | 在 WebKit 和 Chrome 中验证控件尺寸、快捷键、草稿和删除确认 |
 | `npm run test:e2e` | 在可见的 macOS 桌面验证窗口恢复和终端连续性 |
 | `npm run tauri:smoke:network` | 真实工作台、离线登录和本地模拟出口回归 |
 | `npm run build` | 编译 React 与 Rust 可执行文件 |

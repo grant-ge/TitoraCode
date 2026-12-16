@@ -1,0 +1,260 @@
+// Exercise the production renderer with isolated, local IPC data. No real PTYs,
+// credentials, subscription URLs or desktop preferences are read or written.
+process.env.PLAYWRIGHT_BROWSERS_PATH ??= '0'
+const { webkit, chromium, expect } = require('@playwright/test')
+const { resolve } = require('node:path')
+const assert = require('node:assert/strict')
+const errors = []
+async function workspace(browser, compact) {
+  const p = await browser.newPage({
+    viewport: compact ? { width: 720, height: 480 } : { width: 1180, height: 780 },
+    locale: compact ? 'en-US' : 'zh-CN',
+  })
+  p.setDefaultTimeout(4000)
+  p.on('pageerror', (e) => errors.push(e.message))
+  await p.route('**/*', (r) => {
+    const url = new URL(r.request().url())
+    if (url.origin !== 'http://localhost') return r.abort()
+    const path = url.pathname
+    return r.fulfill({
+      path: resolve(__dirname, '../../dist/tauri', path === '/' ? 'index.html' : path.slice(1)),
+    })
+  })
+  await p.addInitScript((small) => {
+    localStorage.setItem(
+      'titora-settings',
+      JSON.stringify({ theme: small ? 'dark' : 'light', language: small ? 'en' : 'zh' })
+    )
+    const nodes = ['东京 · 01', '新加坡 · 02', '香港 · 03', '洛杉矶 · 04', '法兰克福 · 05', '首尔 · 06']
+    const choice = { id: 'catalog', nodes: nodes[0] }
+    const items = ['工作线路', '备用线路'].map((name, i) => ({ name, key: { id: String(i), revision: '1' } }))
+    const profiles = { items, selected: '0' }
+    const cwd = '/Projects/studio'
+    const session = {
+      id: 'shell',
+      cwd,
+      region: 'auto',
+      environmentVersion: 1,
+      environmentKey: 'system',
+      timeZone: 'Asia/Shanghai',
+    }
+    const chats = []
+
+    const hist = { id: '1', cwd, title: 'studio', size: 2400, createdAt: Date.now(), closedAt: Date.now() }
+    window.calls = []
+    let seq = 1
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
+    window.__TAURI_INTERNALS__ = {
+      transformCallback() {
+        return seq++
+      },
+      unregisterCallback() {},
+      api: {},
+      async invoke(cmd, args = {}) {
+        window.calls.push(cmd)
+        if (cmd === 'pty_attach') {
+          const fn = args.output.onmessage
+          fn?.(
+            'studio % git status\r\nOn branch main\r\nnothing to commit, working tree clean\r\n\r\nstudio % '
+          )
+        }
+        if (cmd === 'chat_create') {
+          const meta = {
+            id: 'test',
+            title: '工作区布局审查',
+            cwd,
+            engine: args.engine,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messageCount: 0,
+          }
+          chats.push(meta)
+          return meta
+        }
+        if (cmd === 'session_page') return new ArrayBuffer(0)
+        return (
+          {
+            host_info: {
+              mihomo: true,
+              platform: 'darwin',
+              cliVersions: true,
+              appUpdates: true,
+              homedir: '/Projects',
+              tunnelCapable: false,
+              interrupted: false,
+            },
+            pty_sessions: [session],
+            network_state: {
+              profiles,
+              hasProfile: true,
+              choice,
+              phase: 'on',
+              version: 1,
+              appProxy: { key: 'system', actualIp: '198.51.100.1', latencyMs: 81 },
+            },
+            network_profiles: profiles,
+            network_profile: {
+              ...items[Number(args.id ?? 0)],
+              proxyUrl: 'https://example.org/list',
+              tunnelUrl: '',
+              region: 'auto',
+              exitIp: '',
+              choice,
+            },
+            network_catalog: { id: 'catalog', nodes, relay: [] },
+            network_measure: nodes.map((name, i) => ({ name, delay: 36 + 17 * i })),
+            desktop_login: 'off',
+            app_release: { channel: 'stable', current: '1.0.0', cached: [], catalog: null },
+            cli_info: { engine: args.engine, installed: true, version: '1.2.3', path: '/bin/' + args.engine },
+            cli_versions: {
+              current: '1.2.3',
+              previous: '1.1.0',
+              installed: ['1.2.3', '1.1.0'],
+              system: '1.0.0',
+              systemVersion: '1.0.0',
+            },
+            git_branch: 'main',
+            directory_page: {
+              more: false,
+              entries: ['src', 'docs', 'README.md', 'package.json'].map((name, i) => ({
+                name,
+                path: cwd + '/' + name,
+                isDirectory: i < 2,
+              })),
+            },
+            read_preview: { kind: 'text', text: '# Studio\n\nExample documentation.\n', next: null },
+            session_list: [hist],
+            chat_list: [...chats],
+            chat_history: { events: [], before: null, skipped: false },
+            pty_cwd: cwd,
+            pty_create: { ...session, id: 'third' },
+            select_directory: cwd,
+          }[cmd] ?? null
+        )
+      },
+    }
+  }, compact)
+  await p.goto('http://localhost/')
+  await p.waitForSelector('.xterm-screen')
+  return p
+}
+async function check(browser, compact) {
+  const page = await workspace(browser, compact)
+  const id = (name) => page.getByTestId(name)
+  const press = (key) => page.keyboard.press(key)
+  const effects = () =>
+    page.evaluate(() =>
+      window.calls.filter((cmd) =>
+        ['pty_write', 'pty_kill', 'session_delete', 'network_enable'].includes(cmd)
+      )
+    )
+  await page.locator('[data-testid=sidebar-project] .project-expand').click()
+  await page.getByText('README.md', { exact: true }).first().click()
+  await expect(page.locator('.file-preview')).toBeVisible()
+  await id('open-settings').click()
+  await expect(page.locator('dialog :focus')).toHaveCount(1)
+  await page.locator('.node-tools button').first().click()
+  await expect(page.locator('.node-summary')).toBeVisible()
+  const geometry = await page.evaluate(() => {
+    const rect = (el) => el.getBoundingClientRect()
+    const fields = rect(document.querySelector('.network-fields'))
+    const visible = [...document.querySelectorAll('.node-row')].filter((el) => {
+      const { top, bottom } = rect(el)
+      return top >= fields.top && bottom <= Math.min(fields.bottom, rect(el.parentElement).bottom)
+    })
+    const controls = [
+      ...document.querySelectorAll('.profile-tools, .subscription-entry, .node-picker .node-tools'),
+    ].map((row) => [...row.children].map((el) => [rect(el).height, rect(el).top - rect(row).top]))
+    return { visible: visible.length, controls }
+  })
+  assert.equal(geometry.visible, 4)
+  assert.equal(geometry.controls.length, 3)
+  for (const row of geometry.controls) for (const control of row) assert.deepEqual(control, [34, 0])
+  const nodes = page.locator('.node-row')
+  await nodes.nth(1).click()
+  await expect(id('profile-enable')).toBeEnabled()
+  await expect(page.locator('.pending-node')).toContainText('新加坡')
+  await nodes.first().click()
+  await expect(id('profile-enable')).toBeDisabled()
+  await page.locator('.profile-tools button[aria-expanded]').click()
+  await id('profile-name').fill('Draft')
+  await press('Shift+Tab')
+  await press('Tab')
+  await expect(page.locator('dialog :focus')).toHaveCount(1)
+  await id('settings-cli').click()
+  await expect(page.locator('.cli-target select').first()).toBeVisible()
+  await id('settings-appearance').click()
+  const radios = page.locator('input[name=theme]')
+  await radios.first().focus()
+  await press('ArrowDown')
+  await expect(radios.nth(1)).toBeChecked()
+  await press('Meta+w')
+  await expect(page.locator('dialog[open]')).toHaveCount(2)
+  await press('Escape')
+  await expect(id('profile-name')).toHaveValue('Draft')
+  await press('Escape')
+  await id('confirm-action').click()
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
+  await expect(page.locator('.file-preview')).toBeVisible()
+  await press('Escape')
+  await id('show-history').click()
+  await page.locator('.history-remove').click()
+  await expect(id('confirm-action')).toBeVisible()
+  await press('Escape')
+  await expect(page.locator('.history-list')).toBeVisible()
+  await page.locator('[data-session-id]').first().click()
+  await expect(page.locator('.history-detail')).toBeVisible()
+  if (compact) {
+    await expect(page.locator('.history-list')).toBeHidden()
+    await page.locator('.history-back').click()
+    await expect(page.locator('.history-list')).toBeVisible()
+  }
+  await press('Escape')
+  await press('Meta+k')
+  await expect(page.locator('.command-dialog input')).toBeFocused()
+  await press('Enter')
+  await expect(page.locator('.command-dialog')).toHaveCount(0)
+  await page.waitForFunction(() => window.calls.includes('pty_create'))
+  await id('toggle-chat').click()
+  await page.locator('.chat-empty button').first().click()
+  const draft = page.locator('.chat-drawer textarea')
+  await expect(draft).toBeFocused()
+  await draft.fill('keep me')
+  await id('close-chat').click()
+  await id('toggle-chat').click()
+  await expect(draft).toHaveValue('keep me')
+  for (const action of [
+    'network-indicator',
+    'open-browser',
+    'launch-claude',
+    'launch-codex',
+    'cli-login',
+    'show-history',
+  ])
+    await id(action).click({ trial: true })
+  await press('Meta+w')
+  await expect(page.locator('.chat-drawer')).toHaveCount(0)
+  assert.deepEqual(await effects(), [])
+  await id('show-history').click()
+  await page.locator('.history-remove').click()
+  await id('confirm-action').click()
+  await expect(page.locator('.history-remove')).toHaveCount(0)
+  assert.deepEqual(await effects(), ['session_delete'])
+  await page.close()
+}
+async function main() {
+  for (const engine of ['webkit', 'chrome']) {
+    const browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' })
+    try {
+      for (const compact of [false, true]) await check(browser, compact)
+      assert.deepEqual(errors, [])
+      console.log('PASS', engine, 'workspace layout, modal focus, shortcuts, confirmations and drafts')
+    } finally {
+      await browser.close()
+    }
+  }
+}
+main().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

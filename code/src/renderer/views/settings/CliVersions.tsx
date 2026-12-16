@@ -57,7 +57,7 @@ function Tool({ engine }: { engine: Engine }) {
             {data.installed.filter(v => v !== data.current).map(v =>
               <option key={v} value={v}>{t('versions.managed')} · {v}</option>)}
           </select>
-          {custom && <input className="settings-select" aria-label={t('versions.custom')} maxLength={23}
+          {custom && <input className="settings-input" aria-label={t('versions.custom')} maxLength={23}
             placeholder="x.y.z" value={input} disabled={!!pending} aria-invalid={!!input && invalid}
             onChange={e => setInput(e.target.value)} />}
           {active ? <button className="settings-action" onClick={() => void cancel()}>{t('terminal.cancel')}</button>
@@ -84,7 +84,7 @@ function Tool({ engine }: { engine: Engine }) {
 export function CliVersions() {
   const { t } = useI18n()
   return <>
-    <p className="cli-explainer">{t('versions.hint')}</p>
+    <p className="cli-explainer">{t(window.api.login ? 'cli.guide' : 'versions.hint')}</p>
     <Tool engine="claude" />
     <Tool engine="codex" />
     <p className="cli-explainer">{t('versions.source')}</p>

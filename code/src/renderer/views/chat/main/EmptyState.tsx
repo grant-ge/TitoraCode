@@ -1,16 +1,14 @@
-export function EmptyState() {
-  return (
-    <div style={{
-      flex: 1,
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      flexDirection: 'column',
-      gap: 12,
-      color: 'var(--text-muted)',
-    }}>
-      <div style={{ fontSize: 48, opacity: 0.4 }}>✦</div>
-      <div style={{ fontSize: 15 }}>Start a new conversation.</div>
-    </div>
-  )
+import { useI18n } from '../../../i18n'
+import { useTerminalStore } from '../../../stores/terminal'
+import type { Engine } from '../../../../shared/terminal'
+
+export function EmptyState({ create }: { create: (engine: Engine) => void }) {
+  const { t } = useI18n()
+  const cwd = useTerminalStore(s => s.tabs.find(tab => tab.id === s.activeTabId)?.cwd)
+  return <div className="chat-empty">
+    <h3>{t('chat.create')}</h3>
+    <p title={cwd}>{cwd?.split(/[\\/]/).pop() || t('welcome.openProject')}</p>
+    <button className="settings-action" onClick={() => create('claude')}>{t('chat.newClaude')}</button>
+    <button className="settings-action" onClick={() => create('codex')}>{t('chat.newCodex')}</button>
+  </div>
 }

@@ -17,7 +17,6 @@ export interface TerminalTab {
   model?: string
   isRunning?: boolean
   isExited?: boolean
-  mode?: 'suggest' | 'autoedit' | 'fullauto'
 }
 
 interface TerminalState {

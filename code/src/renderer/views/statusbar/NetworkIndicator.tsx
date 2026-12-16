@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef } from 'react'
 import { useNetworkStore } from '../../stores/network'
 import { useI18n } from '../../i18n'
 import { NetworkPopover } from './NetworkPopover'
@@ -14,17 +14,7 @@ export function NetworkIndicator({ onSettings }: { onSettings: () => void }) {
   const lastError = environment.error
   const testing = useNetworkStore(s => s.testing)
   const [popoverOpen, setPopoverOpen] = useState(false)
-  const anchorRef = useRef<HTMLDivElement>(null)
-
-  // Close popover on Escape
-  useEffect(() => {
-    if (!popoverOpen) return
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPopoverOpen(false)
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [popoverOpen])
+  const anchorRef = useRef<HTMLButtonElement>(null)
 
   // Choose color + text based on state.
   // Precedence: testing > error > no data > latency buckets
@@ -62,7 +52,7 @@ export function NetworkIndicator({ onSettings }: { onSettings: () => void }) {
 
   return (
     <>
-      <div
+      <button aria-expanded={popoverOpen}
         ref={anchorRef}
         data-testid="network-indicator"
         onClick={() => setPopoverOpen((v) => !v)}
@@ -91,11 +81,11 @@ export function NetworkIndicator({ onSettings }: { onSettings: () => void }) {
             animation: (testing) ? 'pulse 1s infinite' : undefined,
           }}
         />
-        <span style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap', maxWidth: 'min(245px, 32vw)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <span style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap', maxWidth: 'min(245px, 32vw)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           {tunnel?.phase === 'on' ? 'TUN · ' : tunnel?.phase === 'error' ? 'TUN ! · ' : ''}
           {environment.phase === 'on' ? `${currentNode || environment.region.toUpperCase()} · ${text}` : text}
         </span>
-      </div>
+      </button>
       {popoverOpen && (
         <NetworkPopover
           anchorEl={anchorRef.current}

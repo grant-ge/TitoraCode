@@ -38,6 +38,6 @@ export function DesktopSettings() {
       onClick={() => void loginItem('status')}>{t('versions.retry')}</button>
       : login === 'approval' && <button className="settings-action" disabled={pending}
         onClick={() => void loginItem('settings')}>{t('desktop.approve')}</button>}
-    <p className="desktop-note">{t('desktop.power')}</p>
+    <p className="desktop-note">{t(window.api.deviceTunnel ? 'desktop.power' : 'desktop.sleep')}</p>
   </section>
 }

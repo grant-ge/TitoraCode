@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { Modal } from '../../components/Modal'
+import { useState, useEffect, useRef } from 'react'
 import { useTerminalStore } from '../../stores/terminal'
 import { useI18n } from '../../i18n'
 
@@ -24,32 +25,26 @@ export function CommandPalette({ onClose, onNewTab, onSettings, onToggleTheme }:
   const inputRef = useRef<HTMLInputElement>(null)
   const { t } = useI18n()
 
-  const recentIds = getRecentCommands()
+  const recentIds = query ? [] : getRecentCommands().filter(id => !id.startsWith('/'))
 
-  const writeToPty = useCallback((text: string) => {
-    const store = useTerminalStore.getState()
-    const tab = store.tabs.find(t => t.id === store.activeTabId)
-    if (tab?.ptyId) window.api.pty.write(tab.ptyId, text)
-  }, [])
-
+  const tab = useTerminalStore(s => s.tabs.find(item => item.id === s.activeTabId))
   const commands: Command[] = [
-    // Claude Code commands
-    { id: '/model', label: '/model', category: 'Claude Code', shortcut: isMac ? '⌘M' : 'Ctrl+M', action: () => writeToPty('/model\n') },
-    { id: '/compact', label: '/compact', category: 'Claude Code', shortcut: isMac ? '⌘⇧C' : 'Ctrl+Shift+C', action: () => writeToPty('/compact\n') },
-    { id: '/permissions', label: '/permissions', category: 'Claude Code', action: () => writeToPty('/permissions\n') },
-    { id: '/status', label: '/status', category: 'Claude Code', action: () => writeToPty('/status\n') },
-    { id: '/help', label: '/help', category: 'Claude Code', action: () => writeToPty('/help\n') },
-    { id: '/clear', label: '/clear', category: 'Claude Code', action: () => writeToPty('/clear\n') },
-    { id: '/config', label: '/config', category: 'Claude Code', action: () => writeToPty('/config\n') },
-    // App commands
-    { id: 'new-tab', label: t('cmdPalette.newTab'), category: 'App', shortcut: isMac ? '⌘T' : 'Ctrl+T', action: onNewTab },
-    { id: 'settings', label: t('cmdPalette.settings'), category: 'App', shortcut: isMac ? '⌘,' : 'Ctrl+,', action: onSettings },
-    { id: 'toggle-theme', label: t('cmdPalette.toggleTheme'), category: 'App', action: onToggleTheme },
-    // Mode commands
-    { id: 'mode-suggest', label: t('cmdPalette.modeSuggest'), category: 'Mode', action: () => writeToPty('/permissions suggest\n') },
-    { id: 'mode-autoedit', label: t('cmdPalette.modeAutoEdit'), category: 'Mode', action: () => writeToPty('/permissions auto-edit\n') },
-    { id: 'mode-fullauto', label: t('cmdPalette.modeFullAuto'), category: 'Mode', action: () => writeToPty('/permissions full-auto\n') },
+    { id: 'new-tab', label: t('cmdPalette.newTab'), category: 'TitoraCode', shortcut: isMac ? '⌘T' : 'Ctrl+T', action: onNewTab },
+    { id: 'settings', label: t('cmdPalette.settings'), category: 'TitoraCode', action: onSettings },
+    { id: 'toggle-theme', label: t('cmdPalette.toggleTheme'), category: 'TitoraCode', action: onToggleTheme },
   ]
+  // Even a CLI-launched tab may now be waiting at an interactive prompt.
+  // Insert only, never send Return or write to a newly selected terminal.
+  if (tab?.engine === 'claude' && !tab.isExited && tab.ptyId) {
+    for (const text of ['/model', '/compact', '/permissions', '/status', '/help', '/clear', '/config']) {
+      commands.push({
+        id: text, label: text, category: t('cmdPalette.insert') + ' · ' + tab.title,
+        action: () => {
+          if (useTerminalStore.getState().activeTabId === tab.id && tab.ptyId) window.api.pty.write(tab.ptyId, text)
+        },
+      })
+    }
+  }
 
   // Filter by query (substring match)
   const filtered = query
@@ -72,7 +67,7 @@ export function CommandPalette({ onClose, onNewTab, onSettings, onToggleTheme }:
   const nonRecentItems = sorted.filter(c => !recentIds.includes(c.id))
 
   if (recentItems.length > 0 && !query) {
-    groups.push({ category: 'Recent', items: recentItems })
+    groups.push({ category: t('cmdPalette.recent'), items: recentItems })
   }
   const cats = [...new Set(nonRecentItems.map(c => c.category))]
   cats.forEach(cat => {
@@ -87,25 +82,19 @@ export function CommandPalette({ onClose, onNewTab, onSettings, onToggleTheme }:
     onClose()
   }
 
-  // Keyboard navigation — use refs to avoid stale closures
-  const flatItemsRef = useRef(flatItems)
-  flatItemsRef.current = flatItems
-  const selectedIndexRef = useRef(selectedIndex)
-  selectedIndexRef.current = selectedIndex
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { onClose(); return }
-      if (e.key === 'ArrowDown') { e.preventDefault(); setSelectedIndex(i => Math.min(i + 1, flatItemsRef.current.length - 1)) }
-      if (e.key === 'ArrowUp') { e.preventDefault(); setSelectedIndex(i => Math.max(i - 1, 0)) }
-      if (e.key === 'Enter') {
-        const cmd = flatItemsRef.current[selectedIndexRef.current]
-        if (cmd) executeCommand(cmd)
-      }
+  const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const delta = event.key === 'ArrowDown' ? 1 : -1
+      setSelectedIndex(i => Math.max(0, Math.min(i + delta, flatItems.length - 1)))
+    } else if (event.key === 'Enter') {
+      // WebKit can deliver the subsequent keypress to a newly focused PTY.
+      event.preventDefault()
+      const cmd = flatItems[selectedIndex]
+      if (cmd && !event.repeat) executeCommand(cmd)
     }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [onClose])
+  }
 
   // Reset selection when query changes
   useEffect(() => { setSelectedIndex(0) }, [query])
@@ -116,15 +105,7 @@ export function CommandPalette({ onClose, onNewTab, onSettings, onToggleTheme }:
   let itemIndex = -1
 
   return (
-    <div
-      onClick={onClose}
-      style={{
-        position: 'fixed', inset: 0, zIndex: 300,
-        background: 'rgba(0,0,0,0.4)',
-        display: 'flex', justifyContent: 'center', paddingTop: 80,
-        animation: 'fadeIn 0.15s ease-out',
-      }}
-    >
+    <Modal title={t('sidebar.commands')} onClose={onClose} className="command-dialog">
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
@@ -140,6 +121,7 @@ export function CommandPalette({ onClose, onNewTab, onSettings, onToggleTheme }:
         <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)' }}>
           <input
             ref={inputRef}
+            onKeyDown={onKeyDown}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t('cmdPalette.placeholder')}
@@ -196,7 +178,7 @@ export function CommandPalette({ onClose, onNewTab, onSettings, onToggleTheme }:
           )}
         </div>
       </div>
-    </div>
+    </Modal>
   )
 }
 
@@ -205,7 +187,8 @@ const isMac = typeof window !== 'undefined' && navigator.platform?.includes('Mac
 function getRecentCommands(): string[] {
   try {
     const raw = localStorage.getItem(RECENT_KEY)
-    return raw ? JSON.parse(raw) : []
+    const ids: unknown = raw ? JSON.parse(raw) : []
+    return Array.isArray(ids) ? ids.filter(id => typeof id === 'string').slice(0, MAX_RECENT) : []
   } catch { return [] }
 }
 

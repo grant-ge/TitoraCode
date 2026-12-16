@@ -1,3 +1,4 @@
+import { useDismiss } from '../../components/useDismiss'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useTerminalStore } from '../../stores/terminal'
 import { useSettingsStore } from '../../stores/settings'
@@ -17,7 +18,8 @@ export interface SessionRecord {
   status: 'active' | 'closed' | 'exited'
 }
 
-export function Sidebar({ onSettings, onOpenProject, onSelectTerminal, onNewSession, onCommandPalette, onFileClick }: {
+export function Sidebar({ folded, onSettings, onOpenProject, onSelectTerminal, onNewSession, onCommandPalette, onFileClick }: {
+  folded: boolean
   onSettings?: () => void
   onSelectTerminal: (id: string) => void
   onOpenProject?: (cwd: string) => void
@@ -131,14 +133,18 @@ export function Sidebar({ onSettings, onOpenProject, onSelectTerminal, onNewSess
     fontWeight: 500 as const,
   })
 
-  if (sidebarCollapsed) {
+  const currentDir = tabs.find(tab => tab.id === activeTabId)?.cwd
+  if (sidebarCollapsed || folded) {
     return (
       <aside style={{
         width: 44, background: 'var(--bg-secondary)', borderRight: '1px solid var(--border)',
         display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0, padding: '10px 0',
       }}>
         <div
-          onClick={() => setSidebarCollapsed(false)}
+          onClick={() => {
+            if (folded) useSettingsStore.getState().setChatDrawerOpen(false)
+            setSidebarCollapsed(false)
+          }}
           onMouseEnter={() => setHoveredAction('expand')}
           onMouseLeave={() => setHoveredAction(null)}
           title={t('sidebar.expand')}
@@ -284,19 +290,19 @@ export function Sidebar({ onSettings, onOpenProject, onSelectTerminal, onNewSess
                     onMouseEnter={() => setHoveredDir('pin:' + dir)}
                     onMouseLeave={() => setHoveredDir(null)}
                     style={{
-                      display: 'flex', alignItems: 'center', gap: 4, padding: '6px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 13,
+                      display: 'flex', alignItems: 'center', gap: 4, padding: '4px 8px 4px 0', borderRadius: 6, cursor: 'pointer', fontSize: 13,
                       color: hoveredDir === 'pin:' + dir ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      background: hoveredDir === 'pin:' + dir ? 'var(--bg-hover)' : 'transparent',
+                      background: currentDir === dir ? 'var(--accent-subtle)' : hoveredDir === 'pin:' + dir ? 'var(--bg-hover)' : 'transparent',
                       transition: 'background 0.12s, color 0.12s',
                     }}
                   >
-                    <svg
-                      width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-                      onClick={(e) => { e.stopPropagation(); toggleDir('pin:' + dir) }}
-                      style={{ transform: isExpanded ? 'rotate(90deg)' : 'rotate(0deg)', transition: 'transform 0.12s', flexShrink: 0, opacity: 0.5 }}
-                    >
-                      <polyline points="9 18 15 12 9 6" />
-                    </svg>
+                    <button className="project-expand" aria-expanded={isExpanded}
+                      aria-label={t('sidebar.files') + ' · ' + name}
+                      onClick={e => { e.stopPropagation(); toggleDir('pin:' + dir) }}>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
+                    </button>
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="1.5" style={{ flexShrink: 0 }}>
                       <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />
                     </svg>
@@ -331,29 +337,29 @@ export function Sidebar({ onSettings, onOpenProject, onSelectTerminal, onNewSess
                 onContextMenu={(e) => { e.preventDefault(); setContextMenu({ cwd, x: e.clientX, y: e.clientY }) }}
                 onMouseEnter={() => setHoveredDir(cwd)}
                 onMouseLeave={() => setHoveredDir(null)}
-                onDoubleClick={() => handleRename(primarySession)}
+                aria-current={currentDir === cwd ? "page" : undefined}
                 style={{
-                  display: 'flex', alignItems: 'center', gap: 4, padding: '6px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 13,
+                  display: 'flex', alignItems: 'center', gap: 4, padding: '4px 8px 4px 0', borderRadius: 6, cursor: 'pointer', fontSize: 13,
                   color: hoveredDir === cwd ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  background: hoveredDir === cwd ? 'var(--bg-hover)' : 'transparent',
+                  background: currentDir === cwd ? 'var(--accent-subtle)' : hoveredDir === cwd ? 'var(--bg-hover)' : 'transparent',
                   transition: 'background 0.12s, color 0.12s',
                 }}
               >
-                <svg
-                  width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-                  onClick={(e) => { e.stopPropagation(); toggleDir(cwd) }}
-                  style={{ transform: isExpanded ? 'rotate(90deg)' : 'rotate(0deg)', transition: 'transform 0.12s', flexShrink: 0, opacity: 0.5 }}
-                >
-                  <polyline points="9 18 15 12 9 6" />
-                </svg>
+                <button className="project-expand" aria-expanded={isExpanded}
+                  aria-label={t('sidebar.files') + ' · ' + displayName}
+                  onClick={e => { e.stopPropagation(); toggleDir(cwd) }}>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <polyline points="9 18 15 12 9 6" />
+                  </svg>
+                </button>
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ flexShrink: 0 }}>
                   <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />
                 </svg>
                 {editingId === primarySession.id ? (
-                  <input ref={editRef} value={editValue} onChange={(e) => setEditValue(e.target.value)}
+                  <input data-inline-rename ref={editRef} value={editValue} onChange={(e) => setEditValue(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setEditingId(null) }}
                     onBlur={commitRename} onClick={(e) => e.stopPropagation()}
-                    style={{ flex: 1, background: 'var(--bg-tertiary)', border: '1px solid var(--accent)', borderRadius: 3, padding: '1px 4px', fontSize: 13, color: 'var(--text-primary)', outline: 'none' }}
+                    style={{ flex: 1, minWidth: 0, background: 'var(--bg-tertiary)', border: '1px solid var(--accent)', borderRadius: 3, padding: '1px 4px', fontSize: 13, color: 'var(--text-primary)', outline: 'none' }}
                   />
                 ) : (
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
@@ -405,6 +411,11 @@ export function Sidebar({ onSettings, onOpenProject, onSelectTerminal, onNewSess
           isPinned={pinnedProjects.includes(contextMenu.cwd)}
           onPin={() => { pinProject(contextMenu.cwd); setContextMenu(null) }}
           onUnpin={() => { unpinProject(contextMenu.cwd); setContextMenu(null) }}
+          onRename={projectGroups[contextMenu.cwd] ? () => {
+            const sessions = projectGroups[contextMenu.cwd]
+            handleRename(sessions.find(s => s.status === 'active') || sessions[0])
+            setContextMenu(null)
+          } : undefined}
           onReveal={() => { window.api.shell.openPath(contextMenu.cwd); setContextMenu(null) }}
           onDismiss={() => setContextMenu(null)}
         />
@@ -413,11 +424,13 @@ export function Sidebar({ onSettings, onOpenProject, onSelectTerminal, onNewSess
   )
 }
 
-function ProjectContextMenu({ x, y, isPinned, onPin, onUnpin, onReveal, onDismiss }: {
+function ProjectContextMenu({ x, y, isPinned, onPin, onUnpin, onRename, onReveal, onDismiss }: {
   x: number; y: number; isPinned: boolean
+  onRename?: () => void
   onPin: () => void; onUnpin: () => void; onReveal: () => void; onDismiss: () => void
 }) {
-  const [hovered, setHovered] = useState<string | null>(null)
+  const { t } = useI18n()
+  useDismiss('menu', true, onDismiss)
   const isMac = window.api.platform === 'darwin'
 
   useEffect(() => {
@@ -427,39 +440,11 @@ function ProjectContextMenu({ x, y, isPinned, onPin, onUnpin, onReveal, onDismis
   }, [onDismiss])
 
   return (
-    <div
-      style={{
-        position: 'fixed', left: x, top: y, zIndex: 9999,
-        background: 'var(--bg-secondary)', border: '1px solid var(--border)',
-        borderRadius: 6, padding: '4px 0', minWidth: 160,
-        boxShadow: '0 4px 16px rgba(0,0,0,0.4)', fontSize: 13
-      }}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <div
-        onClick={onReveal}
-        onMouseEnter={() => setHovered('reveal')}
-        onMouseLeave={() => setHovered(null)}
-        style={{
-          padding: '6px 16px', cursor: 'pointer',
-          color: 'var(--text-primary)',
-          background: hovered === 'reveal' ? 'var(--bg-hover)' : 'transparent',
-        }}
-      >
-        {isMac ? 'Reveal in Finder' : 'Open in Explorer'}
-      </div>
-      <div
-        onClick={isPinned ? onUnpin : onPin}
-        onMouseEnter={() => setHovered('pin')}
-        onMouseLeave={() => setHovered(null)}
-        style={{
-          padding: '6px 16px', cursor: 'pointer',
-          color: 'var(--text-primary)',
-          background: hovered === 'pin' ? 'var(--bg-hover)' : 'transparent',
-        }}
-      >
-        {isPinned ? 'Unpin' : 'Pin'}
-      </div>
+    <div className="project-menu" style={{ left: Math.min(x, window.innerWidth - 208), top: Math.min(y, window.innerHeight - 120) }}
+      onClick={e => e.stopPropagation()}>
+      <button onClick={onReveal}>{t(isMac ? 'sidebar.finder' : 'sidebar.explorer')}</button>
+      {onRename && <button onClick={onRename}>{t('sidebar.rename')}</button>}
+      <button onClick={isPinned ? onUnpin : onPin}>{t(isPinned ? 'sidebar.unpin' : 'sidebar.pin')}</button>
     </div>
   )
 }

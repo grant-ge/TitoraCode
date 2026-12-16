@@ -4,7 +4,6 @@ export type GroupKey = 'today' | 'yesterday' | 'last7' | 'older'
 
 export interface ChatGroup {
   key: GroupKey
-  label: string          // intentionally not i18n yet — wire to useI18n in a later pass
   chats: ChatMeta[]
 }
 
@@ -35,18 +34,11 @@ export function groupChats(chats: ChatMeta[], now: number = Date.now()): ChatGro
     else buckets.older.push(c)
   }
 
-  const order: Array<{ key: GroupKey; label: string }> = [
-    { key: 'today', label: 'Today' },
-    { key: 'yesterday', label: 'Yesterday' },
-    { key: 'last7', label: 'Last 7 days' },
-    { key: 'older', label: 'Older' },
-  ]
-
+  const order: GroupKey[] = ['today', 'yesterday', 'last7', 'older']
   return order
-    .filter(({ key }) => buckets[key].length > 0)
-    .map(({ key, label }) => ({
+    .filter(key => buckets[key].length > 0)
+    .map(key => ({
       key,
-      label,
       chats: buckets[key].sort((a, b) => b.updatedAt - a.updatedAt),
     }))
 }

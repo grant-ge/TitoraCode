@@ -1,3 +1,5 @@
+import { ConfirmDialog } from '../../components/Modal'
+import { useDismiss } from '../../components/useDismiss'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -68,6 +70,10 @@ function formatSize(bytes: number): string {
 }
 
 export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
+  const [deleting, setDeleting] = useState<SessionMeta>()
+  const [deleteFailed, setDeleteFailed] = useState(false)
+  const [pending, setPending] = useState(false)
+  const deletingRef = useRef(false)
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
@@ -88,12 +94,7 @@ export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
     window.api.session.list().then(setSessions)
   }, [])
 
-  // Escape to close
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [onClose])
+  useDismiss('history', true, onClose)
 
   // Initialize readonly terminal
   useEffect(() => {
@@ -219,12 +220,23 @@ export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
     return () => { current = false; if (debounceRef.current) clearTimeout(debounceRef.current) }
   }, [searchQuery])
 
-  const handleDelete = useCallback(async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation()
-    await window.api.session.delete(id)
-    setSessions(prev => prev.filter(s => s.id !== id))
-    if (selectedId === id) { setSelectedId(null); termRef.current?.clear() }
-  }, [selectedId])
+  const handleDelete = async () => {
+    if (!deleting || deletingRef.current) return
+    deletingRef.current = true
+    setPending(true)
+    setDeleteFailed(false)
+    try {
+      await window.api.session.delete(deleting.id)
+      setSessions(prev => prev.filter(s => s.id !== deleting.id))
+      if (selectedId === deleting.id) { setSelectedId(null); termRef.current?.clear() }
+      setDeleting(undefined)
+    } catch {
+      setDeleteFailed(true)
+    } finally {
+      deletingRef.current = false
+      setPending(false)
+    }
+  }
 
   const handleCopyAll = useCallback(() => {
     if (!termRef.current) return
@@ -241,14 +253,17 @@ export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
   const selectedSession = sessions.find(s => s.id === selectedId)
 
   return (
-    <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+    <div className="history-layout" data-detail={!!selectedSession}>
+      {deleting && <ConfirmDialog title={t('history.remove')} pending={pending}
+        onClose={() => setDeleting(undefined)} confirm={t('profiles.delete')} onConfirm={() => void handleDelete()}>
+        <strong>{deleting.title} · {new Date(deleting.createdAt).toLocaleString()}</strong>
+        <p>{deleting.cwd}</p>
+        <p>{t('history.removeHint')}</p>
+        {deleteFailed && <p className="node-error" role="alert">{t('history.removeFailed')}</p>}
+      </ConfirmDialog>}
       {/* Left: session list */}
-      <div style={{
-        width: 260, background: 'var(--bg-secondary)', borderRight: '1px solid var(--border)',
-        display: 'flex', flexDirection: 'column', flexShrink: 0,
-      }}>
-        {/* Header */}
-        <div
+      <div className="history-list">
+        <button
           onClick={onClose}
           style={{
             display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px',
@@ -261,7 +276,7 @@ export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
           <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
             {t('history.title')}
           </span>
-        </div>
+        </button>
 
         {/* Search with icon */}
         <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)' }}>
@@ -308,11 +323,18 @@ export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
                   <div
                     key={s.id}
                     data-session-id={s.id}
+                    tabIndex={0}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' && event.target === event.currentTarget) {
+                        event.preventDefault()
+                        setSelectedId(s.id)
+                      }
+                    }}
                     onClick={() => setSelectedId(s.id)}
                     onMouseEnter={() => setHovered(s.id)}
                     onMouseLeave={() => setHovered(null)}
                     style={{
-                      position: 'relative', padding: '8px 12px 8px 16px', cursor: 'pointer',
+                      position: 'relative', padding: '8px 38px 8px 16px', cursor: 'pointer',
                       background: isSelected ? 'var(--accent-subtle)' : isHovered ? 'var(--bg-hover)' : 'transparent',
                       borderLeft: isSelected ? '2px solid var(--accent)' : '2px solid transparent',
                       transition: 'background 0.1s',
@@ -339,16 +361,12 @@ export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
                         </span>
                       )}
                     </div>
-                    {(isHovered || isSelected) && (
-                      <span
-                        onClick={(e) => handleDelete(s.id, e)}
-                        style={{
-                          position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)',
-                          cursor: 'pointer', color: 'var(--text-muted)', fontSize: 14, padding: '2px 4px',
-                          borderRadius: 4, lineHeight: 1,
-                        }}
-                      >×</span>
-                    )}
+                    <button className="history-remove" title={t('history.remove')} aria-label={t('history.remove') + ' · ' + s.title}
+                      onClick={event => { event.stopPropagation(); setDeleteFailed(false); setDeleting(s) }}>
+                      <svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" fill="none" strokeWidth="1.5">
+                        <path d="M3 5h14M7 5V2h6v3M5 5l1 13h8l1-13M8.5 8v7m3-7v7" />
+                      </svg>
+                    </button>
                   </div>
                 )
               })}
@@ -358,14 +376,15 @@ export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
       </div>
 
       {/* Right: session content */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div className="history-detail">
         {selectedSession ? (
           <>
             <div style={{
-              padding: '10px 16px', borderBottom: '1px solid var(--border)',
+              padding: '10px 12px', flexWrap: 'wrap', borderBottom: '1px solid var(--border)',
               display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0,
               background: 'var(--bg-secondary)',
             }}>
+              <button className="history-back" onClick={() => setSelectedId(null)}>{t('history.back')}</button>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {selectedSession.title}
@@ -374,22 +393,8 @@ export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
                   {selectedSession.cwd}
                 </div>
               </div>
-              <button
-                onClick={handleCopyAll}
-                style={{
-                  padding: '5px 10px', fontSize: 12, borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap',
-                  background: 'var(--bg-tertiary)', color: 'var(--text-primary)', border: '1px solid var(--border)',
-                }}
-              >
-                {t('history.copyAll')}
-              </button>
-              <button
-                onClick={() => onOpenProject(selectedSession.cwd)}
-                style={{
-                  padding: '5px 10px', fontSize: 12, fontWeight: 600, borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap',
-                  background: 'var(--accent)', color: '#fff', border: 'none',
-                }}
-              >
+              <button className="settings-action" onClick={handleCopyAll}>{t('history.copyAll')}</button>
+              <button className="settings-action primary" onClick={() => onOpenProject(selectedSession.cwd)}>
                 {t('history.openInTerminal')}
               </button>
             </div>

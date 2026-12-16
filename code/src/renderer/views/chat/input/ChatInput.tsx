@@ -1,3 +1,5 @@
+import { useI18n } from '../../../i18n'
+import { useChatDrafts, editDraft, submitDraft } from '../../../stores/chatDrafts'
 import { useRef, useState, useEffect } from 'react'
 import { useChatStore } from '../../../stores/chat'
 
@@ -9,7 +11,10 @@ export function ChatInput({ chatId }: Props) {
   const send = useChatStore((s) => s.send)
   const cancel = useChatStore((s) => s.cancel)
   const streaming = useChatStore((s) => !!s.inflight[chatId]?.streaming)
-  const [value, setValue] = useState('')
+  const { t } = useI18n()
+  const value = useChatDrafts(s => s.get(chatId)?.text ?? '')
+  const [failure, setFailure] = useState<'chat.sendFailed' | 'chat.limit'>()
+  const pending = useRef(false)
   const taRef = useRef<HTMLTextAreaElement | null>(null)
 
   // Auto-grow
@@ -21,17 +26,15 @@ export function ChatInput({ chatId }: Props) {
   }, [value])
 
   const submit = async () => {
-    const text = value.trim()
-    if (!text || streaming) return
-    setValue('')
+    if (!value.trim() || streaming || pending.current) return
+    pending.current = true
+    setFailure(undefined)
     try {
-      await send(chatId, text)
-    } catch (err) {
-      // surface back to the input so the user sees a clear failure
-      const msg = String((err as Error)?.message ?? err)
-      console.warn('[chat] send failed:', msg)
-      alert(`Send failed: ${msg}`)
-      setValue(text)  // restore draft
+      await submitDraft(chatId, send)
+    } catch {
+      setFailure('chat.sendFailed')
+    } finally {
+      pending.current = false
     }
   }
 
@@ -50,6 +53,7 @@ export function ChatInput({ chatId }: Props) {
       padding: '12px 24px 16px',
       background: 'var(--bg-primary)',
     }}>
+      {failure && <p role="alert" className="node-error">{t(failure)}</p>}
       <div style={{
         maxWidth: 780,
         margin: '0 auto',
@@ -63,14 +67,17 @@ export function ChatInput({ chatId }: Props) {
       }}>
         <textarea
           ref={taRef}
+          autoFocus
+          aria-label={t('chat.message')}
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={e => setFailure(editDraft(chatId, e.target.value) ? undefined : 'chat.limit')}
           onKeyDown={onKeyDown}
-          placeholder={streaming ? 'Streaming response…' : 'Message…'}
+          placeholder={streaming ? t('chat.streaming') : t('chat.message')}
           disabled={streaming}
           rows={1}
           style={{
             flex: 1,
+            minWidth: 0,
             resize: 'none',
             border: 'none',
             outline: 'none',
@@ -86,7 +93,7 @@ export function ChatInput({ chatId }: Props) {
         {streaming ? (
           <button
             onClick={() => cancel(chatId)}
-            title="Cancel"
+            data-testid="chat-cancel" title={t('network.cancel')}
             style={buttonStyle('var(--error)')}
           >
             ⏹
@@ -95,7 +102,7 @@ export function ChatInput({ chatId }: Props) {
           <button
             onClick={submit}
             disabled={!value.trim()}
-            title="Send (Enter)"
+            data-testid="chat-send" title={t('chat.send')}
             style={buttonStyle(value.trim() ? 'var(--accent)' : 'var(--bg-tertiary)')}
           >
             ↑

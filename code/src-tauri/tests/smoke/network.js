@@ -9,7 +9,7 @@ window.checkNetwork = async waitFor => {
     assert(result.success, label + ' ' + result.error)
   }
   assert(window.api.mihomo, 'Missing Mihomo bundle')
-  document.querySelector('[title="Settings"]').click()
+  document.querySelector('[data-testid="open-settings"]').click()
   await waitFor(() => document.querySelector('.mihomo-settings .subscription-entry input'), 'network settings')
   document.querySelector('.settings-close').click()
   const saved = window.testProjects && sessionStorage.getItem('projects') && await network.profile()
@@ -109,7 +109,7 @@ window.checkNetwork = async waitFor => {
   await waitFor(() => selected(choice(0).nodes), 'restore initial exit')
   assert(!document.querySelector('.node-kept'), 'old error cleared')
   click('network-indicator')
-  document.querySelector('[title="Settings"]').click()
+  document.querySelector('[data-testid="open-settings"]').click()
   await waitFor(() => document.querySelector('.mihomo-settings .node-row'), 'load saved picker')
   const draftSearch = document.querySelector('.mihomo-settings input[type=search]')
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(draftSearch, choice(1).nodes)
@@ -147,10 +147,12 @@ window.checkNetwork = async waitFor => {
   await waitFor(() => document.querySelectorAll('.node-row').length === 1 && field('profile-save').disabled, 'missing node blocks update')
   assert(!document.querySelector('.node-row[aria-pressed=true]'), 'no silent replacement')
   refresh().click()
-  await waitFor(() => document.querySelector('.network-footer .network-status').textContent.includes('subscription') &&
-    !field('profile-name').matches(':disabled') && !field('profile-editor').disabled, 'failed update')
+  await waitFor(() => document.querySelector('.network-feedback')?.textContent.includes('subscription') && !field('profile-editor').disabled, 'failed update')
   assert((await network.profile(alt.key.id)).choice.nodes === choice(1).nodes, 'previous snapshot intact')
   document.querySelector('.settings-close').click()
+  await waitFor(() => field('confirm-action'), 'confirm discard on close')
+  click('confirm-action')
+  await waitFor(() => !document.querySelector('.settings-panel'), 'closed settings')
   click('network-indicator')
   const switchTo = async (entry, expected) => {
     await waitFor(() => field('profile-switch')?.options.length === 2 && !field('profile-switch').disabled, 'profile menu ready')

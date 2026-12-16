@@ -7,12 +7,17 @@ const empty = (): NetworkProfile => ({ name: '', proxyUrl: '', tunnelUrl: '', re
 type Action = 'save' | 'enable' | 'stop' | 'remove'
 type Confirmation = { type: Action } | { type: 'discard'; target: string }
 
-export function useProfileEditor() {
+export function useProfileEditor(enabled: boolean) {
   const { t } = useI18n()
   const environment = useNetworkStore(s => s.environment)
   const [list, setList] = useState<ProfileList>({ items: [], selected: null })
   const [draft, setDraft] = useState<NetworkProfile>()
-  const [dirty, setDirty] = useState(false)
+  const [original, setOriginal] = useState<NetworkProfile>()
+  const dirty = !!draft && !!original && (draft.name !== original.name ||
+    draft.proxyUrl !== original.proxyUrl || draft.tunnelUrl !== original.tunnelUrl ||
+    draft.exitIp !== original.exitIp || draft.region !== original.region ||
+    draft.choice?.id !== original.choice?.id || draft.choice?.nodes !== original.choice?.nodes ||
+    draft.choice?.relay !== original.choice?.relay)
   const [feedback, setFeedback] = useState('')
   const [working, setWorking] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -40,8 +45,9 @@ export function useProfileEditor() {
       const profile = target ? await window.api.network.profile(target) : null
       if (sequence.current !== request) return
       setList(profiles)
-      setDraft(profile ?? empty())
-      setDirty(false)
+      const initial = profile ?? empty()
+      setOriginal(initial)
+      setDraft(initial)
       setFeedback(message)
     } catch (error) {
       if (sequence.current === request) setFeedback(error instanceof Error ? error.message : t('nodes.storage'))
@@ -51,13 +57,14 @@ export function useProfileEditor() {
   }
 
   useEffect(() => {
+    if (!enabled) return
     void open()
     return () => {
       sequence.current++
       if (job.current) void window.api.nodes.cancel(job.current)
       job.current = null
     }
-  }, [])
+  }, [enabled])
 
   const select = (target: string) => {
     if (blocked) return
@@ -68,7 +75,6 @@ export function useProfileEditor() {
   const update = (patch: Partial<NetworkProfile>) => {
     setConfirmation(undefined)
     setFeedback('')
-    setDirty(true)
     setDraft(current => current && { ...current, ...patch })
   }
   let subscription = true
@@ -130,6 +136,7 @@ export function useProfileEditor() {
       else if (action === 'remove') await open(undefined, t('profiles.deleted'))
       else if (action !== 'stop') await open(result.key?.id, action === 'save'
         ? t(connected ? 'profiles.savedInactive' : 'network.saved') : '')
+      return result.success
     } catch {
       if (request === sequence.current) setFeedback(t('network.error'))
     } finally {
@@ -143,8 +150,8 @@ export function useProfileEditor() {
     else void apply(confirmation.type, true)
   }
   return {
-    environment, draft, list, connected, active, busy, locked, blocked, loading, measuring, working,
-    setMeasuring, feedback, setFeedback, confirmation, confirm, cancel: () => setConfirmation(undefined),
+    dirty, environment, draft, list, connected, active, busy, locked, blocked, loading, measuring, working,
+    setMeasuring, feedback, confirmation, confirm, cancel: () => setConfirmation(undefined),
     open, select, update, needsImport, ready, refresh, apply,
   }
 }

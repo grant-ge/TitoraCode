@@ -66,6 +66,6 @@ export function AppUpdates() {
         {t('release.open')}
       </button>
     </div>)}
-    <p className="release-help">{t(snapshot?.channel === 'stable' ? 'release.stableHelp' : 'release.previewHelp')}</p>
+    {!!local?.length && <p className="release-help">{t(snapshot?.channel === 'stable' ? 'release.stableHelp' : 'release.previewHelp')}</p>}
   </section>
 }

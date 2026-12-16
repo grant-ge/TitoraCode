@@ -1,13 +1,13 @@
 # TitoraCode 的 Tauri 桌面版
 
-## macOS 正式版 1.4.17
+## macOS 正式版 1.4.18
 
-面向 Apple Silicon Mac 的正式版使用 `com.titora.code`，拖入「应用程序」即可安装。应用内含 Mihomo，支持应用代理，不安装系统服务。配套 TUN 安装包由独立脚本构建，不随此次 DMG 分发。旧版工作区和订阅不自动迁移。
+面向 Apple Silicon Mac 的正式版使用 `com.titora.code`，拖入「应用程序」即可安装。应用内含 Mihomo，支持应用代理，不安装系统服务。配套 TUN 安装包由独立脚本构建，不随此次 DMG 分发。Electron 版和 Tauri 预览版的工作区和订阅不自动迁移。
 
 - 在 `code/` 配置 `APPLE_SIGNING_IDENTITY` 后执行 `npm run tauri:release -- --prepare-stable`。打包脚本检查版本、应用标识、测试结果和资源，使用 Developer ID Application 签署内核、应用和 DMG。另行向 Apple 提交 DMG 公证，装订票据后执行 `npm run tauri:release -- --verify-stable "$image"`。发布以装订后的 SHA-256 为准。
 - 应用内更新从 GitHub 最近 20 条 Release 中筛选 `macos-v<版本号>` 正式标签，校验资产名 `TitoraCode-stable-<版本号>-arm64.dmg`、大小、摘要、Developer ID 签名和系统策略。列表超出范围的旧版本可从 GitHub 手动查找。预览版仍使用独立的 `tauri-preview` 通道。
 
-## 本地预览版（P26）
+## 本地预览版
 
 预览版使用独立应用标识 `com.titora.code.preview`。打开项目后可以新建多个本地 Shell，输入 `claude` 或 `codex` 启动本机 CLI。临时关闭 macOS 窗口时任务继续运行，点击 Dock 图标可恢复窗口。关闭终端标签会结束对应 Shell，退出应用会结束受管 Shell。
 
@@ -24,9 +24,33 @@
 | `npm run dist` | 校验版本、类型、单元测试、签名及资源后生成本地 DMG |
 | `npm run tauri:release -- --check` | 执行打包前检查 |
 | `npm run tauri:setup:webkit` | 安装项目专用 WebKit，双引擎检查还需本机 Chrome |
+| `npm run tauri:test:ui` | 使用本地模拟数据在 WebKit 和 Chrome 验证工作区界面和交互，不连接真实订阅 |
 | `npm run test:e2e` | 关闭再打开窗口、WebContent 崩溃和原 Shell 恢复，需要可见桌面 |
 | `npm run tauri:smoke:network` | 完整工作台回归，需要可见 macOS 桌面、两套 CLI，仓库位于用户主目录内 |
 | `TITORA_NETWORK_ONLY=1 npm run tauri:smoke:network` | 只运行隔离网络回归，使用本地订阅、代理和登录模拟服务 |
+
+## 工作区交互和网络设置（1.4.18）
+
+本轮改动来自 [1.4.17 产品体验审查](reviews/1.4.17-ux.zh-CN.html)。下载 HTML 后可离线查看改版前的截图、复现步骤与设计建议。以下截图使用模拟项目和订阅。
+
+### 当前连接和待应用节点
+
+设置中的「优选节点」只修改草稿，选回原节点后，若无其他修改，「应用更改」会再次禁用。配置重命名、重新加载和删除集中在「管理」中。正在使用的配置需先断开才能删除或单独保存。状态栏适合直接切换线路，内置浏览器已打开时会先确认。
+
+![已连接东京，待应用新加坡](reviews/network-layout.png)
+
+### 窗口与输入
+
+- 当窗口宽度小于 1040 像素时，打开 Chat 会暂时收起项目栏。状态栏横跨工作区。历史视图的可用宽度不足 640 像素时，列表与详情分开显示，通过「返回列表」切换。
+- 新建对话可以直接选择 Claude 或 Codex。草稿按对话保存在内存中，最多 32 份，每份最多 131072 个 UTF-16 代码单元。达到上限时提示用户，保留已有内容。发送请求失败时保留原文，新编辑的内容不会被较早的发送结果清空。
+- 原生对话框管理焦点，快捷键优先交给最上层界面。命令面板仅在由 Claude 启动的活动终端中提供 Claude 指令，插入后由用户按回车执行。删除历史记录前显示项目、路径和时间，删除失败时可重试。
+- 外观和语言使用原生单选控件，支持方向键切换。调整字号时实时显示终端示例。文件预览显示复制路径的实际结果。
+
+![窄窗口中同时使用终端与 Chat](reviews/workspace-compact.png)
+
+### 验证范围
+
+WebKit 和 Chrome 在 1180×780 中文浅色、720×480 英文深色两种场景下验证了网络设置的控件高度和行内对齐。两种尺寸下，测速后均能完整显示四行节点。自动化覆盖草稿保留、历史删除确认、窄窗口返回列表、弹窗键盘事件及后台终端写入检查。macOS 原生回归另行覆盖本地 Mihomo、Chat、终端回放、窗口恢复和 WebContent 异常退出。未使用真实订阅，未做 Windows 桌面实机验证。
 
 ## P26 多订阅和状态栏切换（1.4.17）
 

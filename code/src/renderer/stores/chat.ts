@@ -1,3 +1,4 @@
+import { editDraft } from './chatDrafts'
 import { create } from 'zustand'
 import { getT } from '../i18n'
 import type { ChatMeta, ChatEvent, ChatEndPayload } from '../../shared/chat'
@@ -239,6 +240,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   delete: async (id) => {
     await window.api.chat.delete(id)
+    editDraft(id, '')
     recent.delete(id)
     set((s) => {
       const { [id]: _removedMessages, ...restMessages } = s.messages

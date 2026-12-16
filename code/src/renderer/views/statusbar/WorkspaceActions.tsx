@@ -7,7 +7,7 @@ import type { Engine } from '../../../shared/terminal'
 type Info = Awaited<ReturnType<typeof window.api.cli.getInfo>>
 const engines: Engine[] = ['claude', 'codex']
 const style = {
-  fontSize: 11, border: 'none', padding: '2px 5px', whiteSpace: 'nowrap',
+  fontSize: 12, border: 'none', padding: '2px 5px', whiteSpace: 'nowrap',
   color: 'var(--text-secondary)', cursor: 'pointer', background: 'transparent',
 } as const
 
@@ -36,7 +36,7 @@ export function WorkspaceActions({ onLaunch, onHistory }: {
       const tool = tools[engine]
       const name = engine === 'claude' ? 'Claude Code' : 'Codex'
       return <button key={engine} style={style} disabled={busy} data-testid={'launch-' + engine}
-        title={tool?.installed ? [tool.version, tool.path].filter(Boolean).join(' · ') : t('cli.launch')}
+        title={tool?.installed ? [tool.version, tool.path].filter(Boolean).join(' · ') : t(tool && window.api.cliVersions ? 'cli.install' : 'cli.launch')}
         onMouseEnter={() => {
           if (tool?.version || probing.current.has(engine)) return
           probing.current.add(engine)
@@ -49,7 +49,7 @@ export function WorkspaceActions({ onLaunch, onHistory }: {
           try { await onLaunch(engine) } finally { setBusy(false) }
         }}>
         <span style={{ color: 'var(--accent)' }}>› </span>{name}
-        {tool && !tool.installed && ' · ' + t('cli.missing')}
+        {tool && !tool.installed && ' · ' + t(window.api.cliVersions ? 'cli.install' : 'cli.missing')}
       </button>
     })}
     {window.api.login && <CliLogin login={window.api.login} onLaunch={onLaunch} />}

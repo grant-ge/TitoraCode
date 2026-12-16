@@ -1,10 +1,10 @@
 .mihomo-settings .network-fields {
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  padding-block: 15px;
+  padding-block: 12px;
 }
 .mihomo-settings fieldset { min-width: 0; min-height: 0; border: 0; }
-.node-caption { font-size: 12px; font-weight: 600; margin-bottom: 7px; color: var(--text-secondary); }
+.node-caption { display: block; font-size: 12px; line-height: 18px; font-weight: 600; margin-bottom: 6px; color: var(--text-secondary); }
 .subscription-entry, .node-tools, .node-tabs, .node-head, .node-exit {
   display: flex;
   align-items: center;
@@ -12,7 +12,7 @@
 }
 .subscription-entry input { min-width: 0; flex: 1; }
 .subscription-entry button, .node-tools button { white-space: nowrap; flex-shrink: 0; }
-.node-tools .settings-action { font-size: 12px; min-height: 30px; padding: 5px 11px; }
+.node-tools .settings-action { padding-inline: 10px; }
 .device-tunnel { display: grid; gap: 6px; }
 .device-tunnel .node-tools:empty { display: none; }
 .device-tunnel .node-tools { justify-content: flex-end; }
@@ -45,7 +45,7 @@
   flex: 1;
   min-width: 0;
   gap: 7px;
-  height: 30px;
+  height: var(--control-height);
   padding: 0 9px;
   color: var(--text-secondary);
   border-radius: 6px;
@@ -53,11 +53,11 @@
   border: 1px solid var(--border);
 }
 .node-tools label:focus-within { border-color: var(--accent); }
-.node-tools input { min-width: 0; flex: 1; border: 0; outline: none; background: transparent; font-size: 12px; color: var(--text-primary); }
+.node-tools input { min-width: 0; flex: 1; border: 0; outline: none; background: transparent; font-size: var(--control-font); color: var(--text-primary); }
 .node-list {
   overflow-y: auto;
   overscroll-behavior: contain;
-  max-height: 146px;
+  max-height: 138px;
   border: 1px solid var(--border);
   border-radius: 7px;
 }
@@ -88,8 +88,8 @@
 .node-advanced summary { cursor: pointer; line-height: 18px; width: fit-content; }
 .node-advanced fieldset { display: grid; gap: 10px; margin-top: 10px; }
 .node-popover {
-  --button-fill: #e1b96e;
-  --button-ink: #292a2e;
+  --control-height: 30px;
+  --control-font: 12px;
   position: fixed;
   z-index: 1000;
   font-size: 12px;
@@ -104,10 +104,10 @@
   padding: 14px;
   box-shadow: 0 12px 36px #0004;
 }
-[data-theme="light"] .node-popover { --button-fill: #765b32; --button-ink: #fff; }
+.node-popover:has(> .node-menu) { width: min(384px, calc(100vw - 16px)); }
 .node-menu { display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; }
 .node-menu p:not(.node-error), .node-exit { line-height: 1.5; color: var(--text-secondary); }
-.node-menu .node-list { max-height: min(212px, 34vh); }
+.node-menu .node-list { max-height: min(206px, 31vh); }
 .node-menu .network-status { color: var(--text-primary); font-size: 13px; }
 .node-head, .node-exit { justify-content: space-between; overflow-wrap: anywhere; }
 .node-head button, .node-exit button { color: var(--button-fill); font-size: 12px; cursor: pointer; flex: none; }
@@ -115,7 +115,7 @@
 .node-saved { overflow-wrap: anywhere; font-weight: 600; }
 .node-menu button:focus-visible, .settings-panel .node-row:focus-visible { outline: 2px solid var(--button-fill); outline-offset: -2px; }
 
-.node-picker .node-tools { gap: 6px; }
+.node-menu .node-tools { gap: 6px; }
 .node-picker .node-tools .settings-action { padding-inline: 8px; }
 .node-summary, .node-summary label { display: flex; align-items: center; gap: 5px; }
 .node-summary, .node-progress {
@@ -125,16 +125,32 @@
 }
 .node-summary { justify-content: space-between; flex-wrap: wrap; }
 .node-summary label { cursor: pointer; }
+.mihomo-settings .node-picker:has(.node-summary) {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.mihomo-settings .node-picker:has(.node-summary) .node-tabs strong { display: none; }
+.mihomo-settings .node-picker > :not(.node-tabs, .node-summary) { grid-column: 1 / -1; }
+.mihomo-settings .node-summary { grid-area: 1 / 2; justify-content: end; column-gap: 10px; }
+
 .node-summary input { accent-color: var(--button-fill); }
 .node-menu .node-best, .node-picker .node-best { font-size: 12px; color: var(--success-text); }
 .node-kept { display: block; margin-top: 4px; color: var(--text-secondary); }
 
-.profile-tools { display: flex; align-items: center; gap: 6px; }
-.profile-tools .settings-select { flex: 1; min-width: 0; font-size: 12px; }
-.profile-tools .settings-action { padding-inline: 9px; white-space: nowrap; font-size: 12px; }
+.profile-tools { display: flex; align-items: center; gap: 8px; }
+.profile-tools :is(.settings-select, .settings-input) { flex: 1; }
 .profile-tools .profile-delete:enabled { color: var(--error-text); }
-.node-menu .settings-select { min-width: 0; font-size: 12px; }
+
 @media (max-width: 590px) {
   .profile-tools { flex-wrap: wrap; }
   .profile-tools .settings-select { flex-basis: 100%; }
+}
+
+@media (max-height: 550px) {
+  .settings-panel { height: calc(100vh - 16px); }
+  .settings-heading, .network-footer { padding-block: 8px; }
+  .mihomo-settings .network-fields { gap: 8px; padding-block: 8px; }
+  .node-caption { margin-bottom: 4px; }
+  .node-picker { gap: 6px; }
+  .mihomo-settings .node-row { height: 31px; }
+  .mihomo-settings .node-list { max-height: 126px; }
 }

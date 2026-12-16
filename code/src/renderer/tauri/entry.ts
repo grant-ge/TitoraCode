@@ -1,3 +1,4 @@
+import { reservesShortcut } from '../components/useDismiss'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { deviceTunnel, networkBridge } from './network'
 import { chat } from './chat'
@@ -25,6 +26,11 @@ function isDirectory(path: string) {
 function keyboard(handler: (key: string) => boolean) {
   const listener = (e: KeyboardEvent) => {
     if (e.isComposing || e.altKey || e.shiftKey || !(host.platform === 'darwin' ? e.metaKey : e.ctrlKey)) return
+    if (e.repeat && e.key.toLowerCase() === 'w') {
+      e.preventDefault()
+      return
+    }
+    if (e.defaultPrevented || reservesShortcut(e.key.toLowerCase())) return
     if (handler(e.key.toLowerCase())) {
       e.preventDefault()
       e.stopPropagation()

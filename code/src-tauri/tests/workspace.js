@@ -43,7 +43,7 @@
     const screen = () => document.querySelector('.xterm-rows')?.textContent || ''
     const id = sessionStorage.getItem('test-pty')
     if (!id) {
-      document.querySelector('[title="Settings"]').click()
+      document.querySelector('[data-testid="open-settings"]').click()
       await waitFor(() => document.querySelector('.settings-close'), 'settings')
       document.querySelector('.settings-close').click()
       const folder = await fs.directoryPage('test', window.testProject)

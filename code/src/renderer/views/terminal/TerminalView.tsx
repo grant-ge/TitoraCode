@@ -1,3 +1,4 @@
+import { useDismiss } from '../../components/useDismiss'
 import { memo, useEffect, useRef, useState, useCallback } from 'react'
 import { useI18n } from '../../i18n'
 import { terminalOutput } from './output'
@@ -380,15 +381,7 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
     termRef.current?.focus()
   }, [])
 
-  // Global Escape to close search
-  useEffect(() => {
-    if (!showSearch || !isActive) return
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeSearch()
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [showSearch, isActive, closeSearch])
+  useDismiss('search', showSearch && isActive, closeSearch)
 
   // Auto-focus search input
   useEffect(() => {

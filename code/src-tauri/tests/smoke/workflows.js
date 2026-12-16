@@ -22,16 +22,16 @@ window.checkWorkflows = async (waitFor) => {
   await session.delete(hit.id)
   if (await session.page(hit.id, 0)) throw Error('Deleted session retained')
 
-  await click('[title^="Chat ("]')
-  await click('[title="New chat"]')
+  await click('[data-testid="toggle-chat"]')
+  await click('[data-testid="new-chat"]')
   await click('[data-testid="create-claude"]')
   await waitFor(() => one('textarea[placeholder="Message…"]'), 'chat input')
   const editor = one('textarea[placeholder="Message…"]')
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, 'first')
   editor.dispatchEvent(new Event('input', { bubbles: true }))
-  await click('[title="Send (Enter)"]')
-  await waitFor(() => document.body.textContent.includes('Claude 测试') && !one('[title="Cancel"]'), 'Claude stream')
-  await click('[title="Close chat"]')
+  await click('[data-testid="chat-send"]')
+  await waitFor(() => document.body.textContent.includes('Claude 测试') && !one('[data-testid="chat-cancel"]'), 'Claude stream')
+  await click('[data-testid="close-chat"]')
   const [claude] = await chat.list()
   if (claude?.messageCount !== 2 || claude.cwd !== window.testProject + '/src') throw Error('Chat metadata')
 
@@ -62,7 +62,7 @@ window.checkWorkflows = async (waitFor) => {
   await chat.delete(codex.id)
   if ((await chat.list()).length !== 1 || !await window.api.fs.isDirectory(window.testProject)) throw Error('Unsafe delete')
   if (window.api.cliVersions) {
-    await click('[title="Settings"]')
+    await click('[data-testid="open-settings"]')
     if (window.api.system) {
       await click('[data-testid="settings-desktop"]')
       const button = '[data-testid="menu-toggle"]'

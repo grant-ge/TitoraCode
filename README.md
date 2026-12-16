@@ -8,7 +8,7 @@ TitoraCode is a local terminal workspace built with Tauri 2, Rust and React. Ope
 
 ## Getting started
 
-On Apple Silicon Macs, download the DMG from [GitHub Releases](https://github.com/grant-ge/TitoraCode/releases/latest) and drag TitoraCode into Applications. Save your work and quit the old app before upgrading. Version 1.4.17 does not migrate Electron or Tauri Preview data. Import network profiles again and use your existing CLI installations or install them in Settings.
+On Apple Silicon Macs, download the DMG from [GitHub Releases](https://github.com/grant-ge/TitoraCode/releases/latest) and drag TitoraCode into Applications. Save your work and quit the old app before upgrading. If you are upgrading from Electron or Tauri Preview, import your network profiles again. Use your existing CLI installations or install them in Settings.
 
 To run from source, install Node.js 22, stable Rust and Xcode Command Line Tools, then run the following from the repository root.
 
@@ -21,7 +21,15 @@ npm run dev
 - Open a project and run `claude` or `codex` in the terminal. Check CLI settings for available versions and installation options.
 - On macOS, closing the window keeps tasks running. Closing a tab ends its shell. Quitting the app ends all managed terminals.
 - The workspace uses system networking by default. In Network settings, save named proxies and subscriptions, select a node, measure latency and verify the exit. Switch saved profiles from the status bar. Refreshing a subscription leaves the saved copy intact until you save or apply it. The app proxy applies to clients that honor proxy variables in new terminals and chat. Reopen a terminal to pick up a new route.
-- Device TUN requires a separately installed signed service and explicit confirmation. The 1.4.17 release DMG and local preview both omit that service.
+- Device TUN requires a separately installed signed service and explicit confirmation. The 1.4.18 release DMG and local preview both omit that service.
+
+## Workspace and network settings in 1.4.18
+
+- **Choose a route.** In Settings → Network, test latency and select a node. Compare the active and pending nodes before applying the change. For a quick switch, select a node or choose “Switch to fastest” in the status bar network menu.
+- **Keep drafts.** Network edits survive switching settings categories. Closing Settings prompts you to review unsaved changes. Chat drafts stay in memory per conversation until you send them, delete the conversation or quit the app.
+- **Navigate the workspace.** Esc dismisses one layer at a time. Shift+Tab moves focus backward in dialogs. On narrow windows, opening Chat temporarily folds the sidebar. Check the project and time before confirming a history deletion.
+
+![Active and pending nodes in Network settings](docs/reviews/network-layout.png)
 
 ## Development and verification
 
@@ -29,6 +37,7 @@ npm run dev
 | --- | --- |
 | `npm test`, `npx tsc --noEmit` | Run frontend tests and check types |
 | `npm run tauri:test`, `npm run tauri:check:tunnel` | Test the Rust host and tunnel service |
+| `npm run tauri:test:ui` | Check control alignment, keyboard handling, drafts and confirmations in WebKit and Chrome |
 | `npm run test:e2e` | Check window recovery and PTY continuity on a visible macOS desktop |
 | `npm run tauri:smoke:network` | Exercise the workspace, offline login and local proxy fixtures |
 | `npm run build` | Compile React and the Rust release binary |

@@ -5,6 +5,7 @@ import { fastestMatch, matchesNode, rankNodes } from './nodeSelection'
 import './nodes.css'
 
 interface PickerProps {
+  immediate?: boolean
   choice: NodeChoice
   onChange: (choice: NodeChoice) => void
   onMeasuring: (active: boolean) => void
@@ -44,13 +45,13 @@ export function NodePicker(props: PickerProps) {
         <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)} disabled={disabled}>
           {t(key === 'nodes' ? 'nodes.list' : 'nodes.relay')} <span>{catalog[key].length}</span>
         </button>)}
-      <strong title={choice[tab]}>{choice[tab] || t('nodes.pick')}</strong>
+      <strong title={choice[tab]}>{props.immediate ? t('nodes.quick') : choice[tab] || t('nodes.pick')}</strong>
     </div>
     <NodeList key={scope} {...props} scope={scope} catalog={catalog} group={tab} />
   </section>
 }
 
-function NodeList({ catalog, group, scope, choice, disabled, onChange, onMeasuring }: PickerProps & {
+function NodeList({ catalog, group, scope, choice, immediate, disabled, onChange, onMeasuring }: PickerProps & {
   catalog: NodeCatalog; group: NodeGroup; scope: string
 }) {
   const { t } = useI18n()
@@ -144,8 +145,8 @@ function NodeList({ catalog, group, scope, choice, disabled, onChange, onMeasuri
       </> : <>
         <button className="settings-action" onClick={() => void measure(false)} disabled={disabled || needsRelay}
           title={t('nodes.testHint')}>{t(results ? 'nodes.testAgain' : 'nodes.measure')}</button>
-        <button className="settings-action primary" onClick={() => void measure(true)} data-testid="node-auto"
-          disabled={disabled || needsRelay || !rows.length} title={t('nodes.autoHint')}>{t('nodes.auto')}</button>
+        <button className="settings-action" onClick={() => void measure(true)} data-testid="node-auto"
+          disabled={disabled || needsRelay || !rows.length} title={t('nodes.autoHint')}>{t(immediate ? 'nodes.switchFast' : 'nodes.auto')}</button>
       </>}
     </div>
     {needsRelay && <p className="network-region-hint">{t('nodes.chooseRelay')}</p>}

@@ -1,6 +1,6 @@
 {
   "name": "titora-code",
-  "version": "1.4.17",
+  "version": "1.4.18",
   "description": "Desktop workspace for Claude Code and Codex terminals",
   "author": "TitoraCode contributors",
   "scripts": {
@@ -20,6 +20,7 @@
     "tauri:setup:webkit": "PLAYWRIGHT_BROWSERS_PATH=0 playwright install webkit",
     "tauri:bench:viewport": "node tests/bench/viewport.cjs --profile",
     "tauri:soak:viewport": "TITORA_RENDER_ROUNDS=860 TITORA_RENDER_INTERVAL_MS=350 TITORA_RENDER_IDLE_SECONDS=60 node tests/bench/viewport.cjs --profile",
+    "tauri:test:ui": "npm run tauri:ui && node tests/bench/workspace-ui.cjs",
     "tauri:test:viewport": "node tests/bench/viewport.cjs",
     "tauri:test:recovery": "npm run tauri:ui && TITORA_TEST_PASSIVE=1 node tests/bench/workspace.cjs recovery",
     "tauri:test:desktop": "bash tests/bench/tauri-desktop.sh",

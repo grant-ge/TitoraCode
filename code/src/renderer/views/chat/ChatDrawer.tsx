@@ -1,3 +1,5 @@
+import { useI18n } from '../../i18n'
+import { useDismiss } from '../../components/useDismiss'
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { useChatStore } from '../../stores/chat'
 import { useTerminalStore } from '../../stores/terminal'
@@ -8,13 +10,14 @@ import { DeleteConfirmDialog } from './modals/DeleteConfirmDialog'
 import { groupChats } from './sidebar/groupChats'
 import type { ChatMeta } from '../../../shared/chat'
 
-const DRAWER_WIDTH = 420
 
 interface Props {
   onClose: () => void
+  onInstall: () => void
 }
 
-export function ChatDrawer({ onClose }: Props) {
+export function ChatDrawer({ onClose, onInstall }: Props) {
+  const { t } = useI18n()
   const chats = useChatStore((s) => s.chats)
   const activeChatId = useChatStore((s) => s.activeChatId)
   const activeChat = useChatStore((s) => s.chats.find((c) => c.id === s.activeChatId))
@@ -35,21 +38,28 @@ export function ChatDrawer({ onClose }: Props) {
     creatingRef.current = true
     setError('')
     try {
+      if (window.api.cliVersions && !(await window.api.cli.getInfo(engine, false)).installed) {
+        if (creatingRef.current) onInstall()
+        return
+      }
       const { tabs, activeTabId } = useTerminalStore.getState()
       const tab = tabs.find((t) => t.id === activeTabId)
       const current = tab?.ptyId ? await window.api.pty.cwd(tab.ptyId).catch(() => null) : null
+      if (!creatingRef.current) return
       const cwd = current || tab?.cwd || await window.api.shell.selectDirectory()
-      if (!cwd) return
+      if (!cwd || !creatingRef.current) return
       const meta = await window.api.chat.create(cwd, engine)
       await loadChatList()
-      await selectChat(meta.id)
+      if (creatingRef.current) await selectChat(meta.id)
       setListOpen(false)
     } catch (err) {
       setError(String(err))
     } finally {
       creatingRef.current = false
     }
-  }, [loadChatList, selectChat])
+  }, [loadChatList, selectChat, onInstall])
+
+  useEffect(() => () => { creatingRef.current = false }, [])
 
   // Close list when a chat is selected (ChatListItem calls selectChat internally)
   useEffect(() => {
@@ -80,29 +90,19 @@ export function ChatDrawer({ onClose }: Props) {
     return () => document.removeEventListener('mousedown', handler)
   }, [newMenuOpen])
 
-  // Escape closes list popover first, then drawer
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation() // prevent other ESC handlers (Settings, etc.)
-      if (listOpen) {
-        setListOpen(false)
-      } else {
-        onClose()
-      }
-    }
-    // Use capture phase so we intercept before other handlers
-    window.addEventListener('keydown', handler, true)
-    return () => window.removeEventListener('keydown', handler, true)
-  }, [listOpen, onClose])
+  useDismiss('chat', true, onClose)
+  useDismiss('menu', newMenuOpen || listOpen, () => {
+    if (newMenuOpen) setNewMenuOpen(false)
+    else setListOpen(false)
+  })
 
   const groups = groupChats(chats)
   const chatTitle = activeChat?.title || 'Chat'
 
   return (
-    <div style={{
-      width: DRAWER_WIDTH,
-      flex: `0 0 ${DRAWER_WIDTH}px`,
+    <div className="chat-drawer" style={{
+      width: 'clamp(320px, 40vw, 420px)',
+      flex: 'none',
       display: 'flex',
       flexDirection: 'column',
       borderLeft: '1px solid var(--border)',
@@ -124,7 +124,7 @@ export function ChatDrawer({ onClose }: Props) {
         {/* Chat list toggle */}
         <button
           onClick={() => setListOpen(!listOpen)}
-          title="Chat list"
+          aria-expanded={listOpen} title={t('chat.list')}
           style={{
             width: 28, height: 28, border: 'none', borderRadius: 4,
             background: listOpen ? 'var(--bg-active)' : 'transparent',
@@ -160,7 +160,7 @@ export function ChatDrawer({ onClose }: Props) {
         <div ref={newMenuRef} style={{ position: 'relative' }}>
           <button
             onClick={() => setNewMenuOpen((v) => !v)}
-            title="New chat"
+            aria-expanded={newMenuOpen} title={t('chat.create')} data-testid="new-chat"
             style={{
               width: 28, height: 28, border: 'none', borderRadius: 4,
               background: 'transparent', color: 'var(--text-secondary)',
@@ -194,7 +194,7 @@ export function ChatDrawer({ onClose }: Props) {
                 onMouseEnter={(e) => (e.currentTarget).style.background = 'var(--bg-hover)'}
                 onMouseLeave={(e) => (e.currentTarget).style.background = 'transparent'}
               >
-                + New Claude chat
+                + {t('chat.newClaude')}
               </button>
               <button
                 data-testid="create-codex"
@@ -207,7 +207,7 @@ export function ChatDrawer({ onClose }: Props) {
                 onMouseEnter={(e) => (e.currentTarget).style.background = 'var(--bg-hover)'}
                 onMouseLeave={(e) => (e.currentTarget).style.background = 'transparent'}
               >
-                + New Codex chat
+                + {t('chat.newCodex')}
               </button>
             </div>
           )}
@@ -216,7 +216,7 @@ export function ChatDrawer({ onClose }: Props) {
         {/* Close */}
         <button
           onClick={onClose}
-          title="Close chat"
+          title={t('chat.close')} data-testid="close-chat"
           style={{
             width: 28, height: 28, border: 'none', borderRadius: 4,
             background: 'transparent', color: 'var(--text-secondary)',
@@ -258,7 +258,7 @@ export function ChatDrawer({ onClose }: Props) {
             onMouseEnter={(e) => (e.currentTarget).style.background = 'var(--bg-hover)'}
             onMouseLeave={(e) => (e.currentTarget).style.background = 'transparent'}
           >
-            + New Claude chat
+            + {t('chat.newClaude')}
           </div>
           <div
             onClick={() => void createNewChat('codex')}
@@ -270,7 +270,7 @@ export function ChatDrawer({ onClose }: Props) {
             onMouseEnter={(e) => (e.currentTarget).style.background = 'var(--bg-hover)'}
             onMouseLeave={(e) => (e.currentTarget).style.background = 'transparent'}
           >
-            + New Codex chat
+            + {t('chat.newCodex')}
           </div>
 
           {groups.length === 0 && (
@@ -278,7 +278,7 @@ export function ChatDrawer({ onClose }: Props) {
               padding: '40px 12px', textAlign: 'center',
               color: 'var(--text-muted)', fontSize: 13,
             }}>
-              No conversations yet.
+              {t('chat.noConversations')}
             </div>
           )}
 
@@ -288,7 +288,7 @@ export function ChatDrawer({ onClose }: Props) {
                 padding: '8px 12px 4px', fontSize: 11, fontWeight: 600,
                 color: 'var(--text-muted)', textTransform: 'uppercase',
               }}>
-                {group.label}
+                {t(group.key === 'today' || group.key === 'yesterday' ? `history.${group.key}` : `chat.${group.key}`)}
               </div>
               {group.chats.map((chat) => (
                 <ChatListItem
@@ -306,7 +306,7 @@ export function ChatDrawer({ onClose }: Props) {
       {error && <div className="terminal-notice" role="alert">{error}</div>}
       {/* Main content */}
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        {activeChatId ? <ChatView chatId={activeChatId} /> : <EmptyState />}
+        {activeChatId ? <ChatView chatId={activeChatId} /> : <EmptyState create={createNewChat} />}
       </div>
 
       {/* Delete dialog */}

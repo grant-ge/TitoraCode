@@ -1,3 +1,4 @@
+import { useDismiss } from '../../components/useDismiss'
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../../i18n'
 import type { Engine } from '../../../shared/terminal'
@@ -28,16 +29,13 @@ export function CliLogin({ login, onLaunch }: {
     const outside = (e: MouseEvent) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false)
     }
-    const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
     document.addEventListener('mousedown', outside)
-    document.addEventListener('keydown', escape)
     return () => {
       document.removeEventListener('mousedown', outside)
-      document.removeEventListener('keydown', escape)
     }
   }, [open])
+
+  useDismiss('menu', open, () => setOpen(false))
 
   const start = async (engine: Engine) => {
     if (current.current) return
@@ -55,10 +53,10 @@ export function CliLogin({ login, onLaunch }: {
 
   return <div ref={root}>
     <button type="button" data-testid="cli-login" aria-expanded={open}
-      style={{ fontSize: 11, color: pending ? 'var(--accent)' : 'var(--text-secondary)', cursor: 'pointer', whiteSpace: 'nowrap' }}
+      style={{ fontSize: 12, color: pending ? 'var(--accent)' : 'var(--text-secondary)', cursor: 'pointer', whiteSpace: 'nowrap' }}
       onClick={() => setOpen(!open)}>{t('login.title')}{pending && '…'}</button>
     {open && <section aria-label={t('login.heading')} className="node-popover node-menu"
-      style={{ bottom: 30, right: 10 }} data-testid="cli-login-panel">
+      style={{ bottom: 34, right: 10 }} data-testid="cli-login-panel">
       <div className="node-head">
         <strong>{t('login.heading')}</strong>
         <button onClick={() => setOpen(false)} aria-label={t('login.close')}>×</button>

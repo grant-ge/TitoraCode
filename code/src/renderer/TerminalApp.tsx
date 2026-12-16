@@ -1,3 +1,4 @@
+import { useDismiss } from './components/useDismiss'
 import type { Engine } from '../shared/terminal'
 import { useLayoutEffect, useCallback, useRef, useEffect, useState } from 'react'
 import { recentShell, useTerminalStore } from './stores/terminal'
@@ -71,6 +72,7 @@ export function TerminalApp() {
       if (path.startsWith('~/')) path = window.api.homedir + path.slice(1)
       else path = (await window.api.pty.cwd(tab.ptyId).catch(() => null) || tab.cwd) + '/' + path
     }
+    if (useTerminalStore.getState().activeTabId === tab.id) setShowHistory(false)
     store.updateTab(tab.id, { previewFile: path })
   }, [])
   const [networkAlert, setNetworkAlert] = useState<{
@@ -83,6 +85,17 @@ export function TerminalApp() {
   }, [])
   const chatDrawerOpen = useSettingsStore(s => s.chatDrawerOpen)
   const setChatDrawerOpen = useSettingsStore(s => s.setChatDrawerOpen)
+
+  // Temporarily fold the sidebar without changing the saved preference.
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 1040)
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 1039px)')
+    const changed = () => setNarrow(media.matches)
+    changed()
+    media.addEventListener('change', changed)
+    return () => media.removeEventListener('change', changed)
+  }, [])
+  const folded = chatDrawerOpen && narrow
 
   // Chat mode hooks — always active so events aren't missed when drawer is closed
   useChatStream()
@@ -166,7 +179,8 @@ export function TerminalApp() {
     const unsubs = [
       window.api.menu.onNewTab(() => handleSelectDirectory()),
       window.api.menu.onCloseTab(() => {
-        if (activeTabId) handleCloseTab(activeTabId)
+        if (showHistory) setShowHistory(false)
+        else if (activeTabId) handleCloseTab(activeTabId)
       }),
       window.api.menu.onSwitchTab((index) => {
         if (tabs[index]) selectTerminal(tabs[index].id)
@@ -174,7 +188,7 @@ export function TerminalApp() {
       window.api.menu.onOpenFolder((path) => handleNewTab(path))
     ]
     return () => unsubs.forEach(fn => { try { fn?.() } catch { /* ignore */ } })
-  }, [handleSelectDirectory, handleCloseTab, activeTabId, tabs, selectTerminal])
+  }, [handleSelectDirectory, handleCloseTab, activeTabId, tabs, selectTerminal, showHistory])
 
   // Mark tabs as exited when PTY exits
   useEffect(() => {
@@ -206,6 +220,7 @@ export function TerminalApp() {
   // Global keyboard shortcuts
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault()
         setShowCommandPalette(prev => !prev)
@@ -213,7 +228,8 @@ export function TerminalApp() {
       if ((e.metaKey || e.ctrlKey) && e.key === 'b') {
         e.preventDefault()
         const { sidebarCollapsed, setSidebarCollapsed } = useSettingsStore.getState()
-        setSidebarCollapsed(!sidebarCollapsed)
+        if (folded) setChatDrawerOpen(false)
+        setSidebarCollapsed(folded ? false : !sidebarCollapsed)
       }
       // Cmd+Shift+H: open session history
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'h') {
@@ -234,24 +250,10 @@ export function TerminalApp() {
           openProject(pinnedProjects[idx])
         }
       }
-      if (e.shiftKey && e.key === 'Tab' && !e.metaKey && !e.ctrlKey) {
-        const active = document.activeElement
-        if (active?.closest('.xterm') || active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA') return
-        e.preventDefault()
-        const store = useTerminalStore.getState()
-        const tab = store.tabs.find(t => t.id === store.activeTabId)
-        if (!tab?.ptyId || tab.isRunning) return
-        const modes = ['suggest', 'autoedit', 'fullauto'] as const
-        const cmds: Record<string, string> = { suggest: '/permissions suggest\n', autoedit: '/permissions auto-edit\n', fullauto: '/permissions full-auto\n' }
-        const idx = modes.indexOf((tab.mode || 'suggest') as any)
-        const next = modes[(idx + 1) % modes.length]
-        window.api.pty.write(tab.ptyId, cmds[next])
-        store.updateTab(tab.id, { mode: next })
-      }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [openProject])
+  }, [openProject, folded, setChatDrawerOpen])
 
   // Listen for system theme changes
   useEffect(() => {
@@ -354,6 +356,7 @@ export function TerminalApp() {
       />
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
         <Sidebar
+          folded={folded}
           onSettings={() => setShowSettings(true)}
           onNewSession={handleSelectDirectory}
           onCommandPalette={() => setShowCommandPalette(true)}
@@ -403,7 +406,7 @@ export function TerminalApp() {
                   }}>{t('network.keepTerminal')}</button>
                 </div>
               )}
-              <div style={{ flex: 1, position: 'relative', overflow: 'hidden', display: 'flex' }}>
+              <div className="terminal-stage" style={{ flex: 1, position: 'relative', overflow: 'hidden', display: 'flex' }}>
                 <div style={{ flex: 1, position: 'relative', overflow: 'hidden', background: 'var(--terminal-bg, var(--bg-primary))' }}>
                   {tabs.map((tab) => (
                     <TerminalView
@@ -415,7 +418,7 @@ export function TerminalApp() {
                     />
                   ))}
                 </div>
-                {previewFile && (
+                {!showHistory && previewFile && (
                   <FilePreview
                     key={JSON.stringify([activeTab?.cwd, previewFile])}
                     filePath={previewFile}
@@ -426,26 +429,27 @@ export function TerminalApp() {
               </div>
             </div>
           )}
-          <StatusBar onSettings={() => setShowSettings(true)}
-            onHistory={() => setShowHistory(value => !value)}
-            onLaunch={async engine => {
-              if (window.api.cliVersions && !(await window.api.cli.getInfo(engine, false)).installed) {
-                setShowSettings('cli')
-                return
-              }
-              const current = activeTab?.ptyId ? await window.api.pty.cwd(activeTab.ptyId).catch(() => null) : null
-              const cwd = current || activeTab?.cwd || await window.api.shell.selectDirectory()
-              if (cwd) await handleNewTab(cwd, engine)
-            }} />
         </div>
         {chatDrawerOpen && (
           <ChatErrorBoundary onFallbackToCliMode={() => setChatDrawerOpen(false)}>
-            <ChatDrawer onClose={() => setChatDrawerOpen(false)} />
+            <ChatDrawer onInstall={() => setShowSettings('cli')} onClose={() => setChatDrawerOpen(false)} />
           </ChatErrorBoundary>
         )}
       </div>
 
-      {showSettings && <SettingsPanel openCli={showSettings === 'cli'} onClose={() => { setShowSettings(false); requestFocus(n => n + 1) }} />}
+      <StatusBar onSettings={() => setShowSettings(true)}
+        onHistory={() => setShowHistory(value => !value)}
+        onLaunch={async engine => {
+          if (window.api.cliVersions && !(await window.api.cli.getInfo(engine, false)).installed) {
+            setShowSettings('cli')
+            return
+          }
+          const current = activeTab?.ptyId ? await window.api.pty.cwd(activeTab.ptyId).catch(() => null) : null
+          const cwd = current || activeTab?.cwd || await window.api.shell.selectDirectory()
+          if (cwd) await handleNewTab(cwd, engine)
+        }} />
+
+      {showSettings && <SettingsPanel openCli={showSettings === 'cli'} onClose={() => setShowSettings(false)} />}
       {showCommandPalette && (
         <CommandPalette
           onClose={() => setShowCommandPalette(false)}
@@ -525,7 +529,6 @@ function TitleTabBar({ tabs, environmentKey, onShowEnvironment, activeTabId, onS
     if (titles.has(tab.title)) duplicates.add(tab.title)
     titles.add(tab.title)
   }
-  const [hoveredBtn, setHoveredBtn] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<{ tabId: string; x: number; y: number } | null>(null)
   const { t } = useI18n()
 
@@ -598,73 +601,27 @@ function TitleTabBar({ tabs, environmentKey, onShowEnvironment, activeTabId, onS
           )
         })}
       </div>
-      <div
-        className="titlebar-no-drag"
-        onClick={onNew}
-        onMouseEnter={() => setHoveredBtn('new')}
-        onMouseLeave={() => setHoveredBtn(null)}
-        style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          width: 28, height: 28, alignSelf: 'center',
-          color: 'var(--text-muted)', cursor: 'pointer', fontSize: 16,
-          borderRadius: 6,
-          background: hoveredBtn === 'new' ? 'var(--bg-hover)' : 'transparent',
-          transition: 'background 0.12s',
-        }}
-      >+</div>
+      <button className="titlebar-no-drag workspace-icon" onClick={onNew} title={t('cmdPalette.newTab')}>+</button>
       <div style={{ flex: 1 }} />
       <div className="titlebar-no-drag" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-        <div
-          onClick={onCommandPalette}
-          onMouseEnter={() => setHoveredBtn('cmd')}
-          onMouseLeave={() => setHoveredBtn(null)}
-          title="Commands (⌘K)"
-          style={{
-            width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            borderRadius: 6, cursor: 'pointer', color: 'var(--text-muted)',
-            background: hoveredBtn === 'cmd' ? 'var(--bg-hover)' : 'transparent',
-            transition: 'background 0.12s',
-          }}
-        >
+        <button className="workspace-icon" onClick={onCommandPalette}
+          title={t('sidebar.commands') + (isMac ? ' (⌘K)' : ' (Ctrl+K)')}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
             <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
           </svg>
-        </div>
-        <div
-          onClick={onSettings}
-          onMouseEnter={() => setHoveredBtn('settings')}
-          onMouseLeave={() => setHoveredBtn(null)}
-          title="Settings"
-          style={{
-            width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            borderRadius: 6, cursor: 'pointer', color: 'var(--text-muted)',
-            background: hoveredBtn === 'settings' ? 'var(--bg-hover)' : 'transparent',
-            transition: 'background 0.12s',
-          }}
-        >
+        </button>
+        <button className="workspace-icon" onClick={onSettings} data-testid="open-settings" title={t('sidebar.settings')}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06A1.65 1.65 0 0019.32 9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z" />
           </svg>
-        </div>
-        {onToggleChat && <div
-          onClick={onToggleChat}
-          onMouseEnter={() => setHoveredBtn('chat')}
-          onMouseLeave={() => setHoveredBtn(null)}
-          title={`Chat (${isMac ? '⌘' : 'Ctrl+'}⇧L)`}
-          className="titlebar-no-drag"
-          style={{
-            width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            borderRadius: 6, cursor: 'pointer',
-            color: chatDrawerOpen ? 'var(--accent)' : 'var(--text-muted)',
-            background: chatDrawerOpen ? 'var(--accent-subtle)' : hoveredBtn === 'chat' ? 'var(--bg-hover)' : 'transparent',
-            transition: 'background 0.12s, color 0.12s',
-          }}
-        >
+        </button>
+        {onToggleChat && <button className="workspace-icon" onClick={onToggleChat} aria-pressed={chatDrawerOpen}
+          data-testid="toggle-chat" title={`Chat (${isMac ? '⌘' : 'Ctrl+'}⇧L)`}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
             <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
           </svg>
-        </div>}
+        </button>}
       </div>
       {contextMenu && tabs.some(tab => tab.id === contextMenu.tabId) && (
         <TabContextMenu
@@ -687,11 +644,11 @@ function TabContextMenu({ tab, x, y, onNewHere, onClose, onDismiss }: {
 }) {
   const { t } = useI18n()
   const ideChoice = useSettingsStore((s) => s.ideChoice)
-  const [hoveredItem, setHoveredItem] = useState<string | null>(null)
 
   const ideScheme = IDE_SCHEMES[ideChoice] || 'vscode://'
   const ideName = ideChoice === 'vscode' ? 'VS Code' : ideChoice === 'cursor' ? 'Cursor' : 'Zed'
 
+  useDismiss('menu', true, onDismiss)
   useEffect(() => {
     const handler = () => onDismiss()
     window.addEventListener('click', handler)
@@ -728,34 +685,14 @@ function TabContextMenu({ tab, x, y, onNewHere, onClose, onDismiss }: {
   ]
 
   return (
-    <div
-      style={{
-        position: 'fixed', left: x, top: y, zIndex: 9999,
-        background: 'var(--bg-secondary)', border: '1px solid var(--border)',
-        borderRadius: 6, padding: '4px 0', minWidth: 180,
-        boxShadow: '0 4px 16px rgba(0,0,0,0.4)', fontSize: 13
-      }}
-      onClick={(e) => e.stopPropagation()}
-    >
+    <div className="project-menu" style={{ left: Math.min(x, window.innerWidth - 208), top: Math.min(y, window.innerHeight - 196) }}
+      onClick={e => e.stopPropagation()}>
       {menuItems.map((item) => (
         <div key={item.key}>
           {item.separator && (
             <div style={{ height: 1, background: 'var(--border)', margin: '4px 8px' }} />
           )}
-          <div
-            data-testid={'tab-menu-' + item.key}
-            onClick={item.onClick}
-            onMouseEnter={() => setHoveredItem(item.key)}
-            onMouseLeave={() => setHoveredItem(null)}
-            style={{
-              padding: '6px 16px', cursor: 'pointer',
-              color: 'var(--text-primary)',
-              background: hoveredItem === item.key ? 'var(--bg-hover)' : 'transparent',
-              transition: 'background 0.1s'
-            }}
-          >
-            {item.label}
-          </div>
+          <button data-testid={'tab-menu-' + item.key} onClick={item.onClick}>{item.label}</button>
         </div>
       ))}
     </div>
@@ -767,37 +704,10 @@ function WelcomeScreen({ onOpenFolder, onOpenProject }: { onOpenFolder: () => vo
   const [hovered, setHovered] = useState<string | null>(null)
   const recentDirs = getRecentProjects()
 
-  const cards = [
-    ...(recentDirs.length > 0
-      ? [{
-          key: 'recent',
-          icon: (
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="1.5">
-              <circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />
-            </svg>
-          ),
-          title: t('welcome.cardRecent'),
-          desc: t('welcome.cardRecentDesc'),
-          onClick: () => onOpenProject(recentDirs[0]),
-        }]
-      : []),
-    {
-      key: 'open',
-      icon: (
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="1.5">
-          <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />
-        </svg>
-      ),
-      title: t('welcome.cardNew'),
-      desc: t('welcome.cardNewDesc'),
-      onClick: onOpenFolder,
-    },
-  ]
-
   return (
     <div style={{
       flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center',
-      justifyContent: 'center', gap: 16, padding: 32
+      justifyContent: 'safe center', gap: 16, padding: 24, overflowY: 'auto'
     }}>
       <div style={{
         width: 64, height: 64, borderRadius: 16, background: 'var(--accent-subtle)',
@@ -812,43 +722,8 @@ function WelcomeScreen({ onOpenFolder, onOpenProject }: { onOpenFolder: () => vo
         <div style={{ fontSize: 22, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 4 }}>
           {t('welcome.letsBuild')}
         </div>
-        <div
-          onClick={onOpenFolder}
-          onMouseEnter={() => setHovered('title')}
-          onMouseLeave={() => setHovered(null)}
-          style={{
-            fontSize: 15, color: 'var(--text-muted)', cursor: 'pointer',
-            opacity: hovered === 'title' ? 0.8 : 1, transition: 'opacity 0.15s',
-          }}
-        >
-          {t('welcome.openProject')} <span style={{ fontSize: 12 }}>▾</span>
-        </div>
       </div>
-
-      <div style={{
-        display: 'flex', gap: 12, marginTop: 24, marginBottom: 16, flexWrap: 'wrap', justifyContent: 'center'
-      }}>
-        {cards.map((card) => (
-          <div
-            key={card.key}
-            onClick={card.onClick}
-            onMouseEnter={() => setHovered(card.key)}
-            onMouseLeave={() => setHovered(null)}
-            style={{
-              width: 200, padding: '16px 16px 14px', borderRadius: 10,
-              border: '1px solid var(--border)', cursor: 'pointer',
-              background: hovered === card.key ? 'var(--bg-hover)' : 'transparent',
-              transform: hovered === card.key ? 'translateY(-2px)' : 'none',
-              boxShadow: hovered === card.key ? '0 4px 12px rgba(0,0,0,0.15)' : 'none',
-              transition: 'all 0.2s ease',
-            }}
-          >
-            <div style={{ marginBottom: 10 }}>{card.icon}</div>
-            <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)', marginBottom: 3 }}>{card.title}</div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{card.desc}</div>
-          </div>
-        ))}
-      </div>
+      <button className="settings-action primary" onClick={onOpenFolder}>{t('welcome.openProject')}</button>
 
       {recentDirs.length > 0 && (
         <div style={{ width: '100%', maxWidth: 420, marginTop: 8 }}>
@@ -894,8 +769,6 @@ function WelcomeScreen({ onOpenFolder, onOpenProject }: { onOpenFolder: () => vo
         display: 'flex', gap: 16, marginTop: 24, fontSize: 11, color: 'var(--text-muted)',
       }}>
         <span><kbd style={kbdStyle}>⌘K</kbd> {t('welcome.hintCommands')}</span>
-        <span><kbd style={kbdStyle}>⇧Tab</kbd> {t('welcome.hintMode')}</span>
-        <span><kbd style={kbdStyle}>⌘F</kbd> {t('welcome.hintSearch')}</span>
       </div>
     </div>
   )

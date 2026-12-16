@@ -1,3 +1,4 @@
+import { useI18n } from '../../../i18n'
 import { useState } from 'react'
 import type { ChatMeta } from '../../../../shared/chat'
 import { useChatStore } from '../../../stores/chat'
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export function ChatListItem({ chat, active, onRequestDelete }: Props) {
+  const { t } = useI18n()
   const selectChat = useChatStore((s) => s.selectChat)
   const rename = useChatStore((s) => s.rename)
   const inflight = useChatStore((s) => s.inflight[chat.id])
@@ -49,7 +51,7 @@ export function ChatListItem({ chat, active, onRequestDelete }: Props) {
       }}
     >
       {editing ? (
-        <input
+        <input data-inline-rename
           autoFocus
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -102,7 +104,7 @@ export function ChatListItem({ chat, active, onRequestDelete }: Props) {
               e.stopPropagation()
               onRequestDelete(chat)
             }}
-            title="Delete"
+            title={t('chat.remove')}
             style={{
               padding: '2px 6px',
               background: 'transparent',

@@ -88,12 +88,12 @@ export function NodeMenu({ onSettings }: { onSettings: () => void }) {
       }}>
       {profiles.items.map(item => <option key={item.key.id} value={item.key.id}>{item.name}</option>)}
     </select>}
-    <DeviceTunnel />
+    {window.api.deviceTunnel && <DeviceTunnel />}
     {active && <div className="node-exit">
       <div>{t('network.exitIp')} · {actualIp || t('network.unverified')}{latencyMs != null && ' · ' + latencyMs + ' ms'}</div>
       <button onClick={() => void test()} disabled={locked || measuring}>{t(testing ? 'network.testing' : 'network.testNow')}</button>
     </div>}
-    {choice && (active || busy) && <NodePicker choice={choice} disabled={locked} onMeasuring={setMeasuring}
+    {choice && (active || busy) && <NodePicker immediate choice={choice} disabled={locked} onMeasuring={setMeasuring}
       onChange={next => {
         if (next.nodes !== choice.nodes || next.relay !== choice.relay) void act(next)
       }} />}
