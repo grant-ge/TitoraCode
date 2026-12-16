@@ -1,0 +1,66 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { listen } from '@tauri-apps/api/event'
+import { invoke } from '@tauri-apps/api/core'
+import { networkBridge } from '../../src/renderer/tauri/network'
+import { systemEnvironment } from '../../src/shared/network'
+
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
+vi.mock('../../src/renderer/i18n', () => ({ getT: () => (key: string) => key }))
+
+const { network, nodes } = networkBridge
+afterEach(() => vi.resetAllMocks())
+
+it('cancels only the matching preview job and keeps connection cancellation separate', async () => {
+  vi.mocked(invoke).mockResolvedValue(undefined)
+  await nodes.cancel('preview')
+  await network.cancel()
+  expect(vi.mocked(invoke).mock.calls).toEqual([
+    ['network_cancel', { job: 'preview' }],
+    ['network_cancel', {}],
+  ])
+})
+
+it('drops late events and releases a pending native registration once', async () => {
+  let complete!: (dispose: () => void) => void
+  vi.mocked(listen).mockReturnValue(new Promise(resolve => { complete = resolve }))
+  const changed = vi.fn()
+  const off = network.onChange(changed)
+  const [name, deliver] = vi.mocked(listen).mock.calls[0]
+  expect(name).toBe('network-changed')
+  const event = { event: name, id: 1, payload: systemEnvironment }
+  deliver(event)
+  expect(changed).toHaveBeenCalledOnce()
+  off()
+  off()
+  deliver(event)
+  const dispose = vi.fn()
+  complete(dispose)
+  await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce())
+  expect(changed).toHaveBeenCalledOnce()
+})
+
+it('reports node selection failures without exposing unrecognized native errors', async () => {
+  vi.mocked(invoke).mockRejectedValueOnce('missing_node').mockRejectedValueOnce('private provider details')
+  const choice = { id: 'catalog', nodes: 'A' }
+  expect(await nodes.select(choice)).toEqual({ success: false, error: 'nodes.missing' })
+  expect(invoke).toHaveBeenCalledWith('network_action', { action: 'select', choice })
+  expect(await nodes.resume()).toEqual({ success: false, error: 'network.error' })
+})
+
+it('switches and removes by revision without sending provider credentials', async () => {
+  const key = { id: 'work', revision: 'v1' }
+  vi.mocked(invoke).mockResolvedValueOnce(key).mockRejectedValueOnce('stale_profile')
+  expect(await network.switchProfile(key)).toEqual({ success: true, key })
+  expect(await network.remove(key)).toEqual({ success: false, error: 'profiles.stale' })
+  expect(vi.mocked(invoke).mock.calls).toEqual([
+    ['network_action', { action: 'switch', key }],
+    ['network_action', { action: 'remove', key }],
+  ])
+})
+
+it('redacts unknown errors from the profile list and editor', async () => {
+  vi.mocked(invoke).mockRejectedValue('https://private.example/?token=secret')
+  await expect(network.profiles()).rejects.toThrow('network.error')
+  await expect(network.profile('work')).rejects.toThrow('network.error')
+})

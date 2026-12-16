@@ -1,0 +1,119 @@
+//! A small host mode with no WebView or async runtime. The app owns the only
+//! writer of our stdin stream. EOF, including SIGKILL of the app, ends the core.
+//! We also watch the core output pipe so a crash is visible to the app.
+use std::{
+    fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+pub const FLAG: &str = "--supervise-mihomo";
+
+fn write(path: PathBuf, bytes: &[u8]) -> Result<(), String> {
+    let mut opts = fs::File::options();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.create_new(true)
+        .write(true)
+        .open(path)
+        .and_then(|mut f| f.write_all(bytes))
+        .map_err(|_| "storage_error".into())
+}
+
+#[cfg(unix)]
+mod owner;
+#[cfg(unix)]
+pub use owner::Supervisor;
+
+#[cfg(not(unix))]
+pub struct Supervisor;
+#[cfg(not(unix))]
+impl Supervisor {
+    pub fn spawn(_: &Path, _: [&str; 3]) -> io::Result<Self> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    pub fn running(&self) -> bool {
+        false
+    }
+}
+
+pub fn run() -> Result<(), String> {
+    let binary = std::env::args_os().nth(2).ok_or("core_missing")?;
+    super::core::check_binary(Path::new(&binary))?;
+    let dir = tempfile::Builder::new()
+        .prefix("titora-net-")
+        .tempdir()
+        .map_err(|_| "storage_error")?;
+    let path = dir.path();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+            .map_err(|_| "storage_error")?;
+    }
+    let mut pipe = io::stdin().lock();
+    for file in ["config.json", "nodes.txt", "relay.txt"] {
+        let mut header = [0; 4];
+        pipe.read_exact(&mut header).map_err(|_| "cancelled")?;
+        let len = u32::from_be_bytes(header) as usize;
+        if len > super::profile::MAX_SUB || (len == 0 && file == "config.json") {
+            return Err("invalid_snapshot".into());
+        }
+        if len > 0 {
+            let mut bytes = vec![0; len];
+            pipe.read_exact(&mut bytes).map_err(|_| "cancelled")?;
+            write(path.join(file), &bytes)?;
+        }
+    }
+    drop(pipe);
+    let mut core = Command::new(binary)
+        .env_clear()
+        .env("HOME", path)
+        .current_dir(path)
+        .arg("-d")
+        .arg(path)
+        .arg("-f")
+        .arg(path.join("config.json"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "core_failed")?;
+    watch(core.stdout.take().unwrap());
+    let _ = core.kill();
+    let _ = core.wait();
+    Ok(())
+}
+
+#[cfg(unix)]
+fn watch(mut output: std::process::ChildStdout) {
+    use std::os::fd::AsRawFd;
+    let poll_fd = |fd| libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let mut fds = [poll_fd(libc::STDIN_FILENO), poll_fd(output.as_raw_fd())];
+    let mut buf = [0; 4096];
+    loop {
+        // SAFETY: poll only accesses this live two-element array. Both pipe
+        // descriptors stay open until watch returns.
+        if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } < 0 {
+            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            break;
+        }
+        if fds[0].revents != 0 || !matches!(output.read(&mut buf), Ok(1..)) {
+            break;
+        }
+    }
+}
+
+// The only supported package is macOS arm64. Never run a core unsupervised.
+#[cfg(not(unix))]
+fn watch(_: std::process::ChildStdout) {}

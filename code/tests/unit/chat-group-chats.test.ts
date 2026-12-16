@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { groupChats } from '../../src/renderer/views/chat/sidebar/groupChats'
-import type { ChatMeta } from '../../src/main/chat/chat-types'
+import type { ChatMeta } from '../../src/shared/chat'
 
 function chat(id: string, updatedAt: number): ChatMeta {
   return {
     id, title: id, createdAt: updatedAt, updatedAt,
-    cwd: `/tmp/${id}`, mountedDirs: [], claudeSessionId: null,
-    cliVersion: '1', messageCount: 0, starred: false,
+    cwd: `/tmp/${id}`, engine: 'claude', messageCount: 0,
+    claudeSessionId: null, codexThreadId: null,
   }
 }
 

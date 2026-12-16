@@ -1,4 +1,4 @@
-import type { ChatMeta } from '../../../../main/chat/chat-types'
+import type { ChatMeta } from '../../../../shared/chat'
 
 export type GroupKey = 'today' | 'yesterday' | 'last7' | 'older'
 

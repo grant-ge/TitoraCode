@@ -1,13 +1,3 @@
-/**
- * Tests for chat mode isolation from CLI mode.
- *
- * Covers:
- * - initChatMode() independence (main process)
- * - loadChatList deduplication (renderer store logic)
- * - ChatErrorBoundary file existence & exports
- * - Architecture: ChatApp does NOT import TerminalApp or CLI-only modules
- * - Architecture: App.tsx imports ChatErrorBoundary
- */
 import { describe, it, expect } from 'vitest'
 import { readFileSync, existsSync } from 'fs'
 import { resolve } from 'path'
@@ -17,28 +7,6 @@ const REPO = resolve(__dirname, '../..')
 function read(relPath: string): string {
   return readFileSync(resolve(REPO, relPath), 'utf8')
 }
-
-describe('initChatMode extraction', () => {
-  const indexTs = read('src/main/index.ts')
-
-  it('initChatMode is a standalone function', () => {
-    expect(indexTs).toMatch(/async function initChatMode\(\): Promise<void>/)
-  })
-
-  it('app.whenReady calls initChatMode()', () => {
-    expect(indexTs).toMatch(/await initChatMode\(\)/)
-  })
-
-  it('initChatMode has its own try/catch (does not crash CLI on failure)', () => {
-    // Extract the function body
-    const fnStart = indexTs.indexOf('async function initChatMode')
-    expect(fnStart).toBeGreaterThan(-1)
-    const fnBody = indexTs.slice(fnStart, fnStart + 4000)
-    expect(fnBody).toMatch(/try\s*\{/)
-    expect(fnBody).toMatch(/\} catch \(err\)/)
-    expect(fnBody).toMatch(/log\.error\('\[chat\] init failed/)
-  })
-})
 
 describe('ChatErrorBoundary', () => {
   it('file exists', () => {
@@ -85,27 +53,6 @@ describe('TerminalApp.tsx chat drawer isolation', () => {
   })
 })
 
-describe('ChatApp unmount cleanup', () => {
-  const chatAppTsx = read('src/renderer/views/chat/ChatApp.tsx')
-
-  it('has useEffect cleanup that cancels inflight and clears state', () => {
-    expect(chatAppTsx).toMatch(/return \(\) =>/)
-    expect(chatAppTsx).toMatch(/state\.cancel\(chatId\)/)
-    expect(chatAppTsx).toMatch(/useChatStore\.setState\(\{ inflight: \{\} \}\)/)
-  })
-})
-
-describe('ChatApp Windows controls', () => {
-  const chatAppTsx = read('src/renderer/views/chat/ChatApp.tsx')
-
-  it('renders window controls for non-darwin platforms', () => {
-    expect(chatAppTsx).toMatch(/platform.*!==.*darwin/)
-    expect(chatAppTsx).toMatch(/window\.api\.window\.minimize/)
-    expect(chatAppTsx).toMatch(/window\.api\.window\.maximize/)
-    expect(chatAppTsx).toMatch(/window\.api\.window\.close/)
-  })
-})
-
 describe('loadChatList deduplication', () => {
   const chatStoreTsx = read('src/renderer/stores/chat.ts')
 
@@ -117,16 +64,16 @@ describe('loadChatList deduplication', () => {
   })
 })
 
-describe('ChatSidebar createNew error handling', () => {
-  const sidebarTsx = read('src/renderer/views/chat/sidebar/ChatSidebar.tsx')
+describe('ChatDrawer createNew error handling', () => {
+  const drawerTsx = read('src/renderer/views/chat/ChatDrawer.tsx')
 
   it('wraps createNew in try/catch', () => {
-    expect(sidebarTsx).toMatch(/const createNew = async \(engine: 'claude' \| 'codex' = 'claude'\) => \{/)
-    expect(sidebarTsx).toMatch(/try \{/)
-    expect(sidebarTsx).toMatch(/\} catch \(err\)/)
+    expect(drawerTsx).toMatch(/const createNewChat = useCallback\(async \(engine: 'claude' \| 'codex' = 'claude'\) => \{/)
+    expect(drawerTsx).toMatch(/try \{/)
+    expect(drawerTsx).toMatch(/\} catch \(err\)/)
   })
 
   it('eagerly refreshes chat list before selecting', () => {
-    expect(sidebarTsx).toMatch(/await useChatStore\.getState\(\)\.loadChatList\(\)/)
+    expect(drawerTsx).toMatch(/await loadChatList\(\)/)
   })
 })

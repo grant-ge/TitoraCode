@@ -6,7 +6,7 @@ import { zh } from './zh'
 const dictionaries: Record<string, Record<string, string>> = { en, zh }
 
 /** Platform-aware file manager name */
-const FILE_MANAGER = (typeof window !== 'undefined' && (window as any).api?.platform === 'darwin') ? 'Finder' : 'Explorer'
+const FILE_MANAGER = (typeof window !== 'undefined' && window.api?.platform === 'darwin') ? 'Finder' : 'Explorer'
 
 function resolveLanguage(setting: string): string {
   if (setting === 'zh' || setting === 'en') return setting
@@ -34,10 +34,13 @@ export function useI18n() {
   return { t, language: resolved }
 }
 
+export function getLanguage() {
+  return resolveLanguage(useSettingsStore.getState().language)
+}
+
 /** Non-hook translation for use outside React components */
 export function getT() {
-  const language = useSettingsStore.getState().language
-  const resolved = resolveLanguage(language)
+  const resolved = getLanguage()
   const dict = dictionaries[resolved] || en
   return (key: TranslationKey, params?: Record<string, string>) => {
     let text = dict[key] || en[key] || key

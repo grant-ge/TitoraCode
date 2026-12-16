@@ -307,6 +307,7 @@ export function HistoryView({ onClose, onOpenProject }: HistoryViewProps) {
                 return (
                   <div
                     key={s.id}
+                    data-session-id={s.id}
                     onClick={() => setSelectedId(s.id)}
                     onMouseEnter={() => setHovered(s.id)}
                     onMouseLeave={() => setHovered(null)}

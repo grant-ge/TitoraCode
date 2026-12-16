@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TitoraCode Preview",
+  "version": "1.4.17",
+  "identifier": "com.titora.code.preview",
+  "build": {
+    "frontendDist": "../dist/tauri",
+    "beforeBuildCommand": "npm run tauri:ui"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "TitoraCode Preview",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 720,
+        "minHeight": 480
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'",
+      "capabilities": [
+        {
+          "identifier": "workspace",
+          "windows": ["main"],
+          "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "icon": ["../resources/icon-128.png", "../resources/icon.icns", "../resources/icon.ico"]
+  }
+}

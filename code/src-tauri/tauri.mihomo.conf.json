@@ -1,0 +1,5 @@
+{
+  "bundle": {
+    "resources": { "../dist/tauri-assets/mihomo/": "mihomo/" }
+  }
+}

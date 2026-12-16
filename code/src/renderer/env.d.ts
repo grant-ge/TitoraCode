@@ -1,7 +1,7 @@
-import type { ElectronAPI } from '../preload/index'
+import type { Desktop } from './tauri/entry'
 
 declare global {
   interface Window {
-    api: ElectronAPI
+    readonly api: Desktop
   }
 }

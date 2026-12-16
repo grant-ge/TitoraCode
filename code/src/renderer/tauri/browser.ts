@@ -1,0 +1,28 @@
+import { invoke } from '@tauri-apps/api/core'
+import { getLanguage, getT, type TranslationKey } from '../i18n'
+
+const errors: Record<string, TranslationKey> = {
+  browser_proxy: 'browser.proxy',
+  browser_url: 'browser.url',
+  browser_limit: 'browser.limit',
+  network_busy: 'nodes.busy',
+  network_unavailable: 'browser.network',
+}
+
+async function open(url?: string) {
+  try {
+    await invoke('browser_open', { url, chinese: getLanguage() === 'zh' })
+    return { success: true }
+  } catch (code) {
+    const error = getT()(errors[String(code)] || 'browser.unavailable')
+    window.dispatchEvent(new CustomEvent('browser-error', { detail: error }))
+    return { error }
+  }
+}
+
+export const browser = {
+  open,
+  openEmpty: () => open(),
+  hasWindows: () => invoke<boolean>('browser_has_windows'),
+  closeAll: () => invoke<void>('browser_close_all'),
+}

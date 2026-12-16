@@ -1,0 +1,398 @@
+{
+  "platform": "macOS arm64",
+  "version": "1.4.16",
+  "phase": "P12",
+  "roundsUnit": "KiB",
+  "immediate": [
+    {
+      "empty": {
+        "count": 5,
+        "hostFD": 21,
+        "footprintKiB": 103286,
+        "hostKiB": 33490,
+        "webContentKiB": 44353,
+        "cpuPercent": 2.44,
+        "interruptWakeupsPerSec": 95.8
+      },
+      "idle": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 135174,
+        "hostKiB": 34290,
+        "webContentKiB": 66849,
+        "cpuPercent": 0.16,
+        "interruptWakeupsPerSec": 18.7
+      },
+      "rounds": [
+        335575,
+        298855,
+        280199,
+        281239,
+        269703,
+        281143,
+        290711,
+        306679,
+        320279,
+        330327
+      ],
+      "work": {
+        "acknowledgements": 3258,
+        "utf16Units": 11939545,
+        "elapsedMs": 5989,
+        "hostCpuMs": 2290,
+        "webCpuMs": 2757,
+        "sampledMaxKiB": 335575
+      },
+      "loaded": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 291159,
+        "hostKiB": 36450,
+        "webContentKiB": 221538,
+        "cpuPercent": 0.28,
+        "interruptWakeupsPerSec": 20.5
+      },
+      "released": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 288471,
+        "hostKiB": 36146,
+        "webContentKiB": 228130,
+        "cpuPercent": 0.15,
+        "interruptWakeupsPerSec": 15.5
+      },
+      "settled": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 285447,
+        "hostKiB": 30434,
+        "webContentKiB": 230898,
+        "cpuPercent": 0.07,
+        "interruptWakeupsPerSec": 6.7
+      }
+    }
+  ],
+  "batch12ms": [
+    {
+      "empty": {
+        "count": 5,
+        "hostFD": 21,
+        "footprintKiB": 128038,
+        "hostKiB": 33666,
+        "webContentKiB": 58609,
+        "cpuPercent": 3.58,
+        "interruptWakeupsPerSec": 145.5
+      },
+      "idle": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 138358,
+        "hostKiB": 34594,
+        "webContentKiB": 68289,
+        "cpuPercent": 0.26,
+        "interruptWakeupsPerSec": 19.5
+      },
+      "rounds": [
+        343223,
+        348279,
+        268327,
+        271239,
+        288279,
+        318103,
+        336999,
+        317207,
+        322903,
+        357959
+      ],
+      "work": {
+        "acknowledgements": 1900,
+        "utf16Units": 11939857,
+        "elapsedMs": 7256,
+        "hostCpuMs": 2068,
+        "webCpuMs": 3521,
+        "sampledMaxKiB": 357959
+      },
+      "loaded": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 220663,
+        "hostKiB": 37170,
+        "webContentKiB": 148898,
+        "cpuPercent": 0.3,
+        "interruptWakeupsPerSec": 18.2
+      },
+      "released": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 217591,
+        "hostKiB": 36802,
+        "webContentKiB": 156514,
+        "cpuPercent": 0.25,
+        "interruptWakeupsPerSec": 15
+      }
+    },
+    {
+      "empty": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 154247,
+        "hostKiB": 33682,
+        "webContentKiB": 96338,
+        "cpuPercent": 0.2,
+        "interruptWakeupsPerSec": 15.5
+      },
+      "idle": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 176231,
+        "hostKiB": 31090,
+        "webContentKiB": 111762,
+        "cpuPercent": 0.13,
+        "interruptWakeupsPerSec": 17.2
+      },
+      "rounds": [
+        363159,
+        332535,
+        268919,
+        266327,
+        269303,
+        290103,
+        327239,
+        339831,
+        344775,
+        309559
+      ],
+      "work": {
+        "acknowledgements": 1665,
+        "utf16Units": 11939722,
+        "elapsedMs": 6443,
+        "hostCpuMs": 2050,
+        "webCpuMs": 2947,
+        "sampledMaxKiB": 363159
+      },
+      "loaded": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 212871,
+        "hostKiB": 34002,
+        "webContentKiB": 144098,
+        "cpuPercent": 0.19,
+        "interruptWakeupsPerSec": 17.2
+      },
+      "released": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 210167,
+        "hostKiB": 33618,
+        "webContentKiB": 152338,
+        "cpuPercent": 0.14,
+        "interruptWakeupsPerSec": 15
+      },
+      "settled": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 144695,
+        "hostKiB": 30754,
+        "webContentKiB": 89762,
+        "cpuPercent": 0.07,
+        "interruptWakeupsPerSec": 9.5
+      }
+    }
+  ],
+  "batch4ms": [
+    {
+      "empty": {
+        "count": 5,
+        "hostFD": 21,
+        "footprintKiB": 103638,
+        "hostKiB": 33858,
+        "webContentKiB": 44049,
+        "cpuPercent": 1.1,
+        "interruptWakeupsPerSec": 51.8
+      },
+      "idle": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 136790,
+        "hostKiB": 34962,
+        "webContentKiB": 67745,
+        "cpuPercent": 1.07,
+        "interruptWakeupsPerSec": 48.5
+      },
+      "rounds": [
+        356743,
+        447623,
+        432727,
+        329815,
+        259495,
+        262551,
+        267255,
+        270183,
+        342279,
+        309031
+      ],
+      "work": {
+        "acknowledgements": 1925,
+        "utf16Units": 11939316,
+        "elapsedMs": 5923,
+        "hostCpuMs": 2366,
+        "webCpuMs": 2747,
+        "sampledMaxKiB": 447623
+      },
+      "loaded": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 258375,
+        "hostKiB": 37170,
+        "webContentKiB": 185586,
+        "cpuPercent": 0.36,
+        "interruptWakeupsPerSec": 19.5
+      },
+      "released": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 253399,
+        "hostKiB": 36674,
+        "webContentKiB": 191170,
+        "cpuPercent": 0.38,
+        "interruptWakeupsPerSec": 25
+      }
+    },
+    {
+      "empty": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 263607,
+        "hostKiB": 34786,
+        "webContentKiB": 203154,
+        "cpuPercent": 0.15,
+        "interruptWakeupsPerSec": 16.5
+      },
+      "idle": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 177687,
+        "hostKiB": 35154,
+        "webContentKiB": 109858,
+        "cpuPercent": 0.79,
+        "interruptWakeupsPerSec": 50.2
+      },
+      "rounds": [
+        282951,
+        273527,
+        278599,
+        273127,
+        233095,
+        310408,
+        358728,
+        449640,
+        522008,
+        487928
+      ],
+      "work": {
+        "acknowledgements": 1759,
+        "utf16Units": 11939492,
+        "elapsedMs": 5894,
+        "hostCpuMs": 2205,
+        "webCpuMs": 2585,
+        "sampledMaxKiB": 522008
+      },
+      "loaded": {
+        "count": 12,
+        "hostFD": 44,
+        "footprintKiB": 226472,
+        "hostKiB": 35266,
+        "webContentKiB": 143266,
+        "cpuPercent": 0.25,
+        "interruptWakeupsPerSec": 20.7
+      },
+      "released": {
+        "count": 6,
+        "hostFD": 20,
+        "footprintKiB": 166232,
+        "hostKiB": 34834,
+        "webContentKiB": 93106,
+        "cpuPercent": 0.13,
+        "interruptWakeupsPerSec": 14.7
+      },
+      "settled": {
+        "count": 6,
+        "hostFD": 20,
+        "footprintKiB": 159480,
+        "hostKiB": 31362,
+        "webContentKiB": 89714,
+        "cpuPercent": 0.58,
+        "interruptWakeupsPerSec": 22
+      }
+    }
+  ],
+  "final4ms": [
+    {
+      "empty": {
+        "count": 5,
+        "hostFD": 21,
+        "footprintKiB": 104134,
+        "hostKiB": 33778,
+        "webContentKiB": 44721,
+        "cpuPercent": 1.29,
+        "interruptWakeupsPerSec": 53
+      },
+      "idle": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 136710,
+        "hostKiB": 34658,
+        "webContentKiB": 67649,
+        "cpuPercent": 0.45,
+        "interruptWakeupsPerSec": 39.2
+      },
+      "rounds": [
+        349575,
+        351031,
+        300247,
+        259559,
+        259991,
+        354055,
+        289527,
+        302567,
+        312471,
+        304983
+      ],
+      "work": {
+        "acknowledgements": 2058,
+        "utf16Units": 11939217,
+        "elapsedMs": 5877,
+        "hostCpuMs": 2543,
+        "webCpuMs": 2625,
+        "sampledMaxKiB": 354055
+      },
+      "loaded": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 260295,
+        "hostKiB": 37170,
+        "webContentKiB": 187026,
+        "cpuPercent": 0.15,
+        "interruptWakeupsPerSec": 19
+      },
+      "released": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 255847,
+        "hostKiB": 36738,
+        "webContentKiB": 195058,
+        "cpuPercent": 0.28,
+        "interruptWakeupsPerSec": 16
+      },
+      "settled": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 248967,
+        "hostKiB": 30514,
+        "webContentKiB": 194194,
+        "cpuPercent": 0.03,
+        "interruptWakeupsPerSec": 6.5
+      }
+    }
+  ]
+}

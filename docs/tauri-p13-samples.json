@@ -1,0 +1,636 @@
+{
+  "phase": "P13",
+  "platform": "macOS arm64",
+  "version": "1.4.16",
+  "engines": {
+    "claude": "2.1.222",
+    "codex": "0.177.4"
+  },
+  "secondsPerRun": 300,
+  "units": "Memory in KiB, per phase first/last medians over cycles 4–8 and final 5 when >=13 samples. For two off points see closed in measurement order.",
+  "initial": {
+    "points": [
+      {
+        "cycle": 1,
+        "phase": "on",
+        "host": {
+          "rss": 105296,
+          "fds": 33
+        },
+        "tree": {
+          "footprint": 193626,
+          "count": 10
+        },
+        "web": {
+          "footprint": 114964,
+          "count": 3
+        },
+        "guard": {
+          "rss": 9120,
+          "fds": 14
+        },
+        "core": {
+          "rss": 25696,
+          "fds": 29
+        }
+      },
+      {
+        "cycle": 10,
+        "phase": "on",
+        "host": {
+          "rss": 102080,
+          "fds": 30
+        },
+        "tree": {
+          "footprint": 205035,
+          "count": 10
+        },
+        "web": {
+          "footprint": 128517,
+          "count": 3
+        },
+        "guard": {
+          "rss": 9136,
+          "fds": 13
+        },
+        "core": {
+          "rss": 30848,
+          "fds": 28
+        }
+      },
+      {
+        "cycle": 20,
+        "phase": "on",
+        "host": {
+          "rss": 102160,
+          "fds": 32
+        },
+        "tree": {
+          "footprint": 215211,
+          "count": 10
+        },
+        "web": {
+          "footprint": 140453,
+          "count": 3
+        },
+        "guard": {
+          "rss": 9136,
+          "fds": 13
+        },
+        "core": {
+          "rss": 29744,
+          "fds": 28
+        }
+      },
+      {
+        "cycle": 30,
+        "phase": "on",
+        "host": {
+          "rss": 58432,
+          "fds": 32
+        },
+        "tree": {
+          "footprint": 220331,
+          "count": 10
+        },
+        "web": {
+          "footprint": 145109,
+          "count": 3
+        },
+        "guard": {
+          "rss": 8528,
+          "fds": 13
+        },
+        "core": {
+          "rss": 29936,
+          "fds": 28
+        }
+      },
+      {
+        "cycle": 40,
+        "phase": "on",
+        "host": {
+          "rss": 53088,
+          "fds": 32
+        },
+        "tree": {
+          "footprint": 230635,
+          "count": 10
+        },
+        "web": {
+          "footprint": 155541,
+          "count": 3
+        },
+        "guard": {
+          "rss": 8208,
+          "fds": 13
+        },
+        "core": {
+          "rss": 21248,
+          "fds": 30
+        }
+      },
+      {
+        "cycle": 50,
+        "phase": "on",
+        "host": {
+          "rss": 53856,
+          "fds": 32
+        },
+        "tree": {
+          "footprint": 243371,
+          "count": 10
+        },
+        "web": {
+          "footprint": 167717,
+          "count": 3
+        },
+        "guard": {
+          "rss": 8208,
+          "fds": 13
+        },
+        "core": {
+          "rss": 21776,
+          "fds": 30
+        }
+      },
+      {
+        "cycle": 60,
+        "phase": "on",
+        "host": {
+          "rss": 52624,
+          "fds": 32
+        },
+        "tree": {
+          "footprint": 257179,
+          "count": 10
+        },
+        "web": {
+          "footprint": 181237,
+          "count": 3
+        },
+        "guard": {
+          "rss": 8176,
+          "fds": 13
+        },
+        "core": {
+          "rss": 22000,
+          "fds": 28
+        }
+      },
+      {
+        "cycle": 70,
+        "phase": "on",
+        "host": {
+          "rss": 51984,
+          "fds": 32
+        },
+        "tree": {
+          "footprint": 264635,
+          "count": 10
+        },
+        "web": {
+          "footprint": 188597,
+          "count": 3
+        },
+        "guard": {
+          "rss": 8176,
+          "fds": 13
+        },
+        "core": {
+          "rss": 21600,
+          "fds": 28
+        }
+      },
+      {
+        "cycle": 1,
+        "phase": "off",
+        "host": {
+          "rss": 48304,
+          "fds": 21
+        },
+        "tree": {
+          "footprint": 278057,
+          "count": 6
+        },
+        "web": {
+          "footprint": 227573,
+          "count": 3
+        }
+      }
+    ],
+    "summary": {
+      "on.host.rssKiB": {
+        "first": 103600,
+        "last": 47792,
+        "max": 106464
+      },
+      "on.host.fds": {
+        "first": 32,
+        "last": 32,
+        "max": 33
+      },
+      "on.tree.footprintKiB": {
+        "first": 206939,
+        "last": 260891,
+        "max": 278043
+      }
+    },
+    "functionalPass": true,
+    "cycles": 77,
+    "closed": [
+      {
+        "host": {
+          "rss": 48304,
+          "fds": 21
+        },
+        "tree": {
+          "footprint": 278057,
+          "count": 6
+        },
+        "web": {
+          "footprint": 227573,
+          "count": 3
+        }
+      },
+      {
+        "host": {
+          "rss": 39088,
+          "fds": 21
+        },
+        "tree": {
+          "footprint": 230601,
+          "count": 6
+        },
+        "web": {
+          "footprint": 180293,
+          "count": 3
+        }
+      }
+    ],
+    "alert": "on.tree.footprintKiB"
+  },
+  "final": {
+    "points": [
+      {
+        "cycle": 1,
+        "phase": "on",
+        "host": {
+          "rss": 112624,
+          "fds": 31
+        },
+        "tree": {
+          "footprint": 157897,
+          "count": 9
+        },
+        "web": {
+          "footprint": 95636,
+          "count": 3,
+          "webKiB": 73506,
+          "netKiB": 5697,
+          "gpuKiB": 16433
+        },
+        "guard": {
+          "rss": 9088,
+          "fds": 14
+        },
+        "core": {
+          "rss": 29072,
+          "fds": 27
+        }
+      },
+      {
+        "cycle": 10,
+        "phase": "on",
+        "host": {
+          "rss": 104432,
+          "fds": 30
+        },
+        "tree": {
+          "footprint": 178617,
+          "count": 9
+        },
+        "web": {
+          "footprint": 120852,
+          "count": 3,
+          "webKiB": 98018,
+          "netKiB": 5633,
+          "gpuKiB": 17201
+        },
+        "guard": {
+          "rss": 9104,
+          "fds": 13
+        },
+        "core": {
+          "rss": 32176,
+          "fds": 26
+        }
+      },
+      {
+        "cycle": 20,
+        "phase": "on",
+        "host": {
+          "rss": 59968,
+          "fds": 32
+        },
+        "tree": {
+          "footprint": 179305,
+          "count": 9
+        },
+        "web": {
+          "footprint": 121060,
+          "count": 3,
+          "webKiB": 98018,
+          "netKiB": 5665,
+          "gpuKiB": 17377
+        },
+        "guard": {
+          "rss": 8992,
+          "fds": 13
+        },
+        "core": {
+          "rss": 26368,
+          "fds": 28
+        }
+      },
+      {
+        "cycle": 30,
+        "phase": "on",
+        "host": {
+          "rss": 61024,
+          "fds": 32
+        },
+        "tree": {
+          "footprint": 182681,
+          "count": 9
+        },
+        "web": {
+          "footprint": 124308,
+          "count": 3,
+          "webKiB": 101426,
+          "netKiB": 5617,
+          "gpuKiB": 17265
+        },
+        "guard": {
+          "rss": 8864,
+          "fds": 13
+        },
+        "core": {
+          "rss": 30320,
+          "fds": 28
+        }
+      },
+      {
+        "cycle": 40,
+        "phase": "on",
+        "host": {
+          "rss": 60352,
+          "fds": 32
+        },
+        "tree": {
+          "footprint": 199481,
+          "count": 9
+        },
+        "web": {
+          "footprint": 140660,
+          "count": 3,
+          "webKiB": 117682,
+          "netKiB": 5617,
+          "gpuKiB": 17361
+        },
+        "guard": {
+          "rss": 8864,
+          "fds": 13
+        },
+        "core": {
+          "rss": 33440,
+          "fds": 28
+        }
+      },
+      {
+        "cycle": 50,
+        "phase": "on",
+        "host": {
+          "rss": 48720,
+          "fds": 30
+        },
+        "tree": {
+          "footprint": 201273,
+          "count": 9
+        },
+        "web": {
+          "footprint": 141892,
+          "count": 3,
+          "webKiB": 118738,
+          "netKiB": 5665,
+          "gpuKiB": 17489
+        },
+        "guard": {
+          "rss": 8096,
+          "fds": 13
+        },
+        "core": {
+          "rss": 13840,
+          "fds": 26
+        }
+      },
+      {
+        "cycle": 60,
+        "phase": "on",
+        "host": {
+          "rss": 48160,
+          "fds": 30
+        },
+        "tree": {
+          "footprint": 199577,
+          "count": 9
+        },
+        "web": {
+          "footprint": 140164,
+          "count": 3,
+          "webKiB": 117218,
+          "netKiB": 5633,
+          "gpuKiB": 17313
+        },
+        "guard": {
+          "rss": 8016,
+          "fds": 13
+        },
+        "core": {
+          "rss": 21504,
+          "fds": 26
+        }
+      },
+      {
+        "cycle": 1,
+        "phase": "off",
+        "host": {
+          "rss": 47568,
+          "fds": 21
+        },
+        "tree": {
+          "footprint": 226951,
+          "count": 5
+        },
+        "web": {
+          "footprint": 193140,
+          "count": 3,
+          "webKiB": 155730,
+          "netKiB": 5729,
+          "gpuKiB": 31681
+        }
+      }
+    ],
+    "summary": {
+      "on.host.rssKiB": {
+        "first": 104752,
+        "last": 48480,
+        "max": 112624
+      },
+      "on.host.fds": {
+        "first": 32,
+        "last": 32,
+        "max": 33
+      },
+      "on.tree.footprintKiB": {
+        "first": 186249,
+        "last": 201689,
+        "max": 218009
+      },
+      "on.tree.count": {
+        "first": 9,
+        "last": 9,
+        "max": 12
+      },
+      "on.web.footprintKiB": {
+        "first": 124804,
+        "last": 141812,
+        "max": 151588
+      },
+      "on.web.count": {
+        "first": 3,
+        "last": 3,
+        "max": 3
+      },
+      "on.web.webKiB": {
+        "first": 101874,
+        "last": 118898,
+        "max": 128770
+      },
+      "on.web.netKiB": {
+        "first": 5633,
+        "last": 5633,
+        "max": 5761
+      },
+      "on.web.gpuKiB": {
+        "first": 17153,
+        "last": 17297,
+        "max": 17489
+      },
+      "on.guard.rssKiB": {
+        "first": 9104,
+        "last": 8016,
+        "max": 9184
+      },
+      "on.guard.fds": {
+        "first": 13,
+        "last": 13,
+        "max": 14
+      },
+      "on.core.rssKiB": {
+        "first": 30560,
+        "last": 21504,
+        "max": 33440
+      },
+      "on.core.fds": {
+        "first": 27,
+        "last": 27,
+        "max": 29
+      },
+      "off.host.rssKiB": {
+        "first": 47568,
+        "last": 47568,
+        "max": 47568
+      },
+      "off.host.fds": {
+        "first": 21,
+        "last": 21,
+        "max": 21
+      },
+      "off.tree.footprintKiB": {
+        "first": 226951,
+        "last": 226951,
+        "max": 226951
+      },
+      "off.tree.count": {
+        "first": 5,
+        "last": 5,
+        "max": 5
+      },
+      "off.web.footprintKiB": {
+        "first": 193140,
+        "last": 193140,
+        "max": 193140
+      },
+      "off.web.count": {
+        "first": 3,
+        "last": 3,
+        "max": 3
+      },
+      "off.web.webKiB": {
+        "first": 155730,
+        "last": 155730,
+        "max": 155730
+      },
+      "off.web.netKiB": {
+        "first": 5729,
+        "last": 5729,
+        "max": 5729
+      },
+      "off.web.gpuKiB": {
+        "first": 31681,
+        "last": 31681,
+        "max": 31681
+      }
+    },
+    "recordedMarkers": 122,
+    "functionalPass": true,
+    "cycles": 63,
+    "closed": [
+      {
+        "host": {
+          "rss": 47568,
+          "fds": 21
+        },
+        "tree": {
+          "footprint": 226951,
+          "count": 5
+        },
+        "web": {
+          "footprint": 193140,
+          "count": 3,
+          "webKiB": 155730,
+          "netKiB": 5729,
+          "gpuKiB": 31681
+        }
+      },
+      {
+        "host": {
+          "rss": 45472,
+          "fds": 21
+        },
+        "tree": {
+          "footprint": 173415,
+          "count": 5
+        },
+        "web": {
+          "footprint": 140020,
+          "count": 3,
+          "webKiB": 117314,
+          "netKiB": 5553,
+          "gpuKiB": 17153
+        }
+      }
+    ]
+  }
+}

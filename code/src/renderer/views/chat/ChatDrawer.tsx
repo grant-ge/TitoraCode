@@ -6,7 +6,7 @@ import { EmptyState } from './main/EmptyState'
 import { ChatListItem } from './sidebar/ChatListItem'
 import { DeleteConfirmDialog } from './modals/DeleteConfirmDialog'
 import { groupChats } from './sidebar/groupChats'
-import type { ChatMeta } from '../../../main/chat/chat-types'
+import type { ChatMeta } from '../../../shared/chat'
 
 const DRAWER_WIDTH = 420
 
@@ -27,21 +27,25 @@ export function ChatDrawer({ onClose }: Props) {
   const [pendingDelete, setPendingDelete] = useState<ChatMeta | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const newMenuRef = useRef<HTMLDivElement>(null)
+  const [error, setError] = useState('')
   const creatingRef = useRef(false)
 
   const createNewChat = useCallback(async (engine: 'claude' | 'codex' = 'claude') => {
     if (creatingRef.current) return
     creatingRef.current = true
+    setError('')
     try {
       const { tabs, activeTabId } = useTerminalStore.getState()
       const tab = tabs.find((t) => t.id === activeTabId)
-      const cwd = tab?.cwd || window.api?.homedir || '/'
+      const current = tab?.ptyId ? await window.api.pty.cwd(tab.ptyId).catch(() => null) : null
+      const cwd = current || tab?.cwd || await window.api.shell.selectDirectory()
+      if (!cwd) return
       const meta = await window.api.chat.create(cwd, engine)
       await loadChatList()
-      selectChat(meta.id)
+      await selectChat(meta.id)
       setListOpen(false)
     } catch (err) {
-      console.error('[ChatDrawer] create failed:', err)
+      setError(String(err))
     } finally {
       creatingRef.current = false
     }
@@ -180,6 +184,7 @@ export function ChatDrawer({ onClose }: Props) {
               }}
             >
               <button
+                data-testid="create-claude"
                 onClick={() => { setNewMenuOpen(false); void createNewChat('claude') }}
                 style={{
                   display: 'block', width: '100%', textAlign: 'left',
@@ -192,6 +197,7 @@ export function ChatDrawer({ onClose }: Props) {
                 + New Claude chat
               </button>
               <button
+                data-testid="create-codex"
                 onClick={() => { setNewMenuOpen(false); void createNewChat('codex') }}
                 style={{
                   display: 'block', width: '100%', textAlign: 'left',
@@ -297,6 +303,7 @@ export function ChatDrawer({ onClose }: Props) {
         </div>
       )}
 
+      {error && <div className="terminal-notice" role="alert">{error}</div>}
       {/* Main content */}
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         {activeChatId ? <ChatView chatId={activeChatId} /> : <EmptyState />}
@@ -308,7 +315,7 @@ export function ChatDrawer({ onClose }: Props) {
           chat={pendingDelete}
           onCancel={() => setPendingDelete(null)}
           onConfirm={() => {
-            deleteChat(pendingDelete.id, true).catch(() => void 0)
+            deleteChat(pendingDelete.id).catch(err => setError(String(err)))
             setPendingDelete(null)
           }}
         />

@@ -1,133 +1,50 @@
 {
   "name": "titora-code",
-  "version": "1.4.16",
+  "version": "1.4.17",
   "description": "Desktop workspace for Claude Code and Codex terminals",
   "author": "TitoraCode contributors",
-  "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "electron-vite build",
-    "preview": "electron-vite preview",
-    "postinstall": "node build/rebuild-pty.cjs",
-    "pack": "npm run build && electron-builder --dir",
-    "dist": "npm run build && electron-builder",
-    "dist:mac": "npm run build && electron-builder --mac",
-    "dist:mac:local": "npm run build && electron-builder --mac dmg --arm64 --publish never -c.directories.output=release/local-signed -c.mac.notarize=false -c.forceCodeSigning=true -c.dmg.sign=true -c.npmRebuild=false -c.electronDist=node_modules/electron/dist",
-    "dist:win": "npm run build && electron-builder --win",
+    "dev": "node build/desktop.cjs dev",
+    "build": "node build/desktop.cjs build",
+    "pack": "node build/desktop.cjs pack",
+    "dist": "npm run tauri:release -- --local",
+    "test:e2e": "npm run tauri:test:recovery",
+    "tauri:release": "bash ../scripts/build-tauri-release.sh",
+    "tauri:ui": "vite build",
+    "tauri:build": "tauri build",
+    "tauri:assets": "node -e \"require('./build/bundle-mihomo')('dist/tauri-assets')\"",
+    "tauri:bench:render": "node tests/bench/render.cjs",
+    "tauri:quick:terminal": "TITORA_TEST_PASSIVE=1 TITORA_RENDER_ROUNDS=24 TITORA_RENDER_IDLE_SECONDS=5 node tests/bench/render.cjs --debug small",
+    "tauri:soak:render": "TITORA_TEST_PASSIVE=1 TITORA_RENDER_ROUNDS=860 TITORA_RENDER_INTERVAL_MS=350 TITORA_RENDER_IDLE_SECONDS=60 node tests/bench/render.cjs view",
+    "tauri:bench": "npm run tauri:ui && node tests/bench/workspace.cjs",
+    "tauri:setup:webkit": "PLAYWRIGHT_BROWSERS_PATH=0 playwright install webkit",
+    "tauri:bench:viewport": "node tests/bench/viewport.cjs --profile",
+    "tauri:soak:viewport": "TITORA_RENDER_ROUNDS=860 TITORA_RENDER_INTERVAL_MS=350 TITORA_RENDER_IDLE_SECONDS=60 node tests/bench/viewport.cjs --profile",
+    "tauri:test:viewport": "node tests/bench/viewport.cjs",
+    "tauri:test:recovery": "npm run tauri:ui && TITORA_TEST_PASSIVE=1 node tests/bench/workspace.cjs recovery",
+    "tauri:test:desktop": "bash tests/bench/tauri-desktop.sh",
+    "tauri:test:browser": "bash tests/bench/tauri-browser.sh",
+    "tauri:check:tunnel": "bash ../scripts/build-tauri-tunnel.sh --check && cargo test --locked --manifest-path helper/tunnel/Cargo.toml --features service",
+    "tauri:soak:projects": "TITORA_SOAK_PROJECTS=1 npm run tauri:soak:network",
+    "tauri:soak:network": "TITORA_NETWORK_ONLY=1 TITORA_NETWORK_SOAK_SECONDS=${TITORA_NETWORK_SOAK_SECONDS:-300} npm run tauri:smoke:network",
+    "tauri:smoke:network": "npm run tauri:assets && npm run tauri:ui && node tests/bench/tauri-network.cjs",
+    "tauri:smoke": "npm run tauri:ui && TITORA_TAURI_SMOKE=1 SHELL=/bin/sh cargo run --locked --manifest-path src-tauri/Cargo.toml",
+    "tauri:test": "npm run tauri:ui && cargo test --locked --manifest-path src-tauri/Cargo.toml",
     "test": "vitest run",
-    "test:watch": "vitest",
-    "test:e2e": "npx playwright test"
-  },
-  "build": {
-    "appId": "com.titora.code",
-    "productName": "TitoraCode",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "out/**/*",
-      "node_modules/node-pty/**/*",
-      "node_modules/electron-log/**/*",
-      "node_modules/electron-updater/**/*"
-    ],
-    "extraResources": [
-      {
-        "from": "resources/rule-set",
-        "to": "rule-set"
-      }
-    ],
-    "afterPack": "build/fix-framework.js",
-    "mac": {
-      "icon": "resources/icon.icns",
-      "signIgnore": [
-        "/Contents/Resources/cli/"
-      ],
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "arm64"
-          ]
-        }
-      ],
-      "category": "public.app-category.developer-tools",
-      "hardenedRuntime": true,
-      "gatekeeperAssess": false,
-      "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.plist",
-      "notarize": true,
-      "extraResources": [
-        {
-          "from": "build/helper/titoracode-helper",
-          "to": "helper/titoracode-helper"
-        },
-        {
-          "from": "resources/com.titora.code.helper.plist",
-          "to": "helper/com.titora.code.helper.plist"
-        },
-        {
-          "from": "resources/licenses/codex",
-          "to": "licenses/codex"
-        }
-      ]
-    },
-    "dmg": {
-      "contents": [
-        {
-          "x": 130,
-          "y": 220
-        },
-        {
-          "x": 410,
-          "y": 220,
-          "type": "link",
-          "path": "/Applications"
-        }
-      ]
-    },
-    "win": {
-      "icon": "resources/icon.ico",
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true
-    },
-    "publish": {
-      "provider": "github",
-      "owner": "grant-ge",
-      "repo": "TitoraCode"
-    }
+    "test:watch": "vitest"
   },
   "devDependencies": {
     "@playwright/test": "^1.58.2",
     "@tailwindcss/vite": "^4.2.1",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^24.12.0",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.2.0",
-    "@xterm/addon-clipboard": "^0.2.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
     "@xterm/xterm": "^6.0.0",
-    "autoprefixer": "^10.4.27",
-    "electron": "^42.3.1",
-    "electron-builder": "^26.0.12",
-    "electron-rebuild": "^3.2.9",
-    "electron-vite": "^5.0.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "shiki": "^4.0.2",
@@ -136,11 +53,6 @@
     "vite": "^7.3.1",
     "vitest": "^4.1.0",
     "zustand": "^5.0.12"
-  },
-  "dependencies": {
-    "electron-log": "^5.4.3",
-    "electron-updater": "^6.8.3",
-    "node-pty": "1.1.0"
   },
   "license": "MIT",
   "repository": {

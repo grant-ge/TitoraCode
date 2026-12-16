@@ -1,11 +1,11 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useTerminalStore } from '../../stores/terminal'
 import { useSettingsStore } from '../../stores/settings'
-import { getRecentProjects, shortenPath } from '../../App'
+import { getRecentProjects } from '../../App'
 import { useI18n } from '../../i18n'
 import { FileTree } from './FileTree'
 
-const SESSION_HISTORY_KEY = 'inkess-session-history'
+const SESSION_HISTORY_KEY = 'titora-session-history'
 const MAX_HISTORY = 20
 
 export interface SessionRecord {
@@ -17,13 +17,12 @@ export interface SessionRecord {
   status: 'active' | 'closed' | 'exited'
 }
 
-export function Sidebar({ onSettings, onOpenProject, onSelectTerminal, onNewSession, onCommandPalette, onStats, onFileClick }: {
+export function Sidebar({ onSettings, onOpenProject, onSelectTerminal, onNewSession, onCommandPalette, onFileClick }: {
   onSettings?: () => void
   onSelectTerminal: (id: string) => void
   onOpenProject?: (cwd: string) => void
   onNewSession?: () => void
   onCommandPalette?: () => void
-  onStats?: () => void
   onFileClick?: (path: string) => void
 }) {
   const { tabs, activeTabId } = useTerminalStore()
@@ -190,23 +189,6 @@ export function Sidebar({ onSettings, onOpenProject, onSelectTerminal, onNewSess
           </svg>
         </div>
         <div style={{ flex: 1 }} />
-        <div
-          onClick={onStats}
-          onMouseEnter={() => setHoveredAction('stats')}
-          onMouseLeave={() => setHoveredAction(null)}
-          title={t('sidebar.stats') + ' ⌘⇧S'}
-          style={{
-            width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center',
-            borderRadius: 6, cursor: 'pointer', marginBottom: 4,
-            color: hoveredAction === 'stats' ? 'var(--text-primary)' : 'var(--text-muted)',
-            background: hoveredAction === 'stats' ? 'var(--bg-hover)' : 'transparent',
-            transition: 'background 0.12s, color 0.12s',
-          }}
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <path d="M18 20V10M12 20V4M6 20v-6" />
-          </svg>
-        </div>
         <div
           onClick={onSettings}
           onMouseEnter={() => setHoveredAction('settings')}
@@ -405,14 +387,6 @@ export function Sidebar({ onSettings, onOpenProject, onSelectTerminal, onNewSess
 
       {/* Settings */}
       <div style={{ padding: '8px 10px', borderTop: '1px solid var(--border)' }}>
-        <div onClick={onStats} onMouseEnter={() => setHoveredAction('stats')} onMouseLeave={() => setHoveredAction(null)}
-          style={topActionBtnStyle('stats')}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <path d="M18 20V10M12 20V4M6 20v-6" />
-          </svg>
-          {t('sidebar.stats')}
-          <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-muted)', opacity: 0.7 }}>⌘⇧S</span>
-        </div>
         <div onClick={onSettings} onMouseEnter={() => setHoveredAction('settings')} onMouseLeave={() => setHoveredAction(null)}
           style={topActionBtnStyle('settings')}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -426,7 +400,6 @@ export function Sidebar({ onSettings, onOpenProject, onSelectTerminal, onNewSess
       {/* Project context menu */}
       {contextMenu && (
         <ProjectContextMenu
-          cwd={contextMenu.cwd}
           x={contextMenu.x}
           y={contextMenu.y}
           isPinned={pinnedProjects.includes(contextMenu.cwd)}
@@ -440,8 +413,8 @@ export function Sidebar({ onSettings, onOpenProject, onSelectTerminal, onNewSess
   )
 }
 
-function ProjectContextMenu({ cwd, x, y, isPinned, onPin, onUnpin, onReveal, onDismiss }: {
-  cwd: string; x: number; y: number; isPinned: boolean
+function ProjectContextMenu({ x, y, isPinned, onPin, onUnpin, onReveal, onDismiss }: {
+  x: number; y: number; isPinned: boolean
   onPin: () => void; onUnpin: () => void; onReveal: () => void; onDismiss: () => void
 }) {
   const [hovered, setHovered] = useState<string | null>(null)

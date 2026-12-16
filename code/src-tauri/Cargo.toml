@@ -1,0 +1,49 @@
+[package]
+name = "titora-desktop"
+version = "1.4.17"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
+
+[dependencies]
+titora-tunnel = { path = "../helper/tunnel" }
+tauri = { version = "2", features = [] }
+portable-pty = "0.9"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+rfd = "0.15"
+open = "5"
+url = "2"
+tempfile = "3"
+uuid = { version = "1", features = ["v4", "serde"] }
+tokio = { version = "1", features = ["process", "time", "sync", "macros", "io-util", "rt", "net"] }
+ring = "0.17"
+semver = "1"
+base64 = "0.23"
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+percent-encoding = "2"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio-util = { version = "0.7", features = ["rt"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+core-foundation = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.dev]
+debug = 0

@@ -1,4 +1,4 @@
-import type { ChatMeta } from '../../../../main/chat/chat-types'
+import type { ChatMeta } from '../../../../shared/chat'
 
 interface Props {
   chat: ChatMeta
@@ -36,7 +36,7 @@ export function DeleteConfirmDialog({ chat, onCancel, onConfirm }: Props) {
         </div>
         <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 16, lineHeight: 1.5 }}>
           <div style={{ marginBottom: 8 }}>"{chat.title}"</div>
-          <div>The chat workspace and all files inside it will be removed.</div>
+          <div>Only this local chat record will be deleted. Project files and CLI sessions will be kept.</div>
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button

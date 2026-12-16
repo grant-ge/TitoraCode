@@ -1,0 +1,29 @@
+[package]
+name = "titora-tunnel"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "titora-tunnel"
+path = "src/main.rs"
+required-features = ["service"]
+
+[features]
+service = ["dep:serde_json", "dep:tempfile", "dep:system-configuration", "dep:system-configuration-sys"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+security-framework = "3"
+core-foundation = "0.10"
+serde_json = { version = "1", optional = true }
+tempfile = { version = "3", optional = true }
+system-configuration = { version = "0.6", optional = true }
+system-configuration-sys = { version = "0.6", optional = true }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = "symbols"
+opt-level = "s"

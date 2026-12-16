@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState, useCallback, type Dispatch, type SetStateAction } from 'react'
+import { memo, useEffect, useRef, useState, useCallback } from 'react'
+import { useI18n } from '../../i18n'
+import { terminalOutput } from './output'
 import { Terminal } from '@xterm/xterm'
-import { FitAddon } from '@xterm/addon-fit'
-import { SearchAddon } from '@xterm/addon-search'
+import { terminalViewport } from './viewport'
 import { useSettingsStore, resolveTheme } from '../../stores/settings'
 
 interface TerminalViewProps {
   ptyId: string | null
   isActive: boolean
   focusRequest: number
-  cwd?: string
   onFileClick?: (path: string) => void
 }
 
@@ -65,33 +65,26 @@ function getTermTheme(): typeof DARK_THEME {
   return resolveTheme(theme) === 'light' ? LIGHT_THEME : DARK_THEME
 }
 
-function safeFit(container: HTMLDivElement | null, fitAddon: FitAddon | null) {
-  if (!fitAddon || !container) return
-  if (container.offsetWidth === 0 || container.offsetHeight === 0) return
-  try {
-    fitAddon.fit()
-  } catch {
-    // Ignore fit errors
-  }
-}
-
-// File path pattern for link detection
-const FILE_PATH_RE = /(?:^|\s|["'`(])([./~]?(?:[\w.-]+\/)+[\w.-]+\.(?:ts|tsx|js|jsx|py|go|rs|java|kt|swift|rb|sh|md|json|yaml|yml|toml|css|scss|html|sql|c|cpp|h|hpp|cs|vue|svelte|php|xml))\b/
-
-export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }: TerminalViewProps) {
+export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusRequest, onFileClick }: TerminalViewProps) {
+  const { t } = useI18n()
   const activeRef = useRef(isActive)
+  const outputRef = useRef<ReturnType<typeof terminalOutput> | undefined>(undefined)
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
-  const fitAddonRef = useRef<FitAddon | null>(null)
-  const searchAddonRef = useRef<SearchAddon | null>(null)
+  const viewportRef = useRef<ReturnType<typeof terminalViewport> | null>(null)
   const fontSize = useSettingsStore((s) => s.fontSize)
   const theme = useSettingsStore((s) => s.theme)
   const [showSearch, setShowSearch] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const searchInputRef = useRef<HTMLInputElement>(null)
-  const [pendingImage, setPendingImage] = useState<{ path: string; size: number; objectUrl: string } | null>(null)
+  const [pendingImage, setPendingImage] = useState<{ path: string; size: number; objectUrl: string; file: File } | null>(null)
+  const [pasteError, setPasteError] = useState(false)
+  const [saving, setSaving] = useState(false)
   const mountedRef = useRef(true)
-  useEffect(() => { return () => { mountedRef.current = false } }, [])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -110,35 +103,25 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
       ...(isWindows ? { windowsPty: { backend: 'conpty' as const, buildNumber: 19041 } } : {}),
     })
 
-    const fitAddon = new FitAddon()
-    const searchAddon = new SearchAddon()
-    term.loadAddon(fitAddon)
-    term.loadAddon(searchAddon)
-
-    term.open(containerRef.current)
-
-    termRef.current = term
-    fitAddonRef.current = fitAddon
-    searchAddonRef.current = searchAddon
-
-    // Defer initial fit to next frame so container has dimensions
-    requestAnimationFrame(() => {
-      safeFit(containerRef.current, fitAddon)
-    })
-
-    // Resize observer
     const container = containerRef.current
-    const doFit = () => {
-      safeFit(container, fitAddon)
-      if (ptyId) {
-        window.api.pty.resize(ptyId, term.cols, term.rows)
-      }
+    const viewport = terminalViewport(term, container, (cols, rows) => {
+      if (ptyId) window.api.pty.resize(ptyId, cols, rows)
+    }, window.api.platform === 'darwin')
+    termRef.current = term
+    viewportRef.current = viewport
+    if (activeRef.current) viewport.open()
+
+    // WKWebView exposes screenshot files on a native paste event. Leave
+    // ordinary text to xterm so bracketed paste and multiline input still work.
+    const pasteScreenshot = (event: ClipboardEvent) => {
+      const file = Array.from(event.clipboardData?.files ?? []).find(item => item.type === 'image/png')
+      if (!file) return
+      event.preventDefault()
+      event.stopPropagation()
+      setPasteError(file.size > 10 * 1024 * 1024)
+      setPendingImage({ file, path: file.name, size: file.size, objectUrl: URL.createObjectURL(file) })
     }
-    const resizeObserver = new ResizeObserver(doFit)
-    resizeObserver.observe(container)
-    // Also listen for window resize — covers flex layout changes (e.g. chat drawer toggle)
-    // that ResizeObserver may not catch synchronously.
-    window.addEventListener('resize', doFit)
+    container.addEventListener('paste', pasteScreenshot, true)
 
     // Copy: Ctrl+C (Win/Linux) or Cmd+C (Mac) when text is selected
     // Paste: Ctrl+V (Win/Linux) or Cmd+V (Mac)
@@ -184,34 +167,6 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
         } else {
           navigator.clipboard.writeText(term.getSelection())
         }
-        return false
-      }
-
-      if (event.type === 'keydown' && event.key === 'v') {
-        // Check for image in clipboard first
-        navigator.clipboard.read().then(async (items) => {
-          const imageItem = items.find(item => item.types.some(t => t.startsWith('image/')))
-          if (imageItem) {
-            const imageType = imageItem.types.find(t => t.startsWith('image/')) || 'image/png'
-            const blob = await imageItem.getType(imageType)
-            const buffer = await blob.arrayBuffer()
-            const savedPath = await window.api.clipboard.saveImage(buffer)
-            const { size } = await window.api.clipboard.getImageSize(savedPath)
-            const objectUrl = URL.createObjectURL(blob)
-            if (!mountedRef.current) { URL.revokeObjectURL(objectUrl); return }
-            setPendingImage({ path: savedPath, size, objectUrl })
-          } else {
-            // No image — paste text
-            const text = await navigator.clipboard.readText()
-            if (ptyId && text) window.api.pty.write(ptyId, text)
-          }
-        }).catch(() => {
-          // Fallback to text paste if clipboard.read() fails
-          navigator.clipboard.readText().then(text => {
-            if (ptyId && text) window.api.pty.write(ptyId, text)
-          })
-        })
-        event.preventDefault()
         return false
       }
 
@@ -283,7 +238,7 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
 
         // Match file paths (require at least one directory component to avoid false positives)
         // Supports Windows drive letters: C:\path\to\file.ts
-        const fileRe = /(?:[a-zA-Z]:[/\\])?(?:[\w./~\\-]+[/\\])+[\w.-]+\.(?:ts|tsx|js|jsx|py|go|rs|java|kt|swift|rb|sh|md|json|yaml|yml|toml|css|scss|html|sql|c|cpp|h|hpp|cs|vue|svelte|php|xml|png|jpg|jpeg|gif|webp|bmp|ico|svg|docx|doc|xlsx|xls|pptx|ppt|pdf)\b/g
+        const fileRe = /(?:[a-zA-Z]:[/\\])?[\w./~\\-]*[/\\][\w.-]+\.(?:ts|tsx|js|jsx|py|go|rs|java|kt|swift|rb|sh|md|json|yaml|yml|toml|css|scss|html|sql|c|cpp|h|hpp|cs|vue|svelte|php|xml|png|jpg|jpeg|gif|webp|bmp|ico|svg|docx|doc|xlsx|xls|pptx|ppt|pdf)\b/g
         let m: RegExpExecArray | null
         while ((m = fileRe.exec(fullText)) !== null) {
           links.push({ startIndex: m.index, length: m[0].length, text: m[0], type: 'file' })
@@ -320,9 +275,11 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
             text: l.text,
             activate(_event: MouseEvent, linkText: string) {
               if (l.type === 'url') {
-                window.api.browser.open(linkText).then(r => {
-                  if (r?.error) window.api.notification.show('Browser', r.error)
-                })
+                if (!window.api.browser) {
+                  void window.api.shell.openExternal(linkText)
+                  return
+                }
+                void window.api.browser.open(linkText)
               } else {
                 onFileClick?.(linkText)
               }
@@ -334,28 +291,18 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
 
     // PTY data → terminal
     const token = crypto.randomUUID()
-    // Only one bounded write per shell may be in flight. The main process
-    // retains unacknowledged data for replay and pauses the PTY at high water.
-    let pending = ''
-    let writing = false
-    let disposed = false
-    const drain = () => {
-      if (!ptyId || disposed || writing || !pending) return
-      const chunk = document.hidden ? pending : pending.slice(0, activeRef.current ? 32768 : 24576)
-      pending = pending.slice(chunk.length)
-      writing = true
-      term.write(chunk, () => {
-        if (disposed) return
-        window.api.pty.consumed(ptyId, token, chunk.length)
-        writing = false
-        // Let xterm finish this parser pass before scheduling the next batch.
-        if (pending) queueMicrotask(drain)
-      })
-    }
-    const removeDataListener = ptyId ? window.api.pty.subscribe(ptyId, token, data => {
-      pending += data
-      drain()
-    }) : undefined
+    const output = ptyId ? terminalOutput(
+      term,
+      () => activeRef.current,
+      count => window.api.pty.consumed(ptyId, token, count),
+    ) : undefined
+    outputRef.current = output
+    const removeDataListener = ptyId && output
+      ? window.api.pty.subscribe(ptyId, token, data => {
+          viewport.beforeWrite(data)
+          output.push(data)
+        })
+      : undefined
 
     // Stop repainting an idle cursor. Resume blinking only during interaction.
     let idleCursor: ReturnType<typeof setTimeout> | undefined
@@ -369,6 +316,7 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
 
     // Terminal input → PTY
     const disposable = term.onData((data) => {
+      output?.flush()
       onInteraction()
       if (ptyId) {
         window.api.pty.write(ptyId, data)
@@ -376,15 +324,17 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
     })
 
     return () => {
-      disposed = true
+      outputRef.current = undefined
+      output?.dispose()
       clearTimeout(idleCursor)
       container.removeEventListener('pointerdown', onInteraction)
+      container.removeEventListener('paste', pasteScreenshot, true)
       disposable.dispose()
       linkDisposable.dispose()
       try { removeDataListener?.() } catch { /* ignore */ }
-      resizeObserver.disconnect()
-      window.removeEventListener('resize', doFit)
-      term.dispose()
+      viewportRef.current = null
+      termRef.current = null
+      viewport.dispose()
     }
   }, [ptyId])
 
@@ -392,10 +342,7 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
   useEffect(() => {
     if (termRef.current) {
       termRef.current.options.fontSize = fontSize
-      safeFit(containerRef.current, fitAddonRef.current)
-      if (ptyId && termRef.current) {
-        window.api.pty.resize(ptyId, termRef.current.cols, termRef.current.rows)
-      }
+      viewportRef.current?.fit()
     }
   }, [fontSize, ptyId])
 
@@ -409,12 +356,16 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
   // Focus terminal when tab becomes active
   useEffect(() => {
     activeRef.current = isActive
-    if (!isActive && termRef.current) termRef.current.options.cursorBlink = false
-    if (isActive && termRef.current) {
-      termRef.current.focus()
-      safeFit(containerRef.current, fitAddonRef.current)
+    if (isActive) {
+      viewportRef.current?.open()
+      outputRef.current?.flush()
+      if (searchInputRef.current) searchInputRef.current.focus()
+      else termRef.current?.focus()
+    } else {
+      if (termRef.current) termRef.current.options.cursorBlink = false
+      viewportRef.current?.suspend()
     }
-  }, [isActive, focusRequest])
+  }, [isActive, focusRequest, ptyId])
 
   // Cleanup pending image object URL on unmount
   useEffect(() => {
@@ -423,31 +374,38 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
     }
   }, [pendingImage])
 
+  const closeSearch = useCallback(() => {
+    setShowSearch(false)
+    viewportRef.current?.releaseSearch()
+    termRef.current?.focus()
+  }, [])
+
   // Global Escape to close search
   useEffect(() => {
-    if (!showSearch) return
+    if (!showSearch || !isActive) return
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setShowSearch(false)
-        searchAddonRef.current?.clearDecorations()
-        termRef.current?.focus()
-      }
+      if (e.key === 'Escape') closeSearch()
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [showSearch])
+  }, [showSearch, isActive, closeSearch])
 
   // Auto-focus search input
   useEffect(() => {
-    if (showSearch) searchInputRef.current?.focus()
-  }, [showSearch])
+    if (showSearch && isActive) searchInputRef.current?.focus()
+  }, [showSearch, isActive])
 
   const handleSearch = useCallback((query: string, direction: 'next' | 'prev' = 'next') => {
-    if (!searchAddonRef.current || !query) return
+    if (!query) {
+      viewportRef.current?.releaseSearch()
+      return
+    }
+    const search = viewportRef.current?.search
+    if (!search) return
     if (direction === 'next') {
-      searchAddonRef.current.findNext(query)
+      search.findNext(query)
     } else {
-      searchAddonRef.current.findPrevious(query)
+      search.findPrevious(query)
     }
   }, [])
 
@@ -463,7 +421,7 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
         overflow: 'hidden'
       }}
     >
-      <div ref={containerRef} style={{ position: 'absolute', inset: 0 }} />
+      <div data-testid="terminal-viewport" ref={containerRef} style={{ position: 'absolute', inset: 0 }} />
 
       {/* Search bar */}
       {showSearch && (
@@ -480,11 +438,6 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 handleSearch(searchQuery, e.shiftKey ? 'prev' : 'next')
-              }
-              if (e.key === 'Escape') {
-                setShowSearch(false)
-                searchAddonRef.current?.clearDecorations()
-                termRef.current?.focus()
               }
             }}
             placeholder="Find..."
@@ -511,7 +464,7 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
             }}
           >&#x25BC;</button>
           <button
-            onClick={() => { setShowSearch(false); searchAddonRef.current?.clearDecorations(); termRef.current?.focus() }}
+            onClick={closeSearch}
             style={{
               background: 'none', border: 'none', color: 'var(--text-muted)',
               cursor: 'pointer', fontSize: 14, padding: '2px 4px', lineHeight: 1,
@@ -545,18 +498,25 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
               {' · PNG'}
             </div>
           </div>
+          {pasteError && <span role="alert">{t('terminal.pasteError')}</span>}
           <button
-            onClick={() => {
-              if (ptyId) {
-                const escaped = pendingImage.path.includes(' ') ? `"${pendingImage.path}"` : pendingImage.path
+            data-testid="insert-image"
+            disabled={saving || pasteError}
+            onClick={async () => {
+              if (!ptyId || saving) return
+              setSaving(true)
+              try {
+                const path = await window.api.clipboard.saveImage(await pendingImage.file.arrayBuffer())
+                if (!mountedRef.current) return
+                const escaped = "'" + path.replaceAll("'", "'\\''") + "'"
                 window.api.pty.write(ptyId, escaped)
+                setPendingImage(null)
+                termRef.current?.focus()
+              } catch {
+                setPasteError(true)
+              } finally {
+                setSaving(false)
               }
-              URL.revokeObjectURL(pendingImage.objectUrl)
-              setPendingImage(null)
-              termRef.current?.focus()
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.click()
             }}
             autoFocus
             style={{
@@ -565,11 +525,12 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
               cursor: 'pointer', whiteSpace: 'nowrap',
             }}
           >
-            Send to Claude ↵
+            {t('terminal.insertImage')} ↵
           </button>
           <button
+            disabled={saving}
             onClick={() => {
-              URL.revokeObjectURL(pendingImage.objectUrl)
+              setPasteError(false)
               setPendingImage(null)
               termRef.current?.focus()
             }}
@@ -579,10 +540,10 @@ export function TerminalView({ ptyId, isActive, focusRequest, cwd, onFileClick }
               cursor: 'pointer', whiteSpace: 'nowrap',
             }}
           >
-            Cancel
+            {t('terminal.cancel')}
           </button>
         </div>
       )}
     </div>
   )
-}
+})

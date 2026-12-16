@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { ChatMeta } from '../../../../main/chat/chat-types'
+import type { ChatMeta } from '../../../../shared/chat'
 import { useChatStore } from '../../../stores/chat'
 
 interface Props {
@@ -29,7 +29,7 @@ export function ChatListItem({ chat, active, onRequestDelete }: Props) {
     <div
       className="chat-list-item"
       onClick={() => !editing && selectChat(chat.id)}
-      onDoubleClick={() => setEditing(true)}
+      onDoubleClick={() => !inflight && setEditing(true)}
       style={{
         padding: '8px 12px',
         cursor: editing ? 'text' : 'pointer',
@@ -97,6 +97,7 @@ export function ChatListItem({ chat, active, onRequestDelete }: Props) {
           )}
           <button
             className="chat-item-delete"
+            disabled={!!inflight}
             onClick={(e) => {
               e.stopPropagation()
               onRequestDelete(chat)

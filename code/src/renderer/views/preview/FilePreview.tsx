@@ -56,8 +56,7 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
     setHtmlContent('')
     setImageDataUrl(null)
     setIsBinary(false)
-    const request = crypto.randomUUID()
-    window.api.fs.preview(absolutePath, request, offset).then(result => {
+    window.api.fs.preview(absolutePath, offset).then(result => {
       if (!current) return
       if (result.kind === 'image') {
         url = URL.createObjectURL(new Blob([new Uint8Array(result.bytes)], { type: result.mime }))
@@ -72,7 +71,6 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
     }).finally(() => { if (current) setLoading(false) })
     return () => {
       current = false
-      window.api.fs.cancelPreview(request)
       if (url) URL.revokeObjectURL(url)
     }
   }, [absolutePath, offset, t])
@@ -169,18 +167,6 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
           </svg>
           <span style={{ fontSize: 13 }}>Binary file — cannot preview</span>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              onClick={() => window.api.shell.openPath(absolutePath)}
-              onMouseEnter={() => setHovered('openDefault')}
-              onMouseLeave={() => setHovered(null)}
-              style={{
-                padding: '6px 16px', fontSize: 12, borderRadius: 6,
-                background: 'var(--accent)', color: '#fff', border: 'none', cursor: 'pointer',
-                opacity: hovered === 'openDefault' ? 0.85 : 1,
-              }}
-            >
-              Open with Default App
-            </button>
             <button
               onClick={() => window.api.shell.showItemInFolder(absolutePath)}
               onMouseEnter={() => setHovered('reveal')}

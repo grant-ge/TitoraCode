@@ -1,0 +1,77 @@
+import { Channel, invoke } from '@tauri-apps/api/core'
+import { onEvent } from './events'
+import type { NetworkEnvironment, NetworkProfile, NodeChoice, NodeCatalog, NodeGroup, NodeDelay, ProfileKey, ProfileList } from '../../shared/network'
+import { getT, type TranslationKey } from '../i18n'
+
+const errors: Record<string, TranslationKey> = {
+  invalid_name: 'profiles.invalid', duplicate_name: 'profiles.duplicate', stale_profile: 'profiles.stale',
+  active_profile: 'profiles.active', profile_limit: 'profiles.limit', library_full: 'profiles.full',
+  storage_error: 'nodes.storage', invalid_snapshot: 'nodes.storage', keychain_unavailable: 'nodes.keychain',
+  exit_mismatch: 'nodes.mismatch', verification_failed: 'nodes.unverified', invalid_ip: 'nodes.ipv4',
+  rollback_failed: 'nodes.rollback', core_failed: 'nodes.failed', core_missing: 'nodes.failed', core_invalid: 'nodes.failed',
+  browser_unavailable: 'browser.unavailable',
+  network_busy: 'nodes.busy', refresh_subscription: 'nodes.invalid', missing_node: 'nodes.missing',
+  tunnel_unavailable: 'nodes.deviceMissing', tunnel_failed: 'nodes.deviceFailure', tunnel_cleanup: 'nodes.deviceCleanup',
+  tunnel_lost: 'nodes.deviceLost', network_unavailable: 'nodes.deviceLost',
+  invalid_address: 'nodes.hint', cancelled: 'nodes.cancelled',
+}
+function message(code: unknown) {
+  return getT()(errors[String(code)] || 'network.error')
+}
+
+function decode(raw: NetworkEnvironment): NetworkEnvironment {
+  const tunnel = raw.appProxy?.tunnel
+  if (tunnel?.error) tunnel.error = message(tunnel.error)
+  return { ...raw, choice: raw.choice ?? undefined, stage: raw.stage ?? undefined, error: raw.error ? message(raw.error) : '' }
+}
+
+async function action(action: 'enable' | 'stop' | 'save' | 'resume' | 'test' | 'select' | 'switch' | 'remove', profile?: NetworkProfile, choice?: NodeChoice, key?: ProfileKey) {
+  try {
+    const written = await invoke<ProfileKey | null>('network_action', { action, profile, choice, ...(key && { key }) })
+    return { success: true, key: written ?? undefined }
+  } catch (error) {
+    return { success: false, error: message(error) }
+  }
+}
+
+const network = {
+  stop: () => action('stop'),
+  testConnectivity: () => action('test'),
+  state: () => invoke<NetworkEnvironment>('network_state').then(decode),
+  profiles: () => invoke<ProfileList>('network_profiles').catch(code => { throw new Error(message(code)) }),
+  switchProfile: (key: ProfileKey) => action('switch', undefined, undefined, key),
+  remove: (key: ProfileKey) => action('remove', undefined, undefined, key),
+  profile: (id?: string) => invoke<NetworkProfile | null>('network_profile', { id }).catch(code => { throw new Error(message(code)) }),
+  enable: (profile: NetworkProfile) => action('enable', profile),
+  save: (profile: NetworkProfile) => action('save', profile),
+  cancel: () => cancel(),
+  onChange: (callback: (state: NetworkEnvironment) => void) =>
+    onEvent<NetworkEnvironment>('network-changed', state => callback(decode(state))),
+}
+
+function cancel(job?: string) {
+  return invoke<void>('network_cancel', job ? { job } : {}).catch(() => {
+    console.error('Could not cancel network operation')
+  })
+}
+
+const nodes = {
+  get: (id: string) => invoke<NodeCatalog>('network_catalog', { id }),
+  import: (job: string, profile: NetworkProfile) => invoke<NodeCatalog>('network_import', { job, profile }),
+  measure: (job: string, id: string, group: NodeGroup, relay: string | undefined, onProgress: (completed: number) => void) =>
+    invoke<NodeDelay[]>('network_measure', { job, id, group, relay, progress: new Channel<number>(onProgress) }),
+  cancel: (job: string) => cancel(job),
+  select: (choice: NodeChoice) => action('select', undefined, choice),
+  resume: () => action('resume'),
+}
+
+export const deviceTunnel = async (enabled: boolean) => {
+  try {
+    await invoke('network_tunnel', { enabled })
+    return { success: true }
+  } catch (error) {
+    return { success: false, error: message(error) }
+  }
+}
+
+export const networkBridge = { network, nodes }

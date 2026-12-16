@@ -1,17 +1,15 @@
+import type { Engine } from '../shared/terminal'
 import { useLayoutEffect, useCallback, useRef, useEffect, useState } from 'react'
 import { recentShell, useTerminalStore } from './stores/terminal'
-import { useAppStore } from './stores/app'
 import { useSettingsStore, applyTheme } from './stores/settings'
+import { useDesktop } from './stores/desktop'
 import { useNetworkStore } from './stores/network'
 import { TerminalView } from './views/terminal/TerminalView'
 import { Sidebar } from './views/sidebar/Sidebar'
-import { SetupScreen, startInstall, startToolsInstall } from './views/setup/SetupScreen'
-import { DetectionConsent } from './views/settings/NetworkDetectionPanel'
 import { SettingsPanel } from './views/settings/SettingsPanel'
 import { StatusBar } from './views/statusbar/StatusBar'
 import { CommandPalette } from './views/command-palette/CommandPalette'
 import { HistoryView } from './views/history/HistoryView'
-import { StatsView } from './views/stats/StatsView'
 import { FilePreview } from './views/preview/FilePreview'
 import { ChatDrawer } from './views/chat/ChatDrawer'
 import { ChatErrorBoundary } from './views/chat/ChatErrorBoundary'
@@ -31,11 +29,6 @@ export function shortenPath(p: string): string {
   return p.replace(/\\/g, '/')
 }
 
-/** Get last segment of a path (works with both / and \) */
-function pathBasename(p: string): string {
-  return p.replace(/\\/g, '/').split('/').pop() || 'terminal'
-}
-
 const IDE_SCHEMES: Record<string, string> = {
   vscode: 'vscode://',
   cursor: 'cursor://',
@@ -43,45 +36,57 @@ const IDE_SCHEMES: Record<string, string> = {
 }
 
 export function TerminalApp() {
-  const { tabs, activeTabId, addTab, removeTab, setActiveTab } = useTerminalStore()
-  const { phase, setPhase, setCliInfo } = useAppStore()
+  const { tabs, activeTabId, addTab, removeTab, setActiveTab, recovery, restore } = useTerminalStore()
   const environment = useNetworkStore(s => s.environment)
   const activeTab = tabs.find(tab => tab.id === activeTabId)
-  const initRef = useRef(false)
-  const [showSetupDetails, setShowSetupDetails] = useState(false)
-  const [showSettings, setShowSettings] = useState(false)
+  const [showSettings, setShowSettings] = useState<boolean | 'cli'>(false)
   const [pendingCloseTabId, setPendingCloseTabId] = useState<string | null>(null)
   const [showCommandPalette, setShowCommandPalette] = useState(false)
   const pendingCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [appUpdateStatus, setAppUpdateStatus] = useState<{
-    type: string; version?: string; percent?: number; message?: string
-  } | null>(null)
-  const [appUpdateDismissed, setAppUpdateDismissed] = useState(false)
-  const { t } = useI18n()
+  const { t, language } = useI18n()
+  const [interrupted, setInterrupted] = useState(!!window.api.interrupted)
+  const dismissRecovery = () => {
+    setInterrupted(false)
+    void window.api.system?.acknowledge().catch(() => {})
+  }
+  useEffect(() => {
+    if (window.api.system) void useDesktop.getState().menu(language === 'zh')
+  }, [language])
   const [dragOver, setDragOver] = useState(false)
   const dragCounterRef = useRef(0)
   const [showHistory, setShowHistory] = useState(false)
-  const [createError, setCreateError] = useState<{ cwd: string; message: string } | null>(null)
+  const [createError, setCreateError] = useState<{ cwd: string; message: string; engine?: Engine } | null>(null)
   const [focusRequest, requestFocus] = useState(0)
   const selectTerminal = useCallback((id: string) => {
     setShowHistory(false)
     setActiveTab(id)
     requestFocus(n => n + 1)
   }, [setActiveTab])
-  const [showStats, setShowStats] = useState(false)
-  const [previewFile, setPreviewFile] = useState<string | null>(null)
-  // Transient alert shown when connectivity fails mid-session and we're
-  // auto-recovering. Distinct from NetworkIndicator (statusbar) — this is
-  // a foreground toast because users miss the small dot.
+  const previewFile = activeTab?.previewFile
+  const showFile = useCallback(async (path: string) => {
+    const store = useTerminalStore.getState()
+    const tab = store.tabs.find(item => item.id === store.activeTabId)
+    if (!tab) return
+    if (tab.ptyId && !path.startsWith('/')) {
+      if (path.startsWith('~/')) path = window.api.homedir + path.slice(1)
+      else path = (await window.api.pty.cwd(tab.ptyId).catch(() => null) || tab.cwd) + '/' + path
+    }
+    store.updateTab(tab.id, { previewFile: path })
+  }, [])
   const [networkAlert, setNetworkAlert] = useState<{
     type: 'warning' | 'error'; message: string; actionLabel?: string; onAction?: () => void
   } | null>(null)
+  useEffect(() => {
+    const show = (event: Event) => setNetworkAlert({ type: 'error', message: (event as CustomEvent<string>).detail })
+    window.addEventListener('browser-error', show)
+    return () => window.removeEventListener('browser-error', show)
+  }, [])
   const chatDrawerOpen = useSettingsStore(s => s.chatDrawerOpen)
   const setChatDrawerOpen = useSettingsStore(s => s.setChatDrawerOpen)
 
   // Chat mode hooks — always active so events aren't missed when drawer is closed
   useChatStream()
-  useChatList()
+  useChatList(chatDrawerOpen)
 
   // Trigger xterm refit after chat drawer open/close changes flex layout
   useEffect(() => {
@@ -90,92 +95,33 @@ export function TerminalApp() {
   }, [chatDrawerOpen])
 
   const handleNewTabRef = useRef<(cwd?: string) => void>(() => {})
-  useEffect(() => {
-    if (environment.health === 'unstable') {
-      setNetworkAlert({ type: 'warning', message: t('network.alert.unstable'),
-        actionLabel: t('network.alert.reconnectNow'), onAction: () => { void window.api.tun.reconnect(true) } })
-    } else if (environment.health === 'recovering') {
-      setNetworkAlert({ type: 'error', message: t('network.alert.reconnecting') })
-    } else if (environment.health === 'failed') {
-      setNetworkAlert({ type: 'error', message: t('network.alert.reconnectFailed') })
-    } else setNetworkAlert(null)
-  }, [environment.health, t])
-
-  const checkCliAndProceed = useCallback(async () => {
-    const { setInstallError, setInstallSteps } = useAppStore.getState()
-    setPhase('checking')
-    setInstallError(null)
-    setInstallSteps([])
-    const info = await window.api.cli.getInfo('claude')
-    setCliInfo(info.installed, info.version)
-
-    if (window.api.cli.bundled) {
-      const codex = await window.api.cli.getInfo('codex')
-      if (!info.installed || !codex.installed) throw new Error(getT()('setup.bundleMissing'))
-      setPhase('ready')
-      return
-    }
-
-    if (!info.installed && !await startInstall()) return
-    if (!await window.api.tools.isAllInstalled() && !await startToolsInstall()) return
-    setPhase('ready')
-
-    // Background: ensure Codex CLI is installed too. Best-effort, non-blocking,
-    // idempotent. If the user already has it we skip. Failures (no network,
-    // OSS down) are logged but don't affect Claude's flow.
-    void (async () => {
-      try {
-        const codex = await window.api.cli.getInfo('codex')
-        if (codex.installed) return
-        console.log('[checkCli] installing Codex CLI (background)...')
-        const r = await window.api.cli.install('codex')
-        if (!r.success) console.warn('[checkCli] codex install failed:', r.error)
-        else console.log('[checkCli] codex installed')
-      } catch (err) {
-        console.warn('[checkCli] codex install threw:', err)
-      }
-    })()
-  }, [setCliInfo, setPhase])
-
-  const prepareWorkspace = useCallback(() => {
-    void checkCliAndProceed().catch(err => {
-      useAppStore.getState().setInstallError((err as Error).message)
-      setPhase('error')
-    })
-  }, [checkCliAndProceed, setPhase])
 
   useEffect(() => {
-    if (initRef.current) return
-    initRef.current = true
-    prepareWorkspace()
-    void window.api.pty.sessions().then(sessions => {
-      useTerminalStore.getState().restore(sessions.map(session => ({
-        id: session.id, ptyId: session.id, title: pathBasename(session.cwd), cwd: session.cwd,
-        timeZone: session.timeZone, environmentKey: session.environmentKey,
-        region: session.region, environmentVersion: session.environmentVersion, isExited: session.exited,
-      })))
-    })
-  }, [prepareWorkspace])
+    void restore()
+  }, [restore])
 
-  const handleNewTab = useCallback(async (cwd?: string) => {
+  const handleNewTab = useCallback(async (cwd?: string, engine?: Engine) => {
     const targetCwd = cwd || (tabs.length > 0 ? tabs[tabs.length - 1].cwd : DEFAULT_CWD)
 
-    // Open a plain shell — user picks `claude` or `codex` themselves.
-    // Both binaries are on PATH (see main/index.ts engine PATH injection).
+    // Launch engines in their own PTY, never by typing into a running shell.
     setCreateError(null)
     try {
-      const result = await window.api.pty.create({ cwd: targetCwd, launchClaude: false })
-      if (!result.id) throw new Error(result.error || t('tab.createFailed'))
+      const result = await window.api.pty.create({ cwd: targetCwd, engine })
+      if ('error' in result) throw new Error(result.error || t('tab.createFailed'))
       setShowHistory(false)
-      addTab({ id: result.id, ptyId: result.id, title: pathBasename(targetCwd), cwd: targetCwd,
-        timeZone: result.timeZone, environmentKey: result.environmentKey,
-        region: result.region, environmentVersion: result.environmentVersion })
+      addTab(result)
     } catch (error) {
-      setCreateError({ cwd: targetCwd, message: (error as Error).message })
+      const message = error instanceof Error ? error.message : String(error)
+      setCreateError({ cwd: targetCwd, engine, message: message === 'cli_missing' ? t('cli.unavailable') : message })
       return
     }
     saveRecentProject(targetCwd)
   }, [tabs, addTab, t])
+
+  const newTerminalHere = async (tab: TerminalTab) => {
+    const cwd = tab.ptyId ? await window.api.pty.cwd(tab.ptyId).catch(() => null) : null
+    await handleNewTab(cwd || tab.cwd)
+  }
 
   const openProject = useCallback((cwd: string) => {
     const store = useTerminalStore.getState()
@@ -240,23 +186,8 @@ export function TerminalApp() {
     return () => { unsub() }
   }, [])
 
-  // App auto-update status listener
   useEffect(() => {
-    const unsub = window.api.appUpdate.onStatus((status) => {
-      setAppUpdateStatus(status)
-      // Auto-show toast when status changes to actionable states
-      if (status.type === 'available' || status.type === 'downloaded' || status.type === 'downloading' || status.type === 'error') {
-        setAppUpdateDismissed(false)
-      }
-    })
-    // Periodic re-check every 2 hours
-    const recheckTimer = setInterval(() => {
-      window.api.appUpdate.check()
-    }, 2 * 60 * 60 * 1000)
-    return () => { unsub(); clearInterval(recheckTimer) }
-  }, [])
-
-  useEffect(() => {
+    if (!window.api.mihomo) return
     const store = useNetworkStore.getState()
     let received = false
     const offEnvironment = window.api.network.onChange(state => {
@@ -266,21 +197,10 @@ export function TerminalApp() {
     let mounted = true
     window.api.network.state().then(state => {
       if (mounted && !received) store.setEnvironment(state)
+    }).catch(() => {
+      if (mounted && !received) setNetworkAlert({ type: 'error', message: getT()('network.error') })
     })
-    const offStatus = window.api.tun.onStatusUpdate(update => {
-      store.applyStatusUpdate(update)
-    })
-    return () => { mounted = false; offEnvironment(); offStatus() }
-  }, [])
-
-  // Desktop notifications
-  useEffect(() => {
-    const unsub = window.api.notification.onShouldShow(() => {
-      const settings = useSettingsStore.getState()
-      if (!settings.notificationsEnabled) return
-      window.api.notification.show('Task Complete', 'Claude Code has finished the task.')
-    })
-    return () => { unsub() }
+    return () => { mounted = false; offEnvironment() }
   }, [])
 
   // Global keyboard shortcuts
@@ -299,10 +219,6 @@ export function TerminalApp() {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'h') {
         e.preventDefault()
         setShowHistory(prev => !prev)
-      }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 's') {
-        e.preventDefault()
-        setShowStats(prev => !prev)
       }
       // Cmd+Shift+L: toggle chat drawer
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
@@ -370,44 +286,20 @@ export function TerminalApp() {
     e.stopPropagation()
   }, [])
 
-  const handleDrop = useCallback(async (e: React.DragEvent) => {
+  const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault()
     e.stopPropagation()
     dragCounterRef.current = 0
     setDragOver(false)
+  }, [])
 
-    const files = Array.from(e.dataTransfer.files)
-    if (files.length === 0) return
-
-    for (const file of files) {
-      const filePath = window.api.getPathForFile(file)
-      if (!filePath) continue
-
-      const isDir = await window.api.fs.isDirectory(filePath)
-      if (isDir) {
-        // Directory → new tab
-        handleNewTab(filePath)
-      } else {
-        // File → insert path into active PTY
-        const store = useTerminalStore.getState()
-        const activeTab = store.tabs.find(t => t.id === store.activeTabId)
-        if (activeTab?.ptyId) {
-          const escaped = filePath.includes(' ') ? `"${filePath}"` : filePath
-          window.api.pty.write(activeTab.ptyId, escaped)
-        }
-      }
-    }
-  }, [handleNewTab])
-
-  const detection = environment.detection
-  const effective = detection?.effective
-  const environmentKey = (detection?.checking && !detection.report) || environment.stage ? undefined : effective?.key
-  const stale = activeTab && !activeTab.isExited && effective && environmentKey && activeTab.environmentKey !== environmentKey
+  const environmentKey = environment.stage ? undefined : environment.appProxy?.key
+  const stale = activeTab && !activeTab.isExited && environmentKey && activeTab.environmentKey !== environmentKey
 
   return (
     <div
       style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}
-      data-setup-phase={phase}
+      data-testid="workspace"
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
@@ -454,35 +346,34 @@ export function TerminalApp() {
         onSelect={selectTerminal}
         onClose={handleCloseTab}
         onNew={handleSelectDirectory}
+        onNewHere={newTerminalHere}
         onCommandPalette={() => setShowCommandPalette(true)}
-        onSettings={() => { setShowSettings(true); window.api.analytics?.track('settings_open') }}
+        onSettings={() => setShowSettings(true)}
         onToggleChat={() => useSettingsStore.getState().toggleChatDrawer()}
         chatDrawerOpen={chatDrawerOpen}
       />
-      {phase !== 'ready' && !(phase === 'checking' && window.api.cli.bundled) && (
-        <div>
-          <button onClick={() => setShowSetupDetails(v => !v)}>
-            {phase === 'error' ? t('setup.inspectError') : phase === 'checking' ? t('setup.checking') : t('setup.settingUp')}
-          </button>
-          {showSetupDetails && <SetupScreen onRetry={prepareWorkspace} />}
-        </div>
-      )}
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
         <Sidebar
-          onSettings={() => { setShowSettings(true); window.api.analytics?.track('settings_open') }}
+          onSettings={() => setShowSettings(true)}
           onNewSession={handleSelectDirectory}
           onCommandPalette={() => setShowCommandPalette(true)}
-          onStats={() => setShowStats(true)}
-          onFileClick={(path) => setPreviewFile(path)}
+          onFileClick={showFile}
           onOpenProject={openProject}
           onSelectTerminal={selectTerminal}
         />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          {!tabs.length && !showHistory && !showSettings && environment.phase === 'off' && detection?.settings.consent === 'ask' &&
-            <DetectionConsent welcome />}
+          {recovery === 'failed' && <div className="terminal-notice" role="alert" data-testid="restore-failed">
+            <span>{t('terminal.restoreFailed')}</span>
+            <button onClick={() => void restore()}>{t('setup.retry')}</button>
+          </div>}
+          {interrupted && <div className="terminal-notice" role="status" data-testid="workspace-recovery">
+            <span>{t('desktop.interrupted')}</span>
+            <button onClick={() => { dismissRecovery(); setShowHistory(true) }}>{t('history.title')}</button>
+            <button onClick={dismissRecovery}>{t('desktop.dismiss')}</button>
+          </div>}
           {createError && <div className="terminal-notice" role="alert">
             <span>{t('tab.createFailed')} · {createError.message}</span>
-            <button onClick={() => void handleNewTab(createError.cwd)}>{t('setup.retry')}</button>
+            <button onClick={() => void handleNewTab(createError.cwd, createError.engine)}>{t('setup.retry')}</button>
             <button onClick={() => setCreateError(null)}>{t('network.cancel')}</button>
           </div>}
           {showHistory && (
@@ -498,17 +389,14 @@ export function TerminalApp() {
             <div style={{ display: showHistory ? 'none' : 'flex', flex: 1, flexDirection: 'column', minHeight: 0 }}>
               {activeTab?.isExited && <div className="terminal-notice" role="status">
                 <span>{t('tab.exited')}</span>
-                <button onClick={() => void handleNewTab(activeTab.cwd)}>{t('tab.reopen')}</button>
+                <button onClick={() => void handleNewTab(activeTab.cwd, activeTab.engine)}>{t('tab.reopen')}</button>
               </div>}
               {stale && activeTab.dismissedEnvironment !== environmentKey && (
                 <div role="status" className="terminal-notice">
                   <span>
-                    {t('detect.changed', { old: activeTab.timeZone, zone: effective.timeZone, lang: effective.language })}
+                    {t('nodes.workspaceChanged')}
                   </span>
-                  <button onClick={async () => {
-                    const cwd = activeTab.ptyId ? await window.api.pty.cwd(activeTab.ptyId).catch(() => null) : null
-                    await handleNewTab(cwd || activeTab.cwd)
-                  }}>{t('network.newHere')}</button>
+                  <button onClick={() => void newTerminalHere(activeTab)}>{t('network.newHere')}</button>
                   <button onClick={() => {
                     useTerminalStore.getState().updateTab(activeTab.id, { dismissedEnvironment: environmentKey })
                     requestFocus(n => n + 1)
@@ -521,10 +409,9 @@ export function TerminalApp() {
                     <TerminalView
                       key={tab.id}
                       ptyId={tab.ptyId}
-                      focusRequest={focusRequest}
+                      focusRequest={tab.id === activeTabId ? focusRequest : 0}
                       isActive={!showHistory && tab.id === activeTabId}
-                      cwd={tab.cwd}
-                      onFileClick={(path) => setPreviewFile(path)}
+                      onFileClick={showFile}
                     />
                   ))}
                 </div>
@@ -533,13 +420,23 @@ export function TerminalApp() {
                     key={JSON.stringify([activeTab?.cwd, previewFile])}
                     filePath={previewFile}
                     cwd={tabs.find(t => t.id === activeTabId)?.cwd || DEFAULT_CWD}
-                    onClose={() => setPreviewFile(null)}
+                    onClose={() => activeTab && useTerminalStore.getState().updateTab(activeTab.id, { previewFile: undefined })}
                   />
                 )}
               </div>
             </div>
           )}
-          <StatusBar onSettings={() => setShowSettings(true)} />
+          <StatusBar onSettings={() => setShowSettings(true)}
+            onHistory={() => setShowHistory(value => !value)}
+            onLaunch={async engine => {
+              if (window.api.cliVersions && !(await window.api.cli.getInfo(engine, false)).installed) {
+                setShowSettings('cli')
+                return
+              }
+              const current = activeTab?.ptyId ? await window.api.pty.cwd(activeTab.ptyId).catch(() => null) : null
+              const cwd = current || activeTab?.cwd || await window.api.shell.selectDirectory()
+              if (cwd) await handleNewTab(cwd, engine)
+            }} />
         </div>
         {chatDrawerOpen && (
           <ChatErrorBoundary onFallbackToCliMode={() => setChatDrawerOpen(false)}>
@@ -548,8 +445,7 @@ export function TerminalApp() {
         )}
       </div>
 
-      {showStats && <StatsView onClose={() => setShowStats(false)} />}
-      {showSettings && <SettingsPanel onClose={() => { setShowSettings(false); requestFocus(n => n + 1) }} />}
+      {showSettings && <SettingsPanel openCli={showSettings === 'cli'} onClose={() => { setShowSettings(false); requestFocus(n => n + 1) }} />}
       {showCommandPalette && (
         <CommandPalette
           onClose={() => setShowCommandPalette(false)}
@@ -561,18 +457,6 @@ export function TerminalApp() {
           }}
         />
       )}
-      {appUpdateStatus && !appUpdateDismissed && appUpdateStatus.type === 'available' && (
-        <AppUpdateToast
-          status={appUpdateStatus}
-          bottomOffset={16}
-          onDownload={() => {
-            const v = appUpdateStatus.version || ''
-            const url = `https://github.com/grant-ge/TitoraCode/releases/tag/v${encodeURIComponent(v)}`
-            window.api.shell.openExternal(url)
-          }}
-          onDismiss={() => setAppUpdateDismissed(true)}
-        />
-      )}
       {networkAlert && (
         <NetworkAlertToast
           type={networkAlert.type}
@@ -580,7 +464,7 @@ export function TerminalApp() {
           actionLabel={networkAlert.actionLabel}
           onAction={networkAlert.onAction}
           onDismiss={() => setNetworkAlert(null)}
-          bottomOffset={appUpdateStatus && !appUpdateDismissed ? 88 : 16}
+          bottomOffset={16}
         />
       )}
     </div>
@@ -589,7 +473,7 @@ export function TerminalApp() {
 
 // --- Recent projects persistence ---
 
-const RECENT_PROJECTS_KEY = 'inkess-recent-projects'
+const RECENT_PROJECTS_KEY = 'titora-recent-projects'
 const MAX_RECENT = 10
 
 function saveRecentProject(cwd: string) {
@@ -613,7 +497,8 @@ export function getRecentProjects(): string[] {
 
 import type { TerminalTab } from './stores/terminal'
 
-function TitleTabBar({ tabs, environmentKey, onShowEnvironment, activeTabId, onSelect, onClose, onNew, pendingCloseTabId, onCommandPalette, onSettings, onToggleChat, chatDrawerOpen }: {
+function TitleTabBar({ tabs, environmentKey, onShowEnvironment, activeTabId, onSelect, onClose, onNew, onNewHere, pendingCloseTabId, onCommandPalette, onSettings, onToggleChat, chatDrawerOpen }: {
+  onNewHere: (tab: TerminalTab) => void
   environmentKey?: string; onShowEnvironment: (id: string) => void
   tabs: TerminalTab[]; activeTabId: string | null; pendingCloseTabId: string | null
   onSelect: (id: string) => void; onClose: (id: string) => void; onNew: () => void
@@ -625,7 +510,9 @@ function TitleTabBar({ tabs, environmentKey, onShowEnvironment, activeTabId, onS
     const list = listRef.current
     if (!list) return
     const selected = list.querySelector('[aria-current="true"]')
-    const reveal = () => selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const reveal = () => {
+      if (list.scrollWidth > list.clientWidth) selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
     reveal()
     const observer = new ResizeObserver(reveal)
     observer.observe(list)
@@ -651,7 +538,6 @@ function TitleTabBar({ tabs, environmentKey, onShowEnvironment, activeTabId, onS
         padding: '0 8px'
       }}
     >
-      {isMac && <div style={{ width: 70, flexShrink: 0 }} />}
       <div className="terminal-tabs titlebar-no-drag" ref={listRef} onWheel={event => {
         if (event.deltaY && !event.deltaX) event.currentTarget.scrollLeft += event.deltaY
       }}>
@@ -761,7 +647,7 @@ function TitleTabBar({ tabs, environmentKey, onShowEnvironment, activeTabId, onS
             <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06A1.65 1.65 0 0019.32 9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z" />
           </svg>
         </div>
-        <div
+        {onToggleChat && <div
           onClick={onToggleChat}
           onMouseEnter={() => setHoveredBtn('chat')}
           onMouseLeave={() => setHoveredBtn(null)}
@@ -778,37 +664,12 @@ function TitleTabBar({ tabs, environmentKey, onShowEnvironment, activeTabId, onS
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
             <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
           </svg>
-        </div>
-        {!isMac && <>
-          <div style={{ width: 1, height: 16, background: 'var(--border)', margin: '0 4px' }} />
-          {[
-            { id: 'min', title: 'Minimize', action: () => window.api.window.minimize(), icon: <rect x="3" y="11" width="18" height="2" rx="1" /> },
-            { id: 'max', title: 'Maximize', action: () => window.api.window.maximize(), icon: <rect x="3" y="3" width="18" height="18" rx="2" /> },
-            { id: 'close', title: 'Close', action: () => window.api.window.close(), icon: <><line x1="4" y1="4" x2="20" y2="20" /><line x1="20" y1="4" x2="4" y2="20" /></> },
-          ].map(({ id, title, action, icon }) => (
-            <div
-              key={id}
-              onClick={action}
-              onMouseEnter={() => setHoveredBtn(id)}
-              onMouseLeave={() => setHoveredBtn(null)}
-              title={title}
-              style={{
-                width: 40, height: 38, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                cursor: 'pointer', color: id === 'close' && hoveredBtn === 'close' ? '#fff' : 'var(--text-muted)',
-                background: hoveredBtn === id ? (id === 'close' ? '#e81123' : 'var(--bg-hover)') : 'transparent',
-                transition: 'background 0.12s, color 0.12s',
-              }}
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill={id === 'max' ? 'none' : 'none'} stroke="currentColor" strokeWidth="2">
-                {icon}
-              </svg>
-            </div>
-          ))}
-        </>}
+        </div>}
       </div>
-      {contextMenu && (
+      {contextMenu && tabs.some(tab => tab.id === contextMenu.tabId) && (
         <TabContextMenu
           tab={tabs.find(t => t.id === contextMenu.tabId)!}
+          onNewHere={onNewHere}
           x={contextMenu.x}
           y={contextMenu.y}
           onClose={() => { onClose(contextMenu.tabId); setContextMenu(null) }}
@@ -819,7 +680,8 @@ function TitleTabBar({ tabs, environmentKey, onShowEnvironment, activeTabId, onS
   )
 }
 
-function TabContextMenu({ tab, x, y, onClose, onDismiss }: {
+function TabContextMenu({ tab, x, y, onNewHere, onClose, onDismiss }: {
+  onNewHere: (tab: TerminalTab) => void
   tab: TerminalTab; x: number; y: number
   onClose: () => void; onDismiss: () => void
 }) {
@@ -837,6 +699,11 @@ function TabContextMenu({ tab, x, y, onClose, onDismiss }: {
   }, [onDismiss])
 
   const menuItems: { key: string; label: string; onClick: () => void; separator?: boolean }[] = [
+    {
+      key: 'new-here',
+      label: t('network.newHere'),
+      onClick: () => { onNewHere(tab); onDismiss() }
+    },
     {
       key: 'finder',
       label: isMac ? t('tab.openInFinder') : t('tab.openInExplorer'),
@@ -876,6 +743,7 @@ function TabContextMenu({ tab, x, y, onClose, onDismiss }: {
             <div style={{ height: 1, background: 'var(--border)', margin: '4px 8px' }} />
           )}
           <div
+            data-testid={'tab-menu-' + item.key}
             onClick={item.onClick}
             onMouseEnter={() => setHoveredItem(item.key)}
             onMouseLeave={() => setHoveredItem(null)}
@@ -1039,38 +907,6 @@ const kbdStyle: React.CSSProperties = {
   fontFamily: 'inherit', fontSize: 10, lineHeight: '16px',
 }
 
-function AppUpdateToast({ status, bottomOffset, onDownload, onDismiss }: {
-  status: { type: string; version?: string }
-  bottomOffset?: number
-  onDownload?: () => void; onDismiss: () => void
-}) {
-  const { t } = useI18n()
-  const version = status.version || ''
-  const btnStyle: React.CSSProperties = {
-    padding: '4px 12px', borderRadius: 4, border: 'none',
-    background: 'var(--accent)', color: '#fff', cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap',
-  }
-  return (
-    <div style={{
-      position: 'fixed', bottom: bottomOffset ?? 16, right: 16, background: 'var(--bg-secondary)',
-      border: '1px solid var(--border)', borderRadius: 8, padding: '12px 16px',
-      display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13, color: 'var(--text-primary)',
-      boxShadow: '0 4px 12px rgba(0,0,0,0.3)', zIndex: 1000, minWidth: 260, maxWidth: 340,
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <span style={{ flex: 1 }}>{t('appUpdate.available', { version })}</span>
-        <button onClick={onDownload} style={btnStyle}>{t('appUpdate.download')}</button>
-        <span onClick={onDismiss} style={{ cursor: 'pointer', opacity: 0.5, fontSize: 16, lineHeight: 1 }}>×</span>
-      </div>
-    </div>
-  )
-}
-
-/**
- * Foreground toast for connectivity issues detected by the ipCheck loop.
- * Lives above AppUpdateToast (bottomOffset is computed by caller).
- * Color: warning (yellow) on first notice, error (red) once we've given up.
- */
 function NetworkAlertToast({ type, message, actionLabel, onAction, onDismiss, bottomOffset }: {
   type: 'warning' | 'error'
   message: string

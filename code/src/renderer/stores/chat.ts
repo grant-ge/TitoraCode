@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import type { ChatMeta, ChatEvent, ChatEndPayload } from '../../main/chat/chat-types'
+import { getT } from '../i18n'
+import type { ChatMeta, ChatEvent, ChatEndPayload } from '../../shared/chat'
 
 export interface RenderMessage {
   id: string
@@ -31,7 +32,7 @@ interface ChatState {
   send: (chatId: string, text: string) => Promise<void>
   cancel: (chatId: string) => Promise<void>
   rename: (id: string, title: string) => Promise<void>
-  delete: (id: string, removeFiles?: boolean) => Promise<void>
+  delete: (id: string) => Promise<void>
 
   /** Called by useChatStream — appends an incoming event to the right message. */
   appendEvent: (chatId: string, event: ChatEvent) => void
@@ -50,7 +51,16 @@ function errorMessageFor(code: string | undefined): string {
     case 'cancelled': return '✋ Cancelled.'
     case 'output_too_large': return 'CLI output exceeded the maximum event size.'
     case 'timeout':   return '⏱ Response timed out. Try again.'
-    case 'cli_missing': return '⚠️ CLI binary is not installed. Install it from the setup screen.'
+    case 'cli_missing': return 'CLI not found. Check your local installation and PATH.'
+    case 'claude_failed': return 'Claude Code failed. Run claude in a terminal to check login and project access.'
+    case 'codex_failed': return 'Codex failed. Run codex in a terminal to check login and project access.'
+    case 'storage_error': return 'Could not save the conversation. Check disk space and permissions.'
+    case 'chat_full': return 'Local transcript limit reached. Start a new conversation.'
+    case 'network_unavailable': return getT()('chat.networkUnavailable')
+    case 'session_changed': return getT()('chat.sessionChanged')
+    case 'chat_corrupt': return getT()('chat.unreadable')
+    case 'session_missing': return 'The CLI did not return a session ID. Start a new conversation.'
+    case 'dir_not_found': return 'The project folder is no longer available.'
     case 'codex_not_logged_in': return '🔐 Codex is not logged in. Open a terminal and run `codex login --device-auth`, then try again.'
     case 'busy':      return '⚠️ A turn is already running for this chat.'
     case 'too_many_concurrent_chats': return '⚠️ Too many concurrent chats running. Cancel one and try again.'
@@ -93,8 +103,23 @@ function mergeTextDelta(messages: RenderMessage[], delta: string): RenderMessage
 const sending = new Set<string>()
 const recent = new Map<string, number>()
 let order = 0
+let listRequest = 0
+
+// The store replaces arrays on every edit. Reuse the size of unchanged
+// transcripts without retaining them after eviction.
+const weights = new WeakMap<RenderMessage[], { head: ChatState['historyHead'][string] | undefined; bytes: number }>()
+function historySize(s: ChatState, id: string) {
+  const messages = s.messages[id]
+  const head = s.historyHead[id]
+  const cached = weights.get(messages)
+  if (cached && cached.head === head) return cached.bytes
+  const bytes = JSON.stringify([messages, head]).length * 2
+  weights.set(messages, { head, bytes })
+  return bytes
+}
 
 function trimHistory(s: ChatState, id: string | null): Partial<ChatState> {
+  for (const key of recent.keys()) if (!s.messages[key] && key !== id) recent.delete(key)
   if (id) recent.set(id, ++order)
   const result = { messages: { ...s.messages }, historyBefore: { ...s.historyBefore },
     historyHead: { ...s.historyHead }, historySkipped: { ...s.historySkipped } }
@@ -102,7 +127,7 @@ function trimHistory(s: ChatState, id: string | null): Partial<ChatState> {
   let slots = 8
   for (const key of Object.keys(s.messages).sort((a, b) => (recent.get(b) ?? 0) - (recent.get(a) ?? 0))) {
     if (key === id || s.inflight[key] || sending.has(key)) continue
-    const size = JSON.stringify([s.messages[key], s.historyHead[key]]).length * 2
+    const size = slots > 0 ? historySize(s, key) : Infinity
     if (slots > 0 && remaining >= size) {
       slots--
       remaining -= size
@@ -124,7 +149,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
   historySkipped: {},
 
   loadChatList: async () => {
-    const chats = (await window.api.chat.list()) as ChatMeta[]
+    const request = ++listRequest
+    const chats = await window.api.chat.list()
+    if (request !== listRequest) return
     // Skip update if the list hasn't changed — prevents unnecessary sidebar
     // re-renders on every chat:listChanged broadcast.
     const prev = get().chats
@@ -136,7 +163,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   selectChat: async (id) => {
     set(s => ({ ...trimHistory(s, id), activeChatId: id }))
-    if (!get().messages[id]) await get().loadEarlier(id)
+    if (!get().messages[id]) {
+      try {
+        await get().loadEarlier(id)
+      } catch {
+        const current = get()
+        if (current.activeChatId !== id || current.messages[id] || !current.chats.some(chat => chat.id === id)) return
+        set(s => ({
+          messages: { ...s.messages, [id]: [{ id: uuid(), role: 'assistant', parts: [
+            { kind: 'text', text: getT()('chat.unreadable') },
+          ] }] },
+        }))
+      }
+    }
   },
 
   loadEarlier: async (id) => {
@@ -145,6 +184,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const page = await window.api.chat.loadHistory(id, before)
     set(s => {
       if (s.historyBefore[id] !== before || !s.chats.some(chat => chat.id === id)) return s
+      // A late page must not recreate an evicted conversation or bypass
+      // the cache limit after the user has switched projects.
+      if (s.activeChatId !== id && !s.messages[id]) return s
       // A page can start halfway through a tool call. Rebuild that first turn
       // with its preceding events while preserving newer and live messages.
       const head = s.historyHead[id]
@@ -152,16 +194,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const rebuilt = renderHistory(events)
       const firstUser = events.findIndex(e => e.kind === 'user_text')
       const prefix = page.before === null ? [] : events.slice(0, firstUser < 0 ? events.length : firstUser)
-      return {
+      const loaded = {
         messages: { ...s.messages, [id]: [...rebuilt, ...(s.messages[id] ?? []).slice(head?.rows ?? 0)] },
         historyHead: { ...s.historyHead, [id]: { events: prefix, rows: prefix.length && rebuilt[0]?.role === 'assistant' ? 1 : 0 } },
         historyBefore: { ...s.historyBefore, [id]: page.before },
         historySkipped: { ...s.historySkipped, [id]: page.skipped || s.historySkipped[id] },
       }
+      return s.activeChatId === id ? loaded : trimHistory({ ...s, ...loaded }, s.activeChatId)
     })
   },
 
   send: async (chatId, text) => {
+    if (sending.has(chatId) || get().inflight[chatId]) throw new Error('busy')
     sending.add(chatId)
     // Optimistically add the user bubble
     const prevMessages = get().messages[chatId] ?? []
@@ -193,8 +237,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // chat:listChanged hook will re-fetch the list
   },
 
-  delete: async (id, removeFiles = true) => {
-    await window.api.chat.delete(id, removeFiles)
+  delete: async (id) => {
+    await window.api.chat.delete(id)
     recent.delete(id)
     set((s) => {
       const { [id]: _removedMessages, ...restMessages } = s.messages

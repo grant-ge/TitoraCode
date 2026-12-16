@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+test "$3" = /
+label=com.titora.code.tunnel
+for target in "/Library/PrivilegedHelperTools/$label" "/Library/PrivilegedHelperTools/$label.mihomo" "/Library/LaunchDaemons/$label.plist"; do
+  test -f "$target" && test ! -L "$target" || exit 1
+  /usr/sbin/chown root:wheel "$target"
+  /bin/chmod go-w "$target"
+done
+if /bin/launchctl print "system/$label" >/dev/null 2>&1; then
+  /bin/launchctl bootout "system/$label"
+fi
+/bin/launchctl bootstrap system "/Library/LaunchDaemons/$label.plist"

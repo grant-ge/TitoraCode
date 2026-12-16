@@ -1,18 +1,14 @@
 import { useEffect } from 'react'
 import { useChatStore } from '../../../stores/chat'
 
-/**
- * Subscribes to chat:listChanged — a broadcast the main process sends after
- * any index.json mutation (create, rename, delete). Reloads the list each
- * time; debounce if the broadcast ever gets chatty (it doesn't today).
- */
-export function useChatList(): void {
+export function useChatList(enabled = true): void {
   const loadChatList = useChatStore((s) => s.loadChatList)
 
   useEffect(() => {
-    // Initial load
-    loadChatList()
-    const off = window.api.chat.onListChanged(() => { loadChatList() })
+    if (!enabled) return
+    const refresh = () => { void loadChatList().catch(error => console.warn('Chat list unavailable', error)) }
+    refresh()
+    const off = window.api.chat.onListChanged(refresh)
     return () => { off() }
-  }, [loadChatList])
+  }, [loadChatList, enabled])
 }

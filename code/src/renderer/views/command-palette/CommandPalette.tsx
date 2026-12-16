@@ -1,9 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useTerminalStore } from '../../stores/terminal'
-import { useSettingsStore } from '../../stores/settings'
 import { useI18n } from '../../i18n'
 
-const RECENT_KEY = 'inkess-recent-commands'
+const RECENT_KEY = 'titora-recent-commands'
 const MAX_RECENT = 5
 
 interface Command {

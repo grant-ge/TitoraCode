@@ -5,18 +5,19 @@
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
     "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "outDir": "./out",
+    "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@main/*": ["src/main/*"],
       "@renderer/*": ["src/renderer/*"]
     }
   },
   "include": ["src/**/*"],
-  "exclude": ["node_modules", "out"]
+  "exclude": ["node_modules"]
 }

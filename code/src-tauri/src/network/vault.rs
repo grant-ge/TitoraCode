@@ -1,0 +1,143 @@
+use super::library::Library;
+use ring::{
+    aead::{self, Aad, LessSafeKey, Nonce, UnboundKey},
+    rand::{SecureRandom, SystemRandom},
+};
+use std::{fs, io::Write, path::PathBuf, sync::Mutex};
+
+const HEADER: &[u8] = b"TITORA-NET-2";
+const MAX_FILE: u64 = 32 * 1024 * 1024;
+
+pub struct Vault {
+    path: PathBuf,
+    service: &'static str,
+    key: Mutex<Option<LessSafeKey>>,
+}
+
+fn random<const N: usize>() -> Result<[u8; N], String> {
+    let mut bytes = [0; N];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| "storage_error")?;
+    Ok(bytes)
+}
+
+#[cfg(target_os = "macos")]
+fn keychain(service: &str, create: bool) -> Result<Vec<u8>, String> {
+    use security_framework::passwords::{get_generic_password, set_generic_password};
+    let account = "profiles-v2";
+    match get_generic_password(service, account) {
+        Ok(key) => Ok(key),
+        Err(e) if e.code() == -25300 && create => {
+            let key = random::<32>()?;
+            set_generic_password(service, account, &key).map_err(|_| "keychain_unavailable")?;
+            Ok(key.to_vec())
+        }
+        _ => Err("keychain_unavailable".into()),
+    }
+}
+#[cfg(not(target_os = "macos"))]
+fn keychain(_: &str, _: bool) -> Result<Vec<u8>, String> {
+    Err("keychain_unavailable".into())
+}
+
+impl Vault {
+    pub fn new(path: PathBuf, isolated: bool) -> Self {
+        let key = if isolated {
+            Some(LessSafeKey::new(
+                UnboundKey::new(&aead::AES_256_GCM, &random::<32>().unwrap()).unwrap(),
+            ))
+        } else {
+            None
+        };
+        let service = if path.ancestors().any(|p| p.ends_with("com.titora.code")) {
+            "com.titora.code.network"
+        } else {
+            "com.titora.code.preview.network"
+        };
+        Self {
+            path,
+            service,
+            key: Mutex::new(key),
+        }
+    }
+
+    pub fn exists(&self) -> bool {
+        self.path.is_file()
+    }
+
+    fn with_key<T>(
+        &self,
+        create: bool,
+        f: impl FnOnce(&LessSafeKey) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut slot = self.key.lock().unwrap();
+        if slot.is_none() {
+            let key = keychain(self.service, create)?;
+            *slot = Some(LessSafeKey::new(
+                UnboundKey::new(&aead::AES_256_GCM, &key).map_err(|_| "keychain_unavailable")?,
+            ));
+        }
+        f(slot.as_ref().unwrap())
+    }
+
+    pub fn load(&self) -> Result<Option<Library>, String> {
+        let meta = match self.path.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err("storage_error".into()),
+        };
+        if !meta.is_file() || meta.len() > MAX_FILE {
+            return Err("invalid_snapshot".into());
+        }
+        let bytes = fs::read(&self.path).map_err(|_| "storage_error")?;
+        let body = bytes
+            .strip_prefix(HEADER)
+            .filter(|b| b.len() >= 28)
+            .ok_or("invalid_snapshot")?;
+        let (nonce, data) = body.split_at(12);
+        let mut data = data.to_owned();
+        self.with_key(false, |key| {
+            let plain = key
+                .open_in_place(
+                    Nonce::try_assume_unique_for_key(nonce).map_err(|_| "invalid_snapshot")?,
+                    Aad::from(HEADER),
+                    &mut data,
+                )
+                .map_err(|_| "invalid_snapshot")?;
+            let saved: Library = serde_json::from_slice(plain).map_err(|_| "invalid_snapshot")?;
+            saved.validate()?;
+            Ok(Some(saved))
+        })
+    }
+
+    pub fn save(&self, saved: &Library) -> Result<(), String> {
+        saved.validate()?;
+        if saved.current().is_none() {
+            return fs::remove_file(&self.path).map_err(|_| "storage_error".into());
+        }
+        let dir = self.path.parent().ok_or("storage_error")?;
+        crate::private_dir(dir).map_err(|_| "storage_error")?;
+        let mut data = serde_json::to_vec(saved).map_err(|_| "storage_error")?;
+        if data.len() as u64 + 64 > MAX_FILE {
+            return Err("library_full".into());
+        }
+        let nonce = random::<12>()?;
+        self.with_key(!self.exists(), |key| {
+            key.seal_in_place_append_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(HEADER),
+                &mut data,
+            )
+            .map_err(|_| "storage_error".to_string())
+        })?;
+        let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|_| "storage_error")?;
+        file.write_all(HEADER)
+            .and_then(|_| file.write_all(&nonce))
+            .and_then(|_| file.write_all(&data))
+            .and_then(|_| file.as_file().sync_all())
+            .map_err(|_| "storage_error")?;
+        file.persist(&self.path).map_err(|_| "storage_error")?;
+        Ok(())
+    }
+}

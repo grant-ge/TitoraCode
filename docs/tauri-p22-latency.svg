@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="790" viewBox="0 0 1200 790" role="img" aria-labelledby="title desc">
+<title id="title">终端调度策略的末屏等待</title>
+<desc id="desc">每种策略按正序和反序各运行一次，图中为每轮最后一帧抵达后到两个标签显示完成的等待时间 P95。两次实验分别使用各自的原调度作对照。</desc>
+<rect width="1200" height="790" fill="white"/><g font-family="system-ui, PingFang SC, sans-serif">
+<text x="38" y="48" fill="#17324a" font-size="28" font-weight="720" text-anchor="start">终端输出结束后，多久能看到两个标签的最新内容？</text>
+<text x="38" y="85" fill="#405e76" font-size="18" font-weight="500" text-anchor="start">最后一帧送达至两个末尾标记显示完成的 P95，单位为毫秒。越短越好。</text>
+<rect x="882" y="70" width="21" height="15" rx="4" fill="#17557e"/>
+<text x="913" y="84" fill="#203e56" font-size="17" font-weight="500" text-anchor="start">正序</text>
+<rect x="1000" y="70" width="21" height="15" rx="4" fill="#008071"/>
+<text x="1031" y="84" fill="#203e56" font-size="17" font-weight="500" text-anchor="start">反序</text>
+<text x="38" y="150" fill="#18334b" font-size="21" font-weight="680" text-anchor="start">四种策略对照  /  每次 90 轮</text>
+<text x="1059" y="150" fill="#506c83" font-size="15" font-weight="550" text-anchor="middle">CPU 毫秒 / 轮</text>
+<path d="M240 184 v292" stroke="#dae3eb"/>
+<text x="240" y="173" fill="#6b8195" font-size="14" font-weight="450" text-anchor="middle">0</text>
+<path d="M410 184 v292" stroke="#dae3eb"/>
+<text x="410" y="173" fill="#6b8195" font-size="14" font-weight="450" text-anchor="middle">20</text>
+<path d="M580 184 v292" stroke="#dae3eb"/>
+<text x="580" y="173" fill="#6b8195" font-size="14" font-weight="450" text-anchor="middle">40</text>
+<path d="M750 184 v292" stroke="#dae3eb"/>
+<text x="750" y="173" fill="#6b8195" font-size="14" font-weight="450" text-anchor="middle">60</text>
+<path d="M920 184 v292" stroke="#dae3eb"/>
+<text x="920" y="173" fill="#6b8195" font-size="14" font-weight="450" text-anchor="middle">80</text>
+<text x="39" y="224" fill="#233e58" font-size="18" font-weight="600" text-anchor="start">原调度</text>
+<text x="1059" y="224" fill="#233e58" font-size="19" font-weight="600" text-anchor="middle">57.92</text>
+<rect x="240" y="197" width="408" height="17" rx="4" fill="#17557e"/>
+<text x="658" y="211" fill="#17557e" font-size="16" font-weight="640" text-anchor="start">48</text>
+<rect x="240" y="221" width="399.5" height="17" rx="4" fill="#008071"/>
+<text x="649.5" y="235" fill="#008071" font-size="16" font-weight="640" text-anchor="start">47</text>
+<text x="39" y="297" fill="#233e58" font-size="18" font-weight="600" text-anchor="start">仅过滤空选区</text>
+<text x="1059" y="297" fill="#233e58" font-size="19" font-weight="600" text-anchor="middle">56.17</text>
+<rect x="240" y="270" width="544" height="17" rx="4" fill="#17557e"/>
+<text x="794" y="284" fill="#17557e" font-size="16" font-weight="640" text-anchor="start">64</text>
+<rect x="240" y="294" width="552.5" height="17" rx="4" fill="#008071"/>
+<text x="802.5" y="308" fill="#008071" font-size="16" font-weight="640" text-anchor="start">65</text>
+<text x="39" y="370" fill="#233e58" font-size="18" font-weight="600" text-anchor="start">仅限制整屏刷新</text>
+<text x="1059" y="370" fill="#233e58" font-size="19" font-weight="600" text-anchor="middle">56.82</text>
+<rect x="240" y="343" width="408" height="17" rx="4" fill="#17557e"/>
+<text x="658" y="357" fill="#17557e" font-size="16" font-weight="640" text-anchor="start">48</text>
+<rect x="240" y="367" width="408" height="17" rx="4" fill="#008071"/>
+<text x="658" y="381" fill="#008071" font-size="16" font-weight="640" text-anchor="start">48</text>
+<text x="39" y="443" fill="#233e58" font-size="18" font-weight="600" text-anchor="start">P21 组合</text>
+<text x="1059" y="443" fill="#233e58" font-size="19" font-weight="600" text-anchor="middle">52.91</text>
+<rect x="240" y="416" width="612" height="17" rx="4" fill="#17557e"/>
+<text x="862" y="430" fill="#17557e" font-size="16" font-weight="640" text-anchor="start">72</text>
+<rect x="240" y="440" width="612" height="17" rx="4" fill="#008071"/>
+<text x="862" y="454" fill="#008071" font-size="16" font-weight="640" text-anchor="start">72</text>
+<text x="38" y="530" fill="#18334b" font-size="21" font-weight="680" text-anchor="start">切回时补绘  /  每次 60 轮</text>
+<text x="1059" y="530" fill="#506c83" font-size="15" font-weight="550" text-anchor="middle">CPU 毫秒 / 轮</text>
+<path d="M240 564 v146" stroke="#dae3eb"/>
+<text x="240" y="553" fill="#6b8195" font-size="14" font-weight="450" text-anchor="middle">0</text>
+<path d="M410 564 v146" stroke="#dae3eb"/>
+<text x="410" y="553" fill="#6b8195" font-size="14" font-weight="450" text-anchor="middle">20</text>
+<path d="M580 564 v146" stroke="#dae3eb"/>
+<text x="580" y="553" fill="#6b8195" font-size="14" font-weight="450" text-anchor="middle">40</text>
+<path d="M750 564 v146" stroke="#dae3eb"/>
+<text x="750" y="553" fill="#6b8195" font-size="14" font-weight="450" text-anchor="middle">60</text>
+<path d="M920 564 v146" stroke="#dae3eb"/>
+<text x="920" y="553" fill="#6b8195" font-size="14" font-weight="450" text-anchor="middle">80</text>
+<text x="39" y="604" fill="#233e58" font-size="18" font-weight="600" text-anchor="start">原调度</text>
+<text x="1059" y="604" fill="#233e58" font-size="19" font-weight="600" text-anchor="middle">60.08</text>
+<rect x="240" y="577" width="408" height="17" rx="4" fill="#17557e"/>
+<text x="658" y="591" fill="#17557e" font-size="16" font-weight="640" text-anchor="start">48</text>
+<rect x="240" y="601" width="408" height="17" rx="4" fill="#008071"/>
+<text x="658" y="615" fill="#008071" font-size="16" font-weight="640" text-anchor="start">48</text>
+<text x="39" y="677" fill="#233e58" font-size="18" font-weight="600" text-anchor="start">切回时补绘</text>
+<text x="1059" y="677" fill="#233e58" font-size="19" font-weight="600" text-anchor="middle">57.72</text>
+<rect x="240" y="650" width="408" height="17" rx="4" fill="#17557e"/>
+<text x="658" y="664" fill="#17557e" font-size="16" font-weight="640" text-anchor="start">48</text>
+<rect x="240" y="674" width="425" height="17" rx="4" fill="#008071"/>
+<text x="675" y="688" fill="#008071" font-size="16" font-weight="640" text-anchor="start">50</text>
+<text x="38" y="760" fill="#48617b" font-size="16" font-weight="500" text-anchor="start">两批实验独立运行，分别比较同批原调度。右列为两次运行合计的 WebContent CPU 时间除以总轮数。</text>
+</g></svg>

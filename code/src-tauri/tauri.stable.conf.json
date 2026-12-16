@@ -1,0 +1,22 @@
+{
+  "productName": "TitoraCode",
+  "identifier": "com.titora.code",
+  "bundle": {
+    "resources": {
+      "../dist/tauri-assets/mihomo/": "mihomo/"
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "TitoraCode",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 720,
+        "minHeight": 480
+      }
+    ]
+  }
+}

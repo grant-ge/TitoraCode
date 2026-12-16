@@ -1,0 +1,417 @@
+{
+  "platform": "macOS arm64",
+  "version": "1.4.16",
+  "phase": "P11",
+  "comparison": [
+    {
+      "runtime": "tauri",
+      "roundFootprintKiB": [
+        327542,
+        346423,
+        263047,
+        269639,
+        275655,
+        291895,
+        329911,
+        369255,
+        369751,
+        350391
+      ],
+      "empty": {
+        "count": 5,
+        "hostFD": 21,
+        "footprintKiB": 104630,
+        "hostKiB": 35266,
+        "cpuPercent": 1.16,
+        "interruptWakeupsPerSec": 51.3
+      },
+      "idle": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 136790,
+        "hostKiB": 36098,
+        "cpuPercent": 0.28,
+        "interruptWakeupsPerSec": 18.5
+      },
+      "loaded": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 302455,
+        "hostKiB": 38850,
+        "cpuPercent": 0.27,
+        "interruptWakeupsPerSec": 18.5
+      },
+      "released": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 295143,
+        "hostKiB": 37842,
+        "cpuPercent": 0.13,
+        "interruptWakeupsPerSec": 14.5
+      },
+      "settled": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 294535,
+        "hostKiB": 32066,
+        "cpuPercent": 0.03,
+        "interruptWakeupsPerSec": 6.5
+      }
+    },
+    {
+      "runtime": "electron",
+      "roundFootprintKiB": [
+        313371,
+        335195,
+        353275,
+        370411,
+        372219,
+        373339,
+        364475,
+        370731,
+        388747,
+        389019
+      ],
+      "empty": {
+        "count": 4,
+        "hostFD": 73,
+        "footprintKiB": 144347,
+        "hostKiB": 64932,
+        "cpuPercent": 3.69,
+        "interruptWakeupsPerSec": 81.8
+      },
+      "idle": {
+        "count": 10,
+        "hostFD": 85,
+        "footprintKiB": 181131,
+        "hostKiB": 67412,
+        "cpuPercent": 0.84,
+        "interruptWakeupsPerSec": 46
+      },
+      "loaded": {
+        "count": 10,
+        "hostFD": 85,
+        "footprintKiB": 305819,
+        "hostKiB": 72884,
+        "cpuPercent": 2.74,
+        "interruptWakeupsPerSec": 88.8
+      },
+      "released": {
+        "count": 4,
+        "hostFD": 73,
+        "footprintKiB": 186363,
+        "hostKiB": 70980,
+        "cpuPercent": 1.14,
+        "interruptWakeupsPerSec": 14.1
+      },
+      "settled": {
+        "count": 4,
+        "hostFD": 73,
+        "footprintKiB": 184331,
+        "hostKiB": 68948,
+        "cpuPercent": 0.26,
+        "interruptWakeupsPerSec": 1
+      }
+    }
+  ],
+  "repeatInitialDebug": [
+    {
+      "runtime": "tauri",
+      "roundFootprintKiB": [
+        334199,
+        333959,
+        237031,
+        245703,
+        246823,
+        252151,
+        258967,
+        263335,
+        272535,
+        277271
+      ],
+      "empty": {
+        "count": 5,
+        "hostFD": 21,
+        "footprintKiB": 101478,
+        "hostKiB": 35922,
+        "cpuPercent": 1.16,
+        "interruptWakeupsPerSec": 50.2
+      },
+      "idle": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 128246,
+        "hostKiB": 36818,
+        "cpuPercent": 0.3,
+        "interruptWakeupsPerSec": 18
+      },
+      "loaded": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 220919,
+        "hostKiB": 39202,
+        "cpuPercent": 0.33,
+        "interruptWakeupsPerSec": 18.2
+      },
+      "released": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 206903,
+        "hostKiB": 38066,
+        "cpuPercent": 0.26,
+        "interruptWakeupsPerSec": 15
+      }
+    },
+    {
+      "runtime": "tauri",
+      "roundFootprintKiB": [
+        193479,
+        199687,
+        198311,
+        205463,
+        204071,
+        204071,
+        205975,
+        291495,
+        354679,
+        325079
+      ],
+      "empty": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 143191,
+        "hostKiB": 38066,
+        "cpuPercent": 2.81,
+        "interruptWakeupsPerSec": 22.2
+      },
+      "idle": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 152551,
+        "hostKiB": 38594,
+        "cpuPercent": 0.7,
+        "interruptWakeupsPerSec": 16.5
+      },
+      "loaded": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 261655,
+        "hostKiB": 38386,
+        "cpuPercent": 1.01,
+        "interruptWakeupsPerSec": 17.5
+      },
+      "released": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 210855,
+        "hostKiB": 38018,
+        "cpuPercent": 0.12,
+        "interruptWakeupsPerSec": 13.7
+      },
+      "settled": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 165159,
+        "hostKiB": 35442,
+        "cpuPercent": 1.21,
+        "interruptWakeupsPerSec": 51.2
+      }
+    }
+  ],
+  "repeatFinalDebug": [
+    {
+      "runtime": "tauri",
+      "roundFootprintKiB": [
+        359415,
+        307335,
+        261415,
+        258663,
+        339991,
+        276695,
+        287031,
+        307527,
+        337735,
+        316487
+      ],
+      "empty": {
+        "count": 5,
+        "hostFD": 21,
+        "footprintKiB": 105046,
+        "hostKiB": 35762,
+        "webContentKiB": 44049,
+        "cpuPercent": 1.63,
+        "interruptWakeupsPerSec": 67.8
+      },
+      "idle": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 137302,
+        "hostKiB": 36642,
+        "webContentKiB": 65553,
+        "cpuPercent": 0.38,
+        "interruptWakeupsPerSec": 18.7
+      },
+      "loaded": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 258375,
+        "hostKiB": 37986,
+        "webContentKiB": 186034,
+        "cpuPercent": 0.4,
+        "interruptWakeupsPerSec": 18
+      },
+      "released": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 249335,
+        "hostKiB": 37570,
+        "webContentKiB": 187522,
+        "cpuPercent": 0.2,
+        "interruptWakeupsPerSec": 14.8
+      }
+    },
+    {
+      "runtime": "tauri",
+      "roundFootprintKiB": [
+        356375,
+        319047,
+        284455,
+        281639,
+        283191,
+        273591,
+        264311,
+        285111,
+        272567,
+        267047
+      ],
+      "empty": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 252055,
+        "hostKiB": 34930,
+        "webContentKiB": 192754,
+        "cpuPercent": 0.44,
+        "interruptWakeupsPerSec": 19.7
+      },
+      "idle": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 274887,
+        "hostKiB": 35426,
+        "webContentKiB": 205874,
+        "cpuPercent": 0.34,
+        "interruptWakeupsPerSec": 16.5
+      },
+      "loaded": {
+        "count": 11,
+        "hostFD": 44,
+        "footprintKiB": 208295,
+        "hostKiB": 36290,
+        "webContentKiB": 137538,
+        "cpuPercent": 0.37,
+        "interruptWakeupsPerSec": 16.7
+      },
+      "released": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 203175,
+        "hostKiB": 35858,
+        "webContentKiB": 142962,
+        "cpuPercent": 0.26,
+        "interruptWakeupsPerSec": 14.5
+      },
+      "settled": {
+        "count": 5,
+        "hostFD": 20,
+        "footprintKiB": 164487,
+        "hostKiB": 33618,
+        "webContentKiB": 106338,
+        "cpuPercent": 0.58,
+        "interruptWakeupsPerSec": 31
+      }
+    }
+  ],
+  "networkDebug": {
+    "cycles": 137,
+    "on.host.rssKiB": {
+      "first": 110656,
+      "last": 86976,
+      "max": 113792
+    },
+    "on.host.fds": {
+      "first": 25,
+      "last": 24,
+      "max": 25
+    },
+    "on.tree.footprintKiB": {
+      "first": 181513,
+      "last": 174137,
+      "max": 229497
+    },
+    "on.tree.count": {
+      "first": 7,
+      "last": 7,
+      "max": 7
+    },
+    "on.web.footprintKiB": {
+      "first": 119268,
+      "last": 120292,
+      "max": 172404
+    },
+    "on.web.count": {
+      "first": 3,
+      "last": 3,
+      "max": 3
+    },
+    "on.guard.rssKiB": {
+      "first": 11168,
+      "last": 11184,
+      "max": 11216
+    },
+    "on.guard.fds": {
+      "first": 14,
+      "last": 13,
+      "max": 14
+    },
+    "on.core.rssKiB": {
+      "first": 37328,
+      "last": 37248,
+      "max": 38320
+    },
+    "on.core.fds": {
+      "first": 27,
+      "last": 26,
+      "max": 28
+    },
+    "off.host.rssKiB": {
+      "first": 110640,
+      "last": 86976,
+      "max": 113632
+    },
+    "off.host.fds": {
+      "first": 22,
+      "last": 21,
+      "max": 22
+    },
+    "off.tree.footprintKiB": {
+      "first": 164295,
+      "last": 155207,
+      "max": 181911
+    },
+    "off.tree.count": {
+      "first": 5,
+      "last": 5,
+      "max": 5
+    },
+    "off.web.footprintKiB": {
+      "first": 121988,
+      "last": 120308,
+      "max": 144996
+    },
+    "off.web.count": {
+      "first": 3,
+      "last": 3,
+      "max": 3
+    }
+  }
+}

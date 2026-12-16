@@ -10,11 +10,9 @@ import { NetworkPopover } from './NetworkPopover'
 export function NetworkIndicator({ onSettings }: { onSettings: () => void }) {
   const { t } = useI18n()
   const environment = useNetworkStore(s => s.environment)
-  const actualIp = useNetworkStore(s => s.actualIp)
-  const latencyMs = useNetworkStore(s => s.latencyMs)
-  const lastError = useNetworkStore(s => s.lastError)
+  const { actualIp, latencyMs } = environment.appProxy ?? {}
+  const lastError = environment.error
   const testing = useNetworkStore(s => s.testing)
-  const reconnecting = useNetworkStore(s => s.reconnecting)
   const [popoverOpen, setPopoverOpen] = useState(false)
   const anchorRef = useRef<HTMLDivElement>(null)
 
@@ -29,21 +27,14 @@ export function NetworkIndicator({ onSettings }: { onSettings: () => void }) {
   }, [popoverOpen])
 
   // Choose color + text based on state.
-  // Precedence: reconnecting > testing > error > no data > latency buckets
+  // Precedence: testing > error > no data > latency buckets
   let dotColor: string
   let text: string
-  const detection = environment.detection
-  if (environment.phase === 'off' && detection?.settings.consent === 'enabled') {
-    const { shell, mismatch } = detection.report ?? {}
-    dotColor = detection.checking ? 'var(--text-muted)' : !shell?.timeZone || mismatch ? 'var(--warning)' : 'var(--success)'
-    text = detection.checking ? t('detect.checking') : !shell ? t('network.unverified')
-      : shell.country + ' · ' + (mismatch ? t('detect.diff') : t('network.phase.off'))
-  } else if (environment.phase !== 'on') {
+  const tunnel = environment.appProxy?.tunnel
+  const currentNode = environment.choice?.nodes || environment.choice?.relay
+  if (environment.phase !== 'on') {
     dotColor = environment.phase === 'error' ? 'var(--error)' : 'var(--text-muted)'
     text = environment.stage ? t(`network.stage.${environment.stage}`) : t(`network.phase.${environment.phase}`)
-  } else if (reconnecting) {
-    dotColor = 'var(--warning-text, #f59e0b)'
-    text = t('network.reconnecting')
   } else if (testing) {
     dotColor = 'var(--text-muted)'
     text = t('network.testing')
@@ -67,13 +58,15 @@ export function NetworkIndicator({ onSettings }: { onSettings: () => void }) {
     text = `${latencyMs}ms`
   }
 
+  if (tunnel?.phase === 'error') dotColor = 'var(--warning)'
+
   return (
     <>
       <div
         ref={anchorRef}
         data-testid="network-indicator"
         onClick={() => setPopoverOpen((v) => !v)}
-        title={t('network.indicatorTooltip')}
+        title={currentNode || t('network.indicatorTooltip')}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -95,11 +88,12 @@ export function NetworkIndicator({ onSettings }: { onSettings: () => void }) {
             background: dotColor,
             flexShrink: 0,
             transition: 'background 0.3s',
-            animation: (reconnecting || testing) ? 'pulse 1s infinite' : undefined,
+            animation: (testing) ? 'pulse 1s infinite' : undefined,
           }}
         />
-        <span style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-          {environment.phase === 'on' ? `${environment.region.toUpperCase()} · ${text}` : text}
+        <span style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap', maxWidth: 'min(245px, 32vw)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {tunnel?.phase === 'on' ? 'TUN · ' : tunnel?.phase === 'error' ? 'TUN ! · ' : ''}
+          {environment.phase === 'on' ? `${currentNode || environment.region.toUpperCase()} · ${text}` : text}
         </span>
       </div>
       {popoverOpen && (

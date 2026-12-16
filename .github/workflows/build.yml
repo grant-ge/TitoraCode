@@ -29,8 +29,6 @@ jobs:
     defaults:
       run:
         working-directory: code
-    env:
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,56 +36,36 @@ jobs:
           node-version: 22.21.1
           cache: npm
           cache-dependency-path: code/package-lock.json
-
-      # macOS needs the descriptor cleanup patch before desktop tests and packaging.
-      - run: npm ci --ignore-scripts --registry=https://registry.npmjs.org
-      - run: node node_modules/electron/install.js
-      - run: npx --no-install tsc --noEmit
-      - run: npm run build
-
-      - name: Test desktop and build macOS helper
-        if: runner.os == 'macOS'
+      - run: npm ci --registry=https://registry.npmjs.org
+      - name: Compile and test the Windows workspace
+        if: runner.os == 'Windows'
         run: |
-          npm run postinstall
+          npx --no-install tsc --noEmit
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm test
-          npx playwright test tests/e2e/accountless.test.ts tests/e2e/output-recovery.test.ts tests/e2e/resource-lifecycle.test.ts --workers=1
-          cargo test --locked --manifest-path helper/Cargo.toml
-          cargo build --release --locked --manifest-path helper/Cargo.toml
-          mkdir -p build/helper
-          cp helper/target/release/titoracode-helper build/helper/
-
-      - name: Build macOS disk image
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+      - name: Test Rust, the tunnel service and the macOS preview
+        if: runner.os == 'macOS'
+        run: npm run dist
+      - name: Check the mounted preview and reject it as a signed update
         if: runner.os == 'macOS'
         run: |
-          npx electron-builder --mac dmg --arm64 --publish never -c.npmRebuild=false -c.mac.identity=- -c.mac.notarize=false
-          dmg=(release/*.dmg)
-          test "${#dmg[@]}" -eq 1
-          hdiutil verify "${dmg[0]}"
-          test "$(hdiutil imageinfo -format "${dmg[0]}")" = ULMO
+          set -euo pipefail
+          images=(release/tauri-preview-*/LOCAL-*.dmg)
+          test "${#images[@]}" -eq 1
+          image="${images[0]}"
           mountpoint=$(mktemp -d)
-          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "${dmg[0]}"
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mountpoint" "$image"
           trap 'hdiutil detach "$mountpoint"' EXIT
-          installed="$RUNNER_TEMP/TitoraCode.app"
-          ditto "$mountpoint/TitoraCode.app" "$installed"
-          codesign --verify --deep --strict "$installed"
-          "$installed/Contents/Resources/cli/claude/claude" --version
-          "$installed/Contents/Resources/cli/codex/vendor/aarch64-apple-darwin/bin/codex" --version
-          TITORACODE_TEST_APP="$installed" npx playwright test tests/e2e/bundled-clis.test.ts
-
-      - name: Test Windows file and terminal data paths
-        if: runner.os == 'Windows'
-        run: npm test -- tests/unit/fs-list-dir.test.ts tests/unit/pty-output-channel.test.ts tests/unit/recording-drain.test.ts tests/unit/chat-history-loader.test.ts tests/unit/chat-stream-parser.test.ts
-
-      - name: Build Windows installer
-        if: runner.os == 'Windows'
-        shell: bash
-        run: node node_modules/electron-builder/cli.js --win nsis --x64 --publish never --config.npmRebuild=false
-
+          codesign --verify --strict --deep "$mountpoint/TitoraCode Preview.app"
+          test "$(readlink "$mountpoint/Applications")" = /Applications
+          python3 tests/bench/tauri-preview.py "$mountpoint/TitoraCode Preview.app"
+          if codesign --verify --strict "$image"; then exit 1; fi
       - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
         with:
-          name: TitoraCode-${{ matrix.target }}
-          path: |
-            code/release/*.dmg
-            code/release/*.exe
+          name: TitoraCode-macOS-arm64-preview
+          path: code/release/tauri-preview-*/LOCAL-*.dmg
           if-no-files-found: error
           retention-days: 14

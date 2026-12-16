@@ -4,7 +4,7 @@ import { App } from './App'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import './styles/globals.css'
 
-// Global error reporting to main process log
+// Report uncaught errors from the workspace
 window.onerror = (_msg, _src, _line, _col, err) => {
   window.api?.log?.error(err?.message || String(_msg), err?.stack)
 }

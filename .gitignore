@@ -1,5 +1,4 @@
 node_modules/
-out/
 release/
 dist/
 .worktrees/
@@ -15,7 +14,8 @@ scripts/.env
 Thumbs.db
 
 # Generated Rust and packaging outputs
-code/helper/target/
-code/build/helper/
+code/helper/tunnel/target/
 *.p12
 *.pfx
+code/src-tauri/target/
+code/src-tauri/gen/
