@@ -46,12 +46,30 @@ export interface NetworkProfile {
 
 export type NetworkStage = 'preparing' | 'switching' | 'verifying' | 'cancelling'
 
+export interface NetworkPolicy {
+  mode: 'rules' | 'global'
+  extras: boolean
+  fixed: boolean
+  port: number
+  rules: string
+}
+
+export interface NetworkAccess {
+  policy: NetworkPolicy
+  revision: string
+  addresses: string[]
+  service: boolean
+}
+
 export interface NetworkEnvironment {
   appProxy?: {
     key: string
     actualIp: string | null
     latencyMs: number | null
-    tunnel?: { phase: 'off' | 'on' | 'starting' | 'stopping' | 'error'; error: string }
+    access?: { port: number | null; lan: string | null }
+    mode?: NetworkPolicy['mode']
+    extras?: boolean
+    tunnel?: { system?: boolean; phase: 'off' | 'on' | 'starting' | 'stopping' | 'error'; error: string }
   }
   hasProfile?: boolean
   profiles?: ProfileList | null

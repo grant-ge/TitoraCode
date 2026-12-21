@@ -148,3 +148,22 @@
 .desktop-switch[aria-checked="true"] { background: var(--accent); justify-content: flex-end; }
 .desktop-switch[aria-checked="mixed"] { background: var(--warning); justify-content: center; }
 .desktop-switch:disabled { opacity: .6; cursor: default; }
+
+.policy-tabs, .policy-footer, .policy-line, .policy-tools { display: flex; gap: 8px; align-items: center; }
+.policy-tabs { margin: 14px 24px 0; padding: 3px; gap: 3px; border-radius: 8px; background: var(--bg-secondary); }
+.policy-tabs button { flex: 1; padding: 7px 4px; font-size: 13px; border-radius: 6px; cursor: pointer; color: var(--text-secondary); }
+.policy-tabs button[aria-pressed="true"] { font-weight: 600; background: var(--bg-primary); color: var(--text-primary); box-shadow: 0 1px 3px #0002; }
+.policy-body { min-inline-size: 0; flex: 1; border: none; margin: 0; font-size: 13px; }
+.policy-body > * + * { margin-top: 12px; }
+.policy-line, .policy-footer { justify-content: space-between; min-height: 34px; }
+.policy-line > :is(.settings-input, .settings-select) { width: 136px; flex: none; }
+.policy-body label { display: block; }
+.policy-body textarea.settings-input { display: block; height: 86px; resize: vertical; margin: 8px 0; font: 12px/20px ui-monospace, monospace; padding: 10px; }
+.policy-body strong { font-weight: 600; }
+.proxy-settings p { font-size: 12px; line-height: 18px; color: var(--text-muted); overflow-wrap: anywhere; }
+.policy-tools { flex-wrap: wrap; }
+.policy-tools .settings-select { width: 158px; }
+.policy-footer { padding: 12px 24px; border-top: 1px solid var(--border); }
+.policy-footer p { flex: 1; }
+.policy-footer .node-error { color: var(--error-text); }
+.policy-body .device-tunnel { padding: 12px 0; border-block: 1px solid var(--border); }

@@ -14,19 +14,18 @@ fn config(port: u16, password: &str) -> Value {
     // Only the user core parses subscriptions and exposes a controller. Its
     // outgoing connections must bypass our TUN to avoid recursive forwarding.
     json!({
-        "mode": "rule", "log-level": "silent", "allow-lan": false, "ipv6": false,
+        "mode": "rule", "log-level": "silent", "allow-lan": false, "ipv6": true,
         "profile": {"store-selected": false, "store-fake-ip": false},
         "tun": {"enable": true, "stack": "mixed", "auto-route": true, "strict-route": true,
-            "auto-detect-interface": true, "dns-hijack": ["any:53", "tcp://any:53"]},
-        "dns": {"enable": true, "ipv6": false, "enhanced-mode": "redir-host",
+            "inet6-address":["fdfe:dcba:9876::1/126"],"auto-detect-interface": true, "dns-hijack": ["any:53", "tcp://any:53"]},
+        "dns": {"enable": true, "ipv6": true, "enhanced-mode": "redir-host",
             "nameserver": ["https://223.5.5.5/dns-query", "https://1.1.1.1/dns-query"]},
-        "proxies": [{"name": "Workspace", "type": "http", "server": "127.0.0.1",
+        "proxies": [{"name": "Workspace", "type":"socks5","udp":true, "server": "127.0.0.1",
             "port": port, "username": "titora", "password": password}],
         "rules": [
             format!("PROCESS-PATH,{USER_CORE},DIRECT"),
-            "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve", "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
-            "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve", "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
-            "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve", "NETWORK,UDP,REJECT", "MATCH,Workspace"
+            "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve", "IP-CIDR,::1/128,DIRECT,no-resolve",
+            "MATCH,Workspace","MATCH,REJECT"
         ]
     })
 }
@@ -43,7 +42,12 @@ fn interface(output: &str) -> Option<&str> {
 fn route(ip: &str) -> Option<String> {
     let mut task = Command::new("/sbin/route")
         .env_clear()
-        .args(["-n", "get", "-inet", ip])
+        .args([
+            "-n",
+            "get",
+            if ip.contains(':') { "-inet6" } else { "-inet" },
+            ip,
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -71,14 +75,21 @@ fn route(ip: &str) -> Option<String> {
     interface(&text).map(str::to_owned)
 }
 
-fn paths() -> Option<[String; 2]> {
-    Some([route("9.9.9.9")?, route("208.67.222.222")?])
+const CHECKS: [&str; 4] = [
+    "9.9.9.9",
+    "208.67.222.222",
+    "2606:4700:4700::1111",
+    "2001:4860:4860::8888",
+];
+fn paths() -> Option<Vec<String>> {
+    CHECKS.iter().map(|ip| route(ip)).collect()
 }
 
-fn tunnel(paths: &[String; 2]) -> Option<&str> {
-    let name = paths[0].as_str();
+fn tunnel(paths: &[String]) -> Option<&str> {
+    let name = paths.first()?.as_str();
     let n = name.strip_prefix("utun")?;
-    (n.parse::<u32>().is_ok() && paths[1] == name).then_some(name)
+    (n.parse::<u32>().is_ok() && paths.len() == CHECKS.len() && paths.iter().all(|s| s == name))
+        .then_some(name)
 }
 
 pub struct Engine {
@@ -90,7 +101,11 @@ pub struct Engine {
 impl Engine {
     pub fn start(port: u16, password: &str) -> Option<Self> {
         trust::engine(Path::new(ENGINE))?;
-        if paths()?.iter().any(|s| s.starts_with("utun")) {
+        if CHECKS
+            .iter()
+            .enumerate()
+            .any(|(i, ip)| route(ip).map_or(i < 2, |s| s.starts_with("utun")))
+        {
             return None;
         }
         let dir = tempfile::Builder::new()
@@ -172,7 +187,11 @@ impl Engine {
         false
     }
     pub fn stop(mut self) -> bool {
-        self.terminate() && paths().is_some_and(|v| !v.contains(&self.device))
+        self.terminate()
+            && CHECKS
+                .iter()
+                .enumerate()
+                .all(|(i, ip)| route(ip).map_or(i >= 2, |s| s != self.device))
     }
 }
 impl Drop for Engine {
@@ -190,13 +209,17 @@ mod tests {
         assert!(interface("permission denied").is_none());
         assert!(tunnel(&["utun1".into(), "en0".into()]).is_none());
         assert!(tunnel(&["utun1".into(), "utun2".into()]).is_none());
-        assert!(tunnel(&["utun7".into(), "utun7".into()]).is_some());
+        assert!(tunnel(&["utun7".into(), "utun7".into()]).is_none());
+        assert!(tunnel(&vec!["utun7".into(); 4]).is_some());
     }
     #[test]
     fn privileged_config_is_closed_and_has_no_controller() {
         let cfg = config(52145, "sample");
         assert_eq!(cfg["proxies"][0]["server"], "127.0.0.1");
         assert_eq!(cfg["rules"][0], format!("PROCESS-PATH,{USER_CORE},DIRECT"));
+        assert_eq!(cfg["proxies"][0]["udp"], true);
+        assert_eq!(cfg["proxies"][0]["type"], "socks5");
+        assert_eq!(cfg["dns"]["ipv6"], true);
         for k in [
             "external-controller",
             "mixed-port",

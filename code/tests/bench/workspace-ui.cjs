@@ -92,6 +92,10 @@ async function workspace(browser, compact) {
               version: 1,
               appProxy: { key: 'system', actualIp: '198.51.100.1', latencyMs: 81 },
             },
+            network_access: {
+              policy: { mode: 'rules', extras: false, fixed: false, port: 17897, rules: '' },
+              revision: 'fixture', addresses: [], service: false,
+            },
             network_profiles: profiles,
             network_profile: {
               ...items[Number(args.id ?? 0)],
@@ -181,6 +185,26 @@ async function check(browser, compact) {
   await press('Shift+Tab')
   await press('Tab')
   await expect(page.locator('dialog :focus')).toHaveCount(1)
+  await id('settings-policy').click()
+  const policy = page.locator('.proxy-settings')
+  await expect(policy.locator('textarea')).toBeVisible()
+  for (const index of [0, 1, 2]) {
+    await policy.locator('.policy-tabs button').nth(index).click()
+    assert(await policy.evaluate(el => [el, ...el.querySelectorAll('.policy-body, .policy-footer')].every(v => v.scrollWidth <= v.clientWidth + 1)))
+    if (index === 1) {
+      const input = policy.locator('input')
+      await expect(input).toBeDisabled()
+      await policy.getByRole('switch').click()
+      await expect(input).toHaveValue('17897')
+      await input.fill('7897')
+      await expect(policy.locator('.policy-footer .primary')).toBeEnabled()
+      await policy.locator('.policy-footer button').first().click()
+      await expect(input).toBeDisabled()
+    }
+    if (process.env.TITORA_POLICY_SNAPSHOTS) await page.locator('.settings-panel').screenshot({
+      path: resolve(process.env.TITORA_POLICY_SNAPSHOTS, (compact ? 'en' : 'zh') + index + '.png'),
+    })
+  }
   await id('settings-cli').click()
   await expect(page.locator('.cli-target select').first()).toBeVisible()
   await id('settings-appearance').click()

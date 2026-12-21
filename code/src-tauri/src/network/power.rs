@@ -38,7 +38,11 @@ impl Network {
         } else if d.error.is_some() || d.live.as_ref().is_some_and(|l| l.probe.is_none()) {
             4
         } else if self.tunnel.has_lease() {
-            2
+            if self.tunnel.system() {
+                5
+            } else {
+                2
+            }
         } else if d.live.is_some() {
             1
         } else {
@@ -55,6 +59,7 @@ impl Network {
             {
                 let mut d = self.data.lock().unwrap();
                 d.power.sleep();
+                d.access.suspend();
                 self.gateway.route(0);
                 self.tunnel.suspend();
             }
@@ -129,11 +134,13 @@ impl Network {
                     Ok(probe) => {
                         if let Some(live) = &mut d.live {
                             live.probe = Some(probe);
+                            d.access.activate(&core);
                             net.gateway.route(core.port);
                         }
                         None
                     }
                     Err(error) => {
+                        d.access = Default::default();
                         d.error = Some(error);
                         d.live.take()
                     }

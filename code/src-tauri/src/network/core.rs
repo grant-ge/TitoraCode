@@ -13,7 +13,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-const DIGEST: &str = "059cdc6ea7b10b4fdbf61be6541160a833a095f53ba1618aec3363a8c37c0f05";
+pub(super) const MANIFEST: &str = include_str!("../../../build/mihomo-resources.json");
 
 // Developer ID signing changes the pinned binary digest. A signed app
 // may use only its own bundled engine. Never broaden the privileged helper's
@@ -67,9 +67,10 @@ pub fn check_binary(path: &Path) -> Result<(), String> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    if value != DIGEST {
+    let manifest: Value = serde_json::from_str(MANIFEST).map_err(|_| "core_invalid")?;
+    if manifest["mihomo"].as_str() != Some(value.as_str()) {
         #[cfg(target_os = "macos")]
-        if titora_tunnel::trust::engine(path).is_some() || signed_bundled_engine(path).is_some() {
+        if signed_bundled_engine(path).is_some() {
             return Ok(());
         }
         return Err("core_invalid".into());
@@ -85,10 +86,15 @@ pub struct Core {
     child: Mutex<Option<Supervisor>>,
     control: u16,
     secret: String,
+    probe_key: String,
     pub port: u16,
+    pub exports: Option<super::access::Ports>,
 }
 
 impl Core {
+    pub fn probe_url(&self) -> String {
+        format!("http://probe:{}@127.0.0.1:{}", self.probe_key, self.port)
+    }
     pub fn stop(&self) {
         let owner = self.child.lock().unwrap().take();
         drop(owner);
@@ -114,7 +120,7 @@ impl Core {
         profile: &Profile,
         nodes: Option<&str>,
         relay: Option<&str>,
-        password: Option<&str>,
+        active: Option<(&str, &super::policy::Settings)>,
     ) -> Result<Self, String> {
         let socket = || TcpListener::bind(("127.0.0.1", 0)).map_err(|_| "port_unavailable");
         let control_socket = socket()?;
@@ -128,7 +134,42 @@ impl Core {
             .map_err(|_| "port_unavailable")?
             .port();
         let secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        let cfg = config(profile, control, &secret, password.map(|p| (port, p)))?;
+        let probe_key = Uuid::new_v4().simple().to_string();
+        let mut cfg = config(profile, control, &secret, active.map(|(p, _)| (port, p)))?;
+        let mut reserved = vec![];
+        let mut exports = None;
+        if let Some((password, settings)) = active {
+            settings.policy.apply(&mut cfg)?;
+            cfg["authentication"] =
+                json!([format!("titora:{password}"), format!("probe:{probe_key}")]);
+            if settings.policy.fixed {
+                let mut reserve = || -> Result<u16, String> {
+                    let listener = socket()?;
+                    let port = listener
+                        .local_addr()
+                        .map_err(|_| "port_unavailable")?
+                        .port();
+                    reserved.push(listener);
+                    Ok(port)
+                };
+                let ports = super::access::Ports {
+                    local: reserve()?,
+                    lan: reserve()?,
+                    secret: Uuid::new_v4().simple().to_string(),
+                };
+                let listener = |name: &str, port: u16, key: &str| json!({"name":name,"type":"mixed","listen":"127.0.0.1","port":port,"udp":false,"users":[{"username":name,"password":key}]});
+                cfg["listeners"] = json!([
+                    listener(
+                        "local",
+                        ports.local,
+                        &settings.credential.simple().to_string()
+                    ),
+                    listener("share", ports.lan, &ports.secret)
+                ]);
+                exports = Some(ports);
+            }
+        }
+        drop(reserved);
         drop((control_socket, proxy_socket));
         let child = Supervisor::spawn(
             binary,
@@ -142,6 +183,8 @@ impl Core {
         Ok(Self {
             child: Mutex::new(Some(child)),
             control,
+            exports,
+            probe_key,
             secret,
             port,
         })

@@ -1,8 +1,8 @@
 # TitoraCode 的 Tauri 桌面版
 
-## macOS 正式版 1.4.18
+## macOS 正式版 1.4.19
 
-面向 Apple Silicon Mac 的正式版使用 `com.titora.code`，拖入「应用程序」即可安装。应用内含 Mihomo，支持应用代理，不安装系统服务。配套 TUN 安装包由独立脚本构建，不随此次 DMG 分发。Electron 版和 Tauri 预览版的工作区和订阅不自动迁移。
+面向 Apple Silicon Mac 的正式版使用 `com.titora.code`，拖入「应用程序」即可安装。应用内含 Mihomo，支持应用代理，不安装系统服务。配套网络服务安装包由独立脚本构建，不随此次 DMG 分发。Electron 版和 Tauri 预览版的工作区和订阅不自动迁移。
 
 - 在 `code/` 配置 `APPLE_SIGNING_IDENTITY` 后执行 `npm run tauri:release -- --prepare-stable`。打包脚本检查版本、应用标识、测试结果和资源，使用 Developer ID Application 签署内核、应用和 DMG。另行向 Apple 提交 DMG 公证，装订票据后执行 `npm run tauri:release -- --verify-stable "$image"`。发布以装订后的 SHA-256 为准。
 - 应用内更新从 GitHub 最近 20 条 Release 中筛选 `macos-v<版本号>` 正式标签，校验资产名 `TitoraCode-stable-<版本号>-arm64.dmg`、大小、摘要、Developer ID 签名和系统策略。列表超出范围的旧版本可从 GitHub 手动查找。预览版仍使用独立的 `tauri-preview` 通道。
@@ -15,7 +15,7 @@
 
 桌面入口只有 Tauri 2。Rust 的 `code/src-tauri/src/main.rs` 管理应用生命周期和命令注册，终端由 `portable-pty` 管理。React 直接加载 `src/renderer/tauri/entry.ts`，窗口接口从适配层的实际实现推导。网络功能依据 Rust 返回的 `mihomo` 和 `tunnelCapable` 分别显示。订阅导入、节点测速和连接操作可独立取消，设备 TUN 的权限由单独的 Rust 服务管理。
 
-在 Apple Silicon Mac 安装 Node.js 22、Rust stable 和 Xcode 命令行工具，进入 `code/`，执行 `npm ci`、`npm run dev`。开发命令构建静态页面后启动 Rust，修改前端后需重新启动。首次运行会获取固定版本的网络资源，后续会对缓存重新校验。可设置 `TITORA_MIHOMO_ARCHIVES` 指向包含 `mihomo.gz`、`LICENSE`、`geoip-cn.mrs` 和 `geosite-cn.mrs` 的离线目录。
+在 Apple Silicon Mac 安装 Node.js 22、Rust stable 和 Xcode 命令行工具，进入 `code/`，执行 `npm ci`、`npm run dev`。开发命令构建静态页面后启动 Rust，修改前端后需重新启动。首次运行会获取固定版本的网络资源，后续会对缓存重新校验。可设置 `TITORA_MIHOMO_ARCHIVES` 指向包含 `mihomo.gz`（或通过固定 SHA-256 校验的未签名原始可执行文件 `mihomo`）、`LICENSE`、`geoip-cn.mrs` 和 `geosite-cn.mrs` 的离线目录。
 
 | 命令 | 范围 |
 | --- | --- |
@@ -51,6 +51,10 @@
 ### 验证范围
 
 WebKit 和 Chrome 在 1180×780 中文浅色、720×480 英文深色两种场景下验证了网络设置的控件高度和行内对齐。两种尺寸下，测速后均能完整显示四行节点。自动化覆盖草稿保留、历史删除确认、窄窗口返回列表、弹窗键盘事件及后台终端写入检查。macOS 原生回归另行覆盖本地 Mihomo、Chat、终端回放、窗口恢复和 WebContent 异常退出。未使用真实订阅，未做 Windows 桌面实机验证。
+
+## 代理策略（1.4.19）
+
+在「设置 → 代理策略」配置默认的浏览器与 Shell 范围、其他工作台功能、规则或全局分流，以及可选的本机端口。局域网共享需单独确认。系统代理和 TUN 共用按需服务，二者互斥。安装与升级包只包含服务和配套内核。完整操作、认证范围和未完成的真机验收见[网络策略与代理范围](reviews/network-scope.zh-CN.md)。
 
 ## P26 多订阅和状态栏切换（1.4.17）
 

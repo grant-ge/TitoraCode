@@ -172,7 +172,7 @@ pub async fn app_release(
 ) -> Result<Snapshot> {
     let job = WORK.begin(request)?;
     let env = if matches!(action, Action::Check | Action::Download { .. }) {
-        Some(network.environment()?)
+        Some(network.auxiliary_environment()?)
     } else {
         None
     };

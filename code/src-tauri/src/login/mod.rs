@@ -303,8 +303,8 @@ pub async fn cli_login(
     }
     #[cfg(target_os = "macos")]
     {
-        let (job, env) = network.with_browser_route(|_| {
-            let env = network.environment()?;
+        let (job, env) = network.with_login_route(|_| {
+            let env = network.auxiliary_environment()?;
             Ok((Reservation(Attempt::reserve(request)?), env))
         })?;
         let job = &job.0;

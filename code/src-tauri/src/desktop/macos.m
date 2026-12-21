@@ -27,11 +27,11 @@ static TTDesktop *desktop;
     [menu removeAllItems];
     BOOL zh = self.chinese;
     int count = self.event(TTTerminals);
-    NSArray *routes = zh ? @[@"系统网络", @"应用代理", @"全机 TUN", @"正在验证网络", @"网络异常"]
-                         : @[@"System network", @"App proxy", @"Device TUN", @"Checking network", @"Network error"];
+    NSArray *routes = zh ? @[@"系统网络", @"应用代理", @"全机 TUN", @"正在验证网络", @"网络异常", @"系统代理"]
+                         : @[@"System network", @"App proxy", @"Device TUN", @"Checking network", @"Network error", @"System proxy"];
     int route = self.event(TTNetwork);
     [self add:[NSString stringWithFormat:zh ? @"运行中的终端 %d" : @"Running terminals  %d", count] action:NULL];
-    [self add:routes[route >= 0 && route <= 4 ? route : 4] action:NULL];
+    [self add:routes[route >= 0 && route <= 5 ? route : 4] action:NULL];
     [menu addItem:NSMenuItem.separatorItem];
     [self add:zh ? @"打开工作台" : @"Show workspace" action:@selector(show:)];
     if (self.window.visible && !self.window.miniaturized && !NSApp.hidden)
@@ -198,4 +198,22 @@ int tt_login_item(int operation) {
         }
         return -1;
     }
+}
+
+// Secret proxy exports stay on this Mac. Never clear a newer clipboard item.
+bool tt_copy_proxy(const char *text, bool sensitive) {
+    if (![NSThread isMainThread] || !text) return false;
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    NSString *value = [NSString stringWithUTF8String:text];
+    if (!value) return false;
+    [board prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+    if (sensitive) [board setData:NSData.data forType:@"org.nspasteboard.ConcealedType"];
+    if (![board setString:value forType:NSPasteboardTypeString]) return false;
+    if (sensitive) {
+        NSInteger generation = board.changeCount;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (board.changeCount == generation) [board clearContents];
+        });
+    }
+    return true;
 }

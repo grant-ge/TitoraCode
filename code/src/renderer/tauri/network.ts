@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { onEvent } from './events'
-import type { NetworkEnvironment, NetworkProfile, NodeChoice, NodeCatalog, NodeGroup, NodeDelay, ProfileKey, ProfileList } from '../../shared/network'
+import type { NetworkAccess, NetworkPolicy, NetworkEnvironment, NetworkProfile, NodeChoice, NodeCatalog, NodeGroup, NodeDelay, ProfileKey, ProfileList } from '../../shared/network'
 import { getT, type TranslationKey } from '../i18n'
 
 const errors: Record<string, TranslationKey> = {
@@ -13,9 +13,12 @@ const errors: Record<string, TranslationKey> = {
   network_busy: 'nodes.busy', refresh_subscription: 'nodes.invalid', missing_node: 'nodes.missing',
   tunnel_unavailable: 'nodes.deviceMissing', tunnel_failed: 'nodes.deviceFailure', tunnel_cleanup: 'nodes.deviceCleanup',
   tunnel_lost: 'nodes.deviceLost', network_unavailable: 'nodes.deviceLost',
+  invalid_port: 'policy.badPort', port_unavailable: 'policy.occupied', rule_limit: 'policy.limit', lan_invalid: 'policy.badLan',
   invalid_address: 'nodes.hint', cancelled: 'nodes.cancelled',
 }
 function message(code: unknown) {
+  const rule = /^invalid_rule:(\d+)$/.exec(String(code))
+  if (rule) return getT()('policy.badRule', { line: rule[1] })
   return getT()(errors[String(code)] || 'network.error')
 }
 
@@ -34,7 +37,15 @@ async function action(action: 'enable' | 'stop' | 'save' | 'resume' | 'test' | '
   }
 }
 
+function request<T>(command: string, args?: Record<string, unknown>) {
+  return invoke<T>(command, args).catch(code => { throw new Error(message(code)) })
+}
+
 const network = {
+  access: () => request<NetworkAccess>('network_access'),
+  policy: (policy: NetworkPolicy, revision: string, rotate = false) => request<void>('network_policy', { policy, revision, rotate }),
+  share: (address: string | null, version: number) => request<void>('network_share', { address, version }),
+  copy: (kind: 'command' | 'secret' | 'lanKey', version: number) => request<void>('network_copy', { kind, version }),
   stop: () => action('stop'),
   testConnectivity: () => action('test'),
   state: () => invoke<NetworkEnvironment>('network_state').then(decode),
@@ -65,9 +76,9 @@ const nodes = {
   resume: () => action('resume'),
 }
 
-export const deviceTunnel = async (enabled: boolean) => {
+export const deviceTunnel = async (enabled: boolean, system = false) => {
   try {
-    await invoke('network_tunnel', { enabled })
+    await invoke('network_tunnel', { enabled, system })
     return { success: true }
   } catch (error) {
     return { success: false, error: message(error) }

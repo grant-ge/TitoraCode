@@ -8,7 +8,11 @@ pub fn connect() -> Result<UnixStream> {
     let (app, mut service) = UnixStream::pair().map_err(|_| LOST)?;
     tokio::spawn(async move {
         let mut frame = [0; wire::LEN];
-        if service.read_exact(&mut frame).await.is_err() || wire::decode(&frame).is_none() {
+        if service.read_exact(&mut frame).await.is_err()
+            || (wire::decode(&frame).is_none()
+                && wire::system_port(&frame).is_none()
+                && frame != wire::HEALTH)
+        {
             return;
         }
         let mut response = wire::READY;

@@ -1,10 +1,13 @@
+pub mod access;
 mod core;
 mod gateway;
 mod http;
 mod library;
+mod policy;
 mod power;
 mod profile;
 pub(crate) mod supervisor;
+mod system;
 mod tunnel;
 mod vault;
 
@@ -38,6 +41,7 @@ struct Live {
 #[derive(Default)]
 struct Data {
     power: power::Power,
+    access: access::Access,
     live: Option<Live>,
     library: Option<Arc<Library>>,
     draft: Option<Arc<Snapshot>>,
@@ -47,6 +51,11 @@ struct Data {
 }
 
 impl Data {
+    fn extras(&self) -> bool {
+        self.library
+            .as_ref()
+            .is_some_and(|b| b.settings.policy.extras)
+    }
     fn commit_library(&mut self, book: Arc<Library>) {
         // Saved catalogs must be reachable only through the library, so
         // replacing or deleting a profile also retires its old snapshot.
@@ -118,6 +127,7 @@ impl Network {
         self.data.lock().unwrap().power.sleep();
         self.cancel_all();
         self.tunnel.shutdown();
+        self.data.lock().unwrap().access = Default::default();
         self.gateway.close();
         for core in self
             .children
@@ -137,17 +147,33 @@ impl Network {
         &self,
         open: impl FnOnce(Option<(u16, &str)>) -> Result<T, String>,
     ) -> Result<T, String> {
+        self.browser_route(false, open)
+    }
+
+    pub(crate) fn with_login_route<T>(
+        &self,
+        open: impl FnOnce(Option<(u16, &str)>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.browser_route(true, open)
+    }
+
+    fn browser_route<T>(
+        &self,
+        auxiliary: bool,
+        open: impl FnOnce(Option<(u16, &str)>) -> Result<T, String>,
+    ) -> Result<T, String> {
         let _job = self.work.begin(Uuid::new_v4())?;
         let proxy = {
             let d = self.data.lock().unwrap();
+            let routed = !auxiliary || d.extras();
             if self.closing.load(Ordering::Acquire)
                 || d.power.paused()
                 || d.stage.is_some()
-                || d.error.is_some()
+                || (routed && d.error.is_some())
             {
                 return Err("network_unavailable".into());
             }
-            match &d.live {
+            match d.live.as_ref().filter(|_| routed) {
                 Some(live) if live.probe.is_some() && live.core.running() => Some((
                     self.gateway.port().ok_or("network_unavailable")?,
                     self.gateway.password(),
@@ -159,31 +185,36 @@ impl Network {
         open(proxy)
     }
 
+    pub fn auxiliary_environment(&self) -> Result<Environment, String> {
+        self.environment_for(true)
+    }
     pub fn environment(&self) -> Result<Environment, String> {
+        self.environment_for(false)
+    }
+    fn environment_for(&self, auxiliary: bool) -> Result<Environment, String> {
         let d = self.data.lock().unwrap();
-        if self.closing.load(Ordering::Acquire)
-            || d.power.paused()
-            || d.stage.is_some()
-            || d.error.is_some()
-        {
+        if self.closing.load(Ordering::Acquire) || d.power.paused() || d.stage.is_some() {
             return Err("network_unavailable".into());
         }
-        if let Some(live) = &d.live {
+        let routed = !auxiliary || d.extras();
+        if routed && d.error.is_some() {
+            return Err("network_unavailable".into());
+        }
+        if let Some(live) = d.live.as_ref().filter(|_| routed) {
             if !live.core.running() {
                 return Err("network_unavailable".into());
             }
-            Ok(Environment {
+            return Ok(Environment {
                 region: live.saved.profile.region.clone(),
                 version: d.version,
-                address: self.gateway.address(),
-            })
-        } else {
-            Ok(Environment {
-                region: "auto".into(),
-                version: d.version,
-                address: None,
-            })
+                address: Some(self.gateway.address().ok_or("network_unavailable")?),
+            });
         }
+        Ok(Environment {
+            region: "auto".into(),
+            version: d.version,
+            address: None,
+        })
     }
 
     fn state(&self) -> Value {
@@ -222,6 +253,9 @@ impl Network {
             "expectedIp": profile.map_or("",|p|p.exit_ip.as_str()), "region": region,
             "appProxy": {
                 "tunnel": self.tunnel.status(),
+                "access":d.access.summary(),
+                "mode":d.library.as_ref().map(|b|b.settings.policy.mode),
+                "extras":d.extras(),
                 "key": if live.is_some() { format!("proxy:{region}") } else { "system".into() },
                 "actualIp": probe.map(|p|&p.ip), "latencyMs": probe.map(|p|p.latency)
             }
@@ -294,7 +328,7 @@ impl Network {
         self: &Arc<Self>,
         profile: Profile,
         snapshot: Option<Arc<Snapshot>>,
-        active: bool,
+        active: Option<policy::Settings>,
     ) -> Result<Arc<Core>, String> {
         let with_relay = !profile.tunnel_url.is_empty();
         let owner = self.clone();
@@ -311,7 +345,7 @@ impl Network {
                 &profile,
                 source.and_then(|s| s.nodes.as_deref()),
                 source.and_then(|s| s.relay.as_deref()),
-                active.then(|| owner.gateway.password()),
+                active.as_ref().map(|s| (owner.gateway.password(), s)),
             )?);
             // Never hold the shutdown registry over process startup or IPC.
             let mut children = owner.children.lock().unwrap();
@@ -353,7 +387,7 @@ impl Network {
                 relay: vec![],
             },
         });
-        let core = self.launch(profile, Some(source.clone()), false).await?;
+        let core = self.launch(profile, Some(source.clone()), None).await?;
         let catalog = core
             .catalog(source.nodes.is_some(), source.relay.is_some())
             .await?;
@@ -379,7 +413,7 @@ impl Network {
             choice: None,
             exit_ip: String::new(),
         };
-        let core = self.launch(profile, Some(source.clone()), false).await?;
+        let core = self.launch(profile, Some(source.clone()), None).await?;
         if matches!(group, Group::Nodes) && source.relay.is_some() {
             let via = relay
                 .filter(|v| source.catalog.relay.contains(v))
@@ -423,7 +457,7 @@ impl Network {
     }
 
     async fn check(&self, core: &Core, p: &Profile) -> Result<Probe, String> {
-        let probe = http::verify(Some(&self.gateway.url(core.port)), &p.exit_ip).await?;
+        let probe = http::verify(Some(&core.probe_url()), &p.exit_ip).await?;
         if !core.running() {
             return Err("core_failed".into());
         }
@@ -445,7 +479,12 @@ impl Network {
         }
         // Keep active browsers and device leases on the old verified route
         // until a separate candidate passes. The work lane prevents new opens.
-        let stage_separately = self.tunnel.has_lease() || crate::browser::browser_has_windows();
+        let current = self.library().await?;
+        let settings = commit.as_ref().unwrap_or(&current).settings.clone();
+        let stage_separately = self.tunnel.has_lease()
+            || crate::browser::browser_has_windows()
+            || settings.revision != current.settings.revision
+            || self.data.lock().unwrap().access.active();
         let prior = self
             .data
             .lock()
@@ -474,17 +513,25 @@ impl Network {
         }
         let candidate = async {
             self.gateway.bind().await?;
+            let access = access::Access::prepare(self, &settings.policy).await?;
             let core = match &prior {
                 Some((core, _)) => core.clone(),
                 None => {
-                    self.launch(saved.profile.clone(), saved.snapshot.clone(), true)
-                        .await?
+                    self.launch(
+                        saved.profile.clone(),
+                        saved.snapshot.clone(),
+                        Some(settings.clone()),
+                    )
+                    .await?
                 }
             };
+            if let Some(ports) = &core.exports {
+                ports.check(settings.credential).await?
+            }
             core.apply(&saved.profile).await?;
             self.stage(app, "verifying");
             let probe = self.check(&core, &saved.profile).await?;
-            Ok::<_, String>((core, probe))
+            Ok::<_, String>((core, probe, access))
         };
         let result = tokio::select! {
             biased;
@@ -507,14 +554,16 @@ impl Network {
             (other, _) => other,
         };
         match result {
-            Ok((core, probe)) => {
+            Ok((core, probe, access)) => {
                 let mut d = self.data.lock().unwrap();
                 if let Some(book) = commit {
                     d.commit_library(book);
                 }
                 d.version += 1;
                 d.error = None;
+                d.access = access;
                 if !d.power.paused() {
+                    d.access.activate(&core);
                     self.gateway.route(core.port);
                 }
                 let previous = d.live.replace(Live {
@@ -547,6 +596,7 @@ impl Network {
                         _ => {
                             self.tunnel.interrupt().await;
                             let mut d = self.data.lock().unwrap();
+                            d.access = Default::default();
                             d.live = None;
                             d.error = Some("rollback_failed".into());
                             return Err("rollback_failed".into());
@@ -572,10 +622,18 @@ fn monitor(app: AppHandle, service: &Arc<Network>, version: u64) {
             if net.closing.load(Ordering::Acquire) {
                 return;
             }
+            // Do not enumerate interfaces while holding the UI snapshot lock.
+            let nic = net.data.lock().unwrap().access.interface();
+            let missing = nic.filter(|i| !i.present());
             let (job, retired) = {
                 let mut d = net.data.lock().unwrap();
                 if d.version != current {
                     return;
+                }
+                if d.access.retire_missing(missing) {
+                    drop(d);
+                    net.publish(&app);
+                    continue;
                 }
                 let Some(live) = &d.live else { return };
                 if d.power.paused() || live.core.running() {
@@ -585,6 +643,7 @@ fn monitor(app: AppHandle, service: &Arc<Network>, version: u64) {
                 let Ok(job) = net.work.begin_host() else {
                     continue;
                 };
+                d.access = Default::default();
                 net.gateway.route(0);
                 d.error = Some("core_failed".into());
                 (job, d.live.take().unwrap())
@@ -683,10 +742,17 @@ pub async fn network_measure(
 }
 
 #[tauri::command]
-pub async fn network_tunnel(app: AppHandle, host: Host<'_>, enabled: bool) -> Result<(), String> {
+pub async fn network_tunnel(
+    app: AppHandle,
+    host: Host<'_>,
+    enabled: bool,
+    system: Option<bool>,
+) -> Result<(), String> {
     let job = host.work.begin(Uuid::new_v4())?;
     let result = if enabled {
-        host.inner().start_tunnel(&app, &job.1).await
+        host.inner()
+            .start_tunnel(&app, &job.1, system.unwrap_or(false))
+            .await
     } else {
         host.tunnel.release().await
     };
@@ -731,6 +797,7 @@ pub async fn network_action(
                 tokio::join!(host.tunnel.release(), crate::browser::close(&app));
             host.gateway.route(0);
             let mut d = host.data.lock().unwrap();
+            d.access = Default::default();
             let retired = d.live.take();
             d.error = None;
             d.stage = None;
@@ -792,6 +859,7 @@ pub async fn network_action(
                     host.gateway.route(0);
                     let _ = tokio::join!(host.tunnel.interrupt(), crate::browser::close(&app));
                     let mut d = host.data.lock().unwrap();
+                    d.access = Default::default();
                     d.live = None;
                     d.error = Some(err.clone());
                 }

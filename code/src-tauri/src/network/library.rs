@@ -16,6 +16,8 @@ pub struct Key {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Library {
+    #[serde(default)]
+    pub settings: super::policy::Settings,
     selected: Option<Uuid>,
     entries: Vec<Saved>,
 }
@@ -53,6 +55,7 @@ impl Library {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        self.settings.policy.compile()?;
         if self.entries.len() > MAX_PROFILES
             || self.selected.is_none() != self.entries.is_empty()
             || (self.selected.is_some() && self.current().is_none())

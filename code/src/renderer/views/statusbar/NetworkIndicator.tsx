@@ -82,7 +82,9 @@ export function NetworkIndicator({ onSettings }: { onSettings: () => void }) {
           }}
         />
         <span style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap', maxWidth: 'min(245px, 32vw)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {tunnel?.phase === 'on' ? 'TUN · ' : tunnel?.phase === 'error' ? 'TUN ! · ' : ''}
+          {tunnel && ['on', 'error'].includes(tunnel.phase) && (tunnel.system ? t('policy.system') : 'TUN') + (tunnel.phase === 'error' ? ' ! · ' : ' · ')}
+          {environment.appProxy?.access?.lan && 'LAN · '}
+          {environment.phase === 'on' && environment.appProxy?.mode && t(environment.appProxy.mode === 'rules' ? 'policy.rules' : 'policy.global') + ' · '}
           {environment.phase === 'on' ? `${currentNode || environment.region.toUpperCase()} · ${text}` : text}
         </span>
       </button>

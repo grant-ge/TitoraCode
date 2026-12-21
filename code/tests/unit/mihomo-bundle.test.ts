@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdtempSync, openSync, fstatSync, closeSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, openSync, fstatSync, closeSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -23,11 +23,20 @@ it.skipIf(!archives || process.platform !== 'darwin' || process.arch !== 'arm64'
       const active = statSync(bin).ino
       const rules = join(root, 'mihomo', 'geosite-cn.mrs')
       const previous = readFileSync(rules)
-      for (const name of ['mihomo.gz', 'LICENSE', 'geoip-cn.mrs']) {
-        copyFileSync(join(archives!, name), join(root, name))
+      const offline = join(root, 'offline')
+      mkdirSync(offline)
+      for (const name of ['LICENSE', 'geoip-cn.mrs', 'geosite-cn.mrs']) {
+        copyFileSync(join(archives!, name), join(offline, name))
       }
-      writeFileSync(join(root, 'geosite-cn.mrs'), 'damaged')
-      expect(() => bundle(root)).toThrow('Checksum mismatch')
+      copyFileSync(bin, join(offline, 'mihomo'))
+      writeFileSync(join(offline, 'geosite-cn.mrs'), 'damaged')
+      expect(() => bundle(offline)).toThrow('Checksum mismatch: geosite-cn.mrs')
+      writeFileSync(join(offline, 'geosite-cn.mrs'), previous)
+      writeFileSync(join(offline, 'mihomo'), 'damaged')
+      expect(() => bundle(offline)).toThrow('Checksum mismatch: mihomo')
+      copyFileSync(bin, join(offline, 'mihomo'))
+      writeFileSync(join(offline, 'mihomo.gz'), 'damaged')
+      expect(() => bundle(offline)).toThrow('Checksum mismatch: mihomo.gz')
       expect(statSync(bin).ino).toBe(active)
       expect(readFileSync(rules).equals(previous)).toBe(true)
       expect(readdirSync(root).some(name => name.startsWith('.mihomo-'))).toBe(false)

@@ -22,6 +22,17 @@ fn browser_opens_only_on_a_stable_route() {
         net.with_browser_route(reject).unwrap_err(),
         "network_unavailable"
     );
+    assert!(net.auxiliary_environment().unwrap().address.is_none());
+    net.with_login_route(|route| {
+        assert!(route.is_none());
+        Ok(())
+    })
+    .unwrap();
+    let mut book = Library::default();
+    book.settings.policy.extras = true;
+    net.data.lock().unwrap().commit_library(Arc::new(book));
+    assert!(net.auxiliary_environment().is_err());
+    assert!(net.with_login_route(reject).is_err());
     net.data.lock().unwrap().error = None;
     net.shutdown();
     assert_eq!(
@@ -265,4 +276,90 @@ fn cancelled_job_does_not_cancel_a_successor() {
     assert!(!next.1.is_cancelled());
     lane.cancel(None);
     assert!(next.1.is_cancelled());
+}
+
+// Exercise the real SOCKS5 UDP negotiation through the TCP-only gateway.
+// Both the sender and destination are loopback. Never create a TUN here.
+#[tokio::test]
+async fn udp_association_returns_core_port_and_retires_with_route() {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{TcpListener, TcpStream, UdpSocket},
+        process::Command,
+        time::{sleep, timeout},
+    };
+    let binary =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist/tauri-assets/mihomo/mihomo");
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) || !binary.exists() {
+        return;
+    }
+    core::check_binary(&binary).unwrap();
+    let gateway = Gateway::new();
+    gateway.bind().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let local = "127.0.0.1";
+    let port = TcpListener::bind((local, 0))
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut cfg = json!({"mixed-port":port,"bind-address":local,"allow-lan":false,"log-level":"silent",
+        "authentication":[format!("titora:{}",gateway.password())],
+        "proxies":[{"name":EXIT,"type":"http","server":local,"port":port}]});
+    policy::Policy {
+        mode: policy::Mode::Global,
+        ..Default::default()
+    }
+    .apply(&mut cfg)
+    .unwrap();
+    let path = dir.path().join("config.json");
+    fs::write(&path, cfg.to_string()).unwrap();
+    let mut child = Command::new(binary)
+        .arg("-d")
+        .arg(dir.path())
+        .arg("-f")
+        .arg(path)
+        .env_clear()
+        .env("HOME", dir.path())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    timeout(Duration::from_secs(5), async {
+        while TcpStream::connect((local, port)).await.is_err() {
+            assert!(child.try_wait().unwrap().is_none());
+            sleep(Duration::from_millis(30)).await;
+        }
+        gateway.route(port);
+        let mut stream = TcpStream::connect((local, gateway.port().unwrap()))
+            .await
+            .unwrap();
+        let mut request = vec![5, 1, 2, 1, 6];
+        request.extend_from_slice(b"titora");
+        request.push(32);
+        request.extend_from_slice(gateway.password().as_bytes());
+        request.extend_from_slice(&[5, 3, 0, 1, 0, 0, 0, 0, 0, 0]);
+        stream.write_all(&request).await.unwrap();
+        let mut reply = [0; 14];
+        stream.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply[..12], &[5, 2, 1, 0, 5, 0, 0, 1, 127, 0, 0, 1]);
+        assert_eq!(&reply[12..], &port.to_be_bytes());
+        let client = UdpSocket::bind((local, 0)).await.unwrap();
+        let target = UdpSocket::bind((local, 0)).await.unwrap();
+        let mut packet = vec![0, 0, 0, 1, 127, 0, 0, 1];
+        packet.extend_from_slice(&target.local_addr().unwrap().port().to_be_bytes());
+        packet.push(42);
+        client.send_to(&packet, (local, port)).await.unwrap();
+        let mut buf = [0; 32];
+        let (size, peer) = target.recv_from(&mut buf).await.unwrap();
+        assert_eq!(&buf[..size], &[42]);
+        target.send_to(&[43], peer).await.unwrap();
+        let size = client.recv(&mut buf).await.unwrap();
+        assert_eq!(&buf[10..size], &[43]);
+        gateway.route(0);
+        assert!(stream.read_u8().await.is_err());
+    })
+    .await
+    .expect("SOCKS5 UDP association timed out");
+    child.kill().await.unwrap();
 }

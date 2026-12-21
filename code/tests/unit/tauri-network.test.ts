@@ -64,3 +64,18 @@ it('redacts unknown errors from the profile list and editor', async () => {
   await expect(network.profiles()).rejects.toThrow('network.error')
   await expect(network.profile('work')).rejects.toThrow('network.error')
 })
+
+it('binds access changes and credential requests to the viewed revision', async () => {
+  const policy = { fixed: true, port: 7897, mode: 'rules' as const, rules: '', extras: false }
+  vi.mocked(invoke).mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined)
+  await network.policy(policy, 'revision', true)
+  await network.share('192.168.2.3', 15)
+  await expect(network.copy('lanKey', 15)).resolves.toBeUndefined()
+  expect(vi.mocked(invoke).mock.calls).toEqual([
+    ['network_policy', { policy, revision: 'revision', rotate: true }],
+    ['network_share', { address: '192.168.2.3', version: 15 }],
+    ['network_copy', { kind: 'lanKey', version: 15 }],
+  ])
+  vi.mocked(invoke).mockRejectedValueOnce('invalid_rule:3')
+  await expect(network.policy(policy, 'revision')).rejects.toThrow('policy.badRule')
+})

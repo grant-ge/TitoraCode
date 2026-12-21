@@ -131,7 +131,7 @@ pub async fn chat_send(
     let (session, answer) = runner::run(
         &meta,
         &text,
-        network.environment()?,
+        network.auxiliary_environment()?,
         lease.job.cancel.subscribe(),
         &lease.job.pid,
         |delta| {

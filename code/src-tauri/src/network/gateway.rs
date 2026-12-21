@@ -92,7 +92,11 @@ impl Drop for Gateway {
     }
 }
 
-async fn forward(mut client: TcpStream, port: u16, deadline: Duration) -> std::io::Result<()> {
+pub(super) async fn forward(
+    mut client: TcpStream,
+    port: u16,
+    deadline: Duration,
+) -> std::io::Result<()> {
     // HTTP and SOCKS clients speak first. Avoid opening another socket for
     // idle local clients. Established tunnels can stay idle indefinitely.
     if timeout(deadline, client.peek(&mut [0])).await?? == 0 {

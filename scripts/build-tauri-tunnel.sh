@@ -20,13 +20,10 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 payload="$stage/root"
 tools="$payload/Library/PrivilegedHelperTools"
-mkdir -p "$payload/Applications" "$tools" "$payload/Library/LaunchDaemons" "$stage/scripts" release
+mkdir -p "$tools" "$payload/Library/LaunchDaemons" "$stage/scripts" release
 npm run tauri:assets
-# Do not sign or notarize intermediate app bundles with production credentials.
-APPLE_SIGNING_IDENTITY=- npm run tauri:build -- --config src-tauri/tauri.stable.conf.json --bundles app
-app="$payload/Applications/TitoraCode.app"
-ditto "src-tauri/target/release/bundle/macos/TitoraCode.app" "$app"
-engine="$app/Contents/Resources/mihomo/mihomo"
+engine="$tools/$label.mihomo"
+install -m 755 dist/tauri-assets/mihomo/mihomo "$engine"
 install -m 755 "$project/target/release/titora-tunnel" "$tools/$label"
 install -m 644 "$plist" "$payload/Library/LaunchDaemons/$label.plist"
 install -m 755 "$project/postinstall" "$stage/scripts/postinstall"
@@ -35,16 +32,17 @@ sign_component() {
   codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"3X5DVPNRS7\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and identifier \"$1\"" "$2"
 }
 sign_component "$label.mihomo" "$engine"
-install -m 755 "$engine" "$tools/$label.mihomo"
 sign_component "$label" "$tools/$label"
-sign_component com.titora.code "$app"
-codesign --verify --deep --strict "$app"
 version="$(node -p "require('./package.json').version")"
-pkg="release/TitoraCode-TUN-$version-arm64.pkg"
-# Never relocate to another copy of TitoraCode.
-pkgbuild --analyze --root "$payload" "$stage/bundles.plist"
-/usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$stage/bundles.plist"
-pkgbuild --root "$payload" --component-plist "$stage/bundles.plist" --ownership recommended \
+pkg="release/TitoraCode-Network-$version-arm64.pkg"
+pkgbuild --root "$payload" --ownership recommended \
   --scripts "$stage/scripts" --identifier "$label.installer" --version "$version" \
   --install-location / --sign "$TITORA_INSTALLER_IDENTITY" "$pkg"
 pkgutil --check-signature "$pkg"
+# A separate, fixed-path removal package never accepts an IPC request to delete files.
+mkdir "$stage/remove"
+install -m 755 "$project/uninstall" "$stage/remove/postinstall"
+remove="release/TitoraCode-Remove-Network-$version-arm64.pkg"
+pkgbuild --nopayload --scripts "$stage/remove" --identifier "$label.remove" --version "$version" \
+  --install-location / --sign "$TITORA_INSTALLER_IDENTITY" "$remove"
+pkgutil --check-signature "$remove"

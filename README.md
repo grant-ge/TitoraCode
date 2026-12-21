@@ -20,8 +20,16 @@ npm run dev
 
 - Open a project and run `claude` or `codex` in the terminal. Check CLI settings for available versions and installation options.
 - On macOS, closing the window keeps tasks running. Closing a tab ends its shell. Quitting the app ends all managed terminals.
-- The workspace uses system networking by default. In Network settings, save named proxies and subscriptions, select a node, measure latency and verify the exit. Switch saved profiles from the status bar. Refreshing a subscription leaves the saved copy intact until you save or apply it. The app proxy applies to clients that honor proxy variables in new terminals and chat. Reopen a terminal to pick up a new route.
-- Device TUN requires a separately installed signed service and explicit confirmation. The 1.4.18 release DMG and local preview both omit that service.
+- The workspace uses system networking by default. In Network settings, save named proxies and subscriptions, select a node, measure latency and verify the exit. Switch saved profiles from the status bar. Refreshing a subscription leaves the saved copy intact until you save or apply it. In 1.4.19 the app proxy covers the built-in browser and new shells that honor proxy variables. Enable Chat, CLI sign-in and downloads separately in Proxy settings.
+- **Upgrading from 1.4.18?** Turn on Other workspace tools under Settings → Proxy settings to route Chat, CLI sign-in, tool installation and app updates through your node.
+
+## Proxy settings in 1.4.19
+
+- **Routing** sends mainland China domains and known mainland IP addresses directly in Rules mode. Global mode defaults public traffic to the selected node. Both modes honor custom rules for domains, suffixes, IPs and networks.
+- **Ports & LAN** provides an optional authenticated HTTP/SOCKS5 TCP proxy. Enable port 17897 or choose another available port such as 7897. LAN sharing requires separate confirmation. Only enable it on a trusted network.
+- **This Mac** requires a separate service for system web proxies and device TUN. This release ships the application DMG and checksum only. See [network scope and validation](docs/reviews/network-scope.zh-CN.md).
+
+![Proxy settings](docs/reviews/network-policy.png)
 
 ## Workspace and network settings in 1.4.18
 

@@ -6,14 +6,15 @@ const { join } = require('node:path')
 const { gunzipSync } = require('node:zlib')
 
 const version = 'v1.19.35'
-const rules = '7f884e9a477d37cc3b913c72d71ad0e29da674d7'
+const manifest = require('./mihomo-resources.json')
+const rules = manifest.revision
 const raw = 'https://raw.githubusercontent.com/MetaCubeX/'
 const files = [
   ['mihomo.gz', '82964a173f0c8741e22cf361dd9b78da1e8840c02ec0a1af6b5aa849a684aed7',
     'https://github.com/MetaCubeX/mihomo/releases/download/' + version + '/mihomo-darwin-arm64-' + version + '.gz'],
   ['LICENSE', '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986', raw + 'mihomo/' + version + '/LICENSE'],
-  ['geoip-cn.mrs', 'fd433638fa52f50a68faa91e2899899f51c02cf31bb300a4720e976e2873147d', raw + 'meta-rules-dat/' + rules + '/geo/geoip/cn.mrs'],
-  ['geosite-cn.mrs', '0b8c7c4d9773471991dd65737fdb16f3bf1baf2512c8b764d4c235318f01b7c6', raw + 'meta-rules-dat/' + rules + '/geo/geosite/cn.mrs'],
+  ['geoip-cn.mrs', manifest['geoip-cn.mrs'], raw + 'meta-rules-dat/' + rules + '/geo/geoip/cn.mrs'],
+  ['geosite-cn.mrs', manifest['geosite-cn.mrs'], raw + 'meta-rules-dat/' + rules + '/geo/geosite/cn.mrs'],
 ]
 
 // Dev builds can reuse downloaded archives. A cache hit never bypasses the
@@ -41,6 +42,20 @@ function archive(name, digest, url, cache, stage) {
   return data
 }
 
+// An offline build may have only the extracted, unsigned binary. Always
+// verify its own pinned digest. A corrupt archive must still fail closed.
+function engine(digest, url, cache, stage) {
+  let binary
+  try {
+    binary = gunzipSync(archive('mihomo.gz', digest, url, cache, stage))
+  } catch (error) {
+    if (!process.env.TITORA_MIHOMO_ARCHIVES || error.code !== 'ENOENT') throw error
+    binary = readFileSync(join(process.env.TITORA_MIHOMO_ARCHIVES, 'mihomo'))
+  }
+  if (createHash('sha256').update(binary).digest('hex') !== manifest.mihomo) throw new Error('Checksum mismatch: mihomo')
+  return binary
+}
+
 module.exports = function bundleMihomo(resources) {
   const dir = join(resources, 'mihomo')
   mkdirSync(dir, { recursive: true })
@@ -49,9 +64,9 @@ module.exports = function bundleMihomo(resources) {
   const stage = mkdtempSync(join(resources, '.mihomo-'))
   try {
     for (const [name, digest, url] of files) {
-      const content = archive(name, digest, url, join(resources, '.archives'), stage)
-      if (name === 'mihomo.gz') writeFileSync(join(stage, 'mihomo'), gunzipSync(content), { mode: 0o755 })
-      else writeFileSync(join(stage, name), content)
+      const cache = join(resources, '.archives')
+      if (name === 'mihomo.gz') writeFileSync(join(stage, 'mihomo'), engine(digest, url, cache, stage), { mode: 0o755 })
+      else writeFileSync(join(stage, name), archive(name, digest, url, cache, stage))
     }
     writeFileSync(join(stage, 'sources.txt'), [
       'https://github.com/MetaCubeX/mihomo/tree/' + version,

@@ -41,6 +41,30 @@ impl Supervisor {
     }
 }
 
+fn copy_rules(binary: &Path, dir: &Path) -> Result<(), String> {
+    let root = binary.parent().ok_or("rules_missing")?;
+    let manifest: serde_json::Value =
+        serde_json::from_str(super::core::MANIFEST).map_err(|_| "rules_missing")?;
+    for name in ["geoip-cn.mrs", "geosite-cn.mrs"] {
+        let expected = manifest[name].as_str().ok_or("rules_missing")?;
+        let path = root.join(name);
+        if !path
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 4 * 1024 * 1024)
+        {
+            return Err("rules_missing".into());
+        }
+        let bytes = fs::read(path).map_err(|_| "rules_missing")?;
+        let hash = ring::digest::digest(&ring::digest::SHA256, &bytes);
+        let digest: String = hash.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        if digest != expected {
+            return Err("rules_missing".into());
+        }
+        write(dir.join(name), &bytes)?;
+    }
+    Ok(())
+}
+
 pub fn run() -> Result<(), String> {
     let binary = std::env::args_os().nth(2).ok_or("core_missing")?;
     super::core::check_binary(Path::new(&binary))?;
@@ -66,6 +90,12 @@ pub fn run() -> Result<(), String> {
         if len > 0 {
             let mut bytes = vec![0; len];
             pipe.read_exact(&mut bytes).map_err(|_| "cancelled")?;
+            if file == "config.json"
+                && serde_json::from_slice::<serde_json::Value>(&bytes)
+                    .is_ok_and(|v| v.get("rule-providers").is_some())
+            {
+                copy_rules(Path::new(&binary), path)?;
+            }
             write(path.join(file), &bytes)?;
         }
     }

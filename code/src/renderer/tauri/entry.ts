@@ -89,6 +89,7 @@ const desktop = {
   ...(host.platform === 'darwin' ? { browser, login, system } : {}),
   ...networkBridge,
   deviceTunnel: host.tunnelCapable ? deviceTunnel : undefined,
+  deviceRoute: deviceTunnel,
   pty,
   chat,
   session,

@@ -2,6 +2,7 @@
 //! state. No global PID registry or recovery file can target a newer session.
 mod dns;
 mod engine;
+mod system;
 
 use dns::Dns;
 use engine::Engine;
@@ -178,6 +179,18 @@ fn run_route(
 
 fn serve(listener: &UnixListener, socket: &mut UnixStream) -> Option<()> {
     let frame = handshake(socket)?;
+    if frame == HEALTH {
+        trust::engine(Path::new(ENGINE))?;
+        socket.write_all(&[READY]).ok()?;
+        return Some(());
+    }
+    if let Some(port) = system_port(&frame) {
+        if readable(socket.as_raw_fd(), 0) {
+            return None;
+        }
+        let proxy = system::Proxy::install(port)?;
+        return run_route(listener, socket, proxy);
+    }
     let (port, password) = decode(&frame)?;
     if readable(socket.as_raw_fd(), 0) {
         return None;

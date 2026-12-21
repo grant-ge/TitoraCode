@@ -187,7 +187,7 @@ pub async fn cli_change(
     let store = Store::new(ROOT.get().ok_or(IO)?, engine);
     let job = WORK.begin(request)?;
     let env = if matches!(action, Change::Install { .. }) {
-        Some(network.environment()?)
+        Some(network.auxiliary_environment()?)
     } else {
         None
     };

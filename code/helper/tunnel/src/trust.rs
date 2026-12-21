@@ -47,17 +47,24 @@ pub fn signed_peer(fd: i32) -> Option<()> {
 }
 
 pub fn engine(path: &Path) -> Option<()> {
-    if path != Path::new(crate::USER_CORE) && path != Path::new(crate::ENGINE) {
+    if path != Path::new(crate::ENGINE) {
         return None;
     }
+    component(path, "com.titora.code.tunnel.mihomo")
+}
+
+pub fn service() -> Option<()> {
+    component(Path::new(crate::SERVICE), "com.titora.code.tunnel")
+}
+
+fn component(path: &Path, id: &str) -> Option<()> {
     let meta = path.symlink_metadata().ok()?;
     if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
         return None;
     }
     let url = CFURL::from_path(path, false)?;
     let code = SecStaticCode::from_path(&url, Flags::NONE).ok()?;
-    code.check_validity(Flags::NONE, &requirement("com.titora.code.tunnel.mihomo")?)
-        .ok()
+    code.check_validity(Flags::NONE, &requirement(id)?).ok()
 }
 
 #[cfg(test)]

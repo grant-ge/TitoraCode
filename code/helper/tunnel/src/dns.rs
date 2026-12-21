@@ -7,7 +7,7 @@ use system_configuration_sys::dynamic_store::{
     SCDynamicStoreAddTemporaryValue, SCDynamicStoreCreate,
 };
 
-fn open() -> Option<SCDynamicStore> {
+pub(super) fn open() -> Option<SCDynamicStore> {
     let name = CFString::new("TitoraCode tunnel DNS");
     // SAFETY: no callbacks or context. Transfer the retained non-null handle
     // exactly once. configd can be unavailable during wake or shutdown.
@@ -23,6 +23,7 @@ fn open() -> Option<SCDynamicStore> {
 }
 
 const KEY: &str = "State:/Network/Service/com.titora.code.tunnel/DNS";
+const IPV6: &str = "State:/Network/Global/IPv6";
 const IPV4: &str = "State:/Network/Global/IPv4";
 
 // Never copy a user's network preferences back over newer DHCP or VPN state.
@@ -31,13 +32,18 @@ pub struct Dns {
     store: SCDynamicStore,
     value: CFPropertyList,
     network: CFPropertyList,
+    ipv6: Option<CFPropertyList>,
 }
 
 impl Dns {
     pub fn install() -> Option<Self> {
         let store = open()?;
         let network = store.get(IPV4)?;
-        let servers = CFArray::from_CFTypes(&[CFString::new("1.1.1.1")]);
+        let ipv6 = store.get(IPV6);
+        let servers = CFArray::from_CFTypes(&[
+            CFString::new("1.1.1.1"),
+            CFString::new("2606:4700:4700::1111"),
+        ]);
         let domains = CFArray::from_CFTypes(&[CFString::new("")]);
         let dict = CFDictionary::from_CFType_pairs(&[
             (CFString::new("ServerAddresses"), servers),
@@ -63,6 +69,7 @@ impl Dns {
             store,
             value,
             network,
+            ipv6,
         })
     }
 
@@ -71,7 +78,9 @@ impl Dns {
             return None;
         }
         let next = self.store.get(IPV4)?;
-        let changed = next != self.network;
+        let ipv6 = self.store.get(IPV6);
+        let changed = next != self.network || ipv6 != self.ipv6;
+        self.ipv6 = ipv6;
         self.network = next;
         Some(changed)
     }

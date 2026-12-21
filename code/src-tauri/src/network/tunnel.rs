@@ -1,7 +1,8 @@
 //! Device routing is an explicit, ephemeral lease layered on a verified app
 //! proxy. No persisted profile or recovery task can enable it on its own.
-use super::{http, Network};
+use super::{http, system::WebProxy, Network};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     sync::{Arc, Mutex, Weak},
     time::Duration,
@@ -33,13 +34,16 @@ enum State {
 }
 
 #[derive(Default)]
-pub struct Tunnel(Mutex<State>);
+pub struct Tunnel(Mutex<State>, AtomicBool);
 
 impl Tunnel {
     pub fn has_lease(&self) -> bool {
         matches!(*self.0.lock().unwrap(), State::Live { .. })
     }
 
+    pub fn system(&self) -> bool {
+        self.1.load(Ordering::Acquire)
+    }
     pub fn status(&self) -> Value {
         let state = self.0.lock().unwrap();
         let (phase, error) = match &*state {
@@ -49,7 +53,7 @@ impl Tunnel {
             State::Live { stop: None, .. } => ("stopping", ""),
             State::Failed(err) => ("error", err.as_str()),
         };
-        json!({"phase": phase, "error":error})
+        json!({"phase": phase, "error":error,"system": phase!="off" && self.system()})
     }
 
     pub fn shutdown(&self) {
@@ -154,7 +158,10 @@ impl Network {
         Ok((d.version, ip))
     }
 
-    async fn system_probe(&self, expected: &str) -> Result<()> {
+    async fn system_probe(&self, expected: &str, web: Option<&WebProxy>) -> Result<()> {
+        if let Some(web) = web {
+            return web.verify(expected).await;
+        }
         #[cfg(debug_assertions)]
         if super::isolated() {
             let address = self.gateway.address().ok_or("network_unavailable")?;
@@ -167,6 +174,7 @@ impl Network {
         self: &Arc<Self>,
         app: &AppHandle,
         cancel: &CancellationToken,
+        system: bool,
     ) -> Result<()> {
         let (version, ip) = self.verified()?;
         let frame = self
@@ -180,6 +188,7 @@ impl Network {
                 return Err("network_busy".into());
             }
             let unconfirmed = matches!(&*state, State::Failed(err) if err == UNCONFIRMED);
+            self.tunnel.1.store(system, Ordering::Release);
             *state = State::Starting;
             unconfirmed
         };
@@ -188,10 +197,23 @@ impl Network {
             if cancel.is_cancelled() {
                 return Err("cancelled".to_owned());
             }
+            let web = if system {
+                Some(tokio::select! {
+                    _=cancel.cancelled()=>return Err("cancelled".into()),
+                    result=WebProxy::start(self,&ip)=>result?,
+                })
+            } else {
+                None
+            };
+            let frame = if let Some(proxy) = web.as_ref() {
+                wire::system_request(proxy.port).ok_or(UNAVAILABLE)?
+            } else {
+                frame
+            };
             let mut stream = Transport::open(&frame).await?;
             let check = tokio::select! {
                 _ = cancel.cancelled() => Err("cancelled".into()),
-                result = self.system_probe(&ip) => result,
+                result = self.system_probe(&ip,web.as_ref()) => result,
             };
             if let Err(error) = check.and_then(|_| {
                 if cancel.is_cancelled() {
@@ -202,9 +224,9 @@ impl Network {
                 stream.close().await?;
                 return Err(error);
             }
-            Ok(stream)
+            Ok((stream, web))
         };
-        let mut stream = match connect.await {
+        let (mut stream, web) = match connect.await {
             Ok(stream) => stream,
             Err(err) => {
                 *self.tunnel.0.lock().unwrap() = if previous_cleanup_unconfirmed {
@@ -237,6 +259,7 @@ impl Network {
             Arc::downgrade(self),
             app.clone(),
             stream,
+            web,
             rx,
             done,
             version,
@@ -251,6 +274,7 @@ async fn track(
     owner: Weak<Network>,
     app: AppHandle,
     mut stream: Transport,
+    web: Option<WebProxy>,
     mut stop: oneshot::Receiver<()>,
     done: watch::Sender<bool>,
     mut version: u64,
@@ -259,6 +283,9 @@ async fn track(
     let error = loop {
         let tick = async {
             sleep(Duration::from_secs(5)).await;
+            if web.as_ref().is_some_and(|p| !p.running()) {
+                return Err(LOST.into());
+            }
             changed |= stream.ping().await?;
             let net = owner.upgrade().ok_or(LOST)?;
             // Never hold the mutation lane over a public probe. In particular
@@ -270,7 +297,7 @@ async fn track(
                 net.verified()?
             };
             if changed || version != next {
-                let result = net.system_probe(&ip).await;
+                let result = net.system_probe(&ip, web.as_ref()).await;
                 let Ok(_job) = net.work.begin(uuid::Uuid::new_v4()) else {
                     return Ok(());
                 };
@@ -294,6 +321,7 @@ async fn track(
         net.publish(&app);
     }
     let clean = stream.close().await.is_ok();
+    drop(web);
     if let Some(net) = owner.upgrade() {
         net.tunnel.finish(&lease, clean);
         done.send_replace(clean);
@@ -303,6 +331,30 @@ async fn track(
 
 #[cfg(target_os = "macos")]
 struct Transport(tokio::net::UnixStream);
+
+pub(super) async fn health(net: &Network) -> bool {
+    if !net.tunnel_capable() {
+        return false;
+    }
+    if net.tunnel.has_lease() {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        timeout(Duration::from_secs(4), async {
+            let mut socket = Transport::socket().await.ok()?;
+            socket.write_all(&wire::HEALTH).await.ok()?;
+            (socket.read_u8().await.ok()? == wire::READY).then_some(())
+        })
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
 
 #[cfg(target_os = "macos")]
 impl Transport {
@@ -316,6 +368,7 @@ impl Transport {
             std::fs::symlink_metadata(wire::SOCKET)
                 .is_ok_and(|m| m.file_type().is_socket() && m.uid() == 0)
                 && wire::trust::installed_app()
+                && wire::trust::service().is_some()
         })
         .await
         .unwrap_or(false);

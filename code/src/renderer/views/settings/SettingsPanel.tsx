@@ -6,6 +6,7 @@ import { AppUpdates } from './AppUpdates'
 import { CliVersions } from './CliVersions'
 import { useSettingsStore } from '../../stores/settings'
 import { useProfileEditor } from './useProfileEditor'
+import { ProxySettings } from './ProxySettings'
 import { DeviceTunnel } from './DeviceTunnel'
 import { NodePicker } from './NodePicker'
 import { isSubscription } from '../../../shared/network'
@@ -30,11 +31,13 @@ interface SettingsPanelProps {
 }
 
 export function SettingsPanel({ onClose, openCli }: SettingsPanelProps) {
-  const [activeSection, setActiveSection] = useState<'network' | 'appearance' | 'language' | 'about' | 'cli' | 'desktop'>(openCli && window.api.cliVersions ? 'cli' : !window.api.mihomo ? 'appearance' : 'network')
+  const [activeSection, setActiveSection] = useState<'network' | 'policy' | 'appearance' | 'language' | 'about' | 'cli' | 'desktop'>(openCli && window.api.cliVersions ? 'cli' : !window.api.mihomo ? 'appearance' : 'network')
   const { fontSize, language, theme, setFontSize, setLanguage, setTheme } = useSettingsStore()
   const { t } = useI18n()
 
   const [visited, setVisited] = useState(activeSection === 'network')
+  const [policyDirty, setPolicyDirty] = useState(false)
+  const [policyVisited, visitPolicy] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const editor = useProfileEditor(visited)
   const close = () => {
@@ -42,16 +45,17 @@ export function SettingsPanel({ onClose, openCli }: SettingsPanelProps) {
     if (editor.confirmation) {
       editor.cancel()
       setActiveSection('network')
-    } else if (editor.dirty) setLeaving(true)
+    } else if (editor.dirty || policyDirty) setLeaving(true)
     else onClose()
   }
   const resume = () => {
     setLeaving(false)
-    setActiveSection('network')
+    setActiveSection(policyDirty ? 'policy' : 'network')
   }
 
   const sections = [
     ...(window.api.mihomo ? [{ id: 'network' as const, label: t('settings.network'), icon: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z' }] : []),
+    ...(window.api.mihomo ? [{ id: 'policy' as const, label: t('policy.title'), icon: 'M3 6h4m4 0h10M3 18h10m4 0h4M3 12h12m4 0h2M7 4h4v4H7zM13 16h4v4h-4zM15 10h4v4h-4z' }] : []),
     ...(window.api.cliVersions ? [{ id: 'cli' as const, label: t('versions.title'), icon: 'M3 4h18v16H3z M6 9l3 3-3 3m6 0h5' }] : []),
     ...(window.api.system ? [{ id: 'desktop' as const, label: t('desktop.title'), icon: 'M3 4h18v13H3z M12 17v4m-5 0h10 M3 8h18' }] : []),
     { id: 'appearance' as const, label: t('settings.appearance'), icon: 'M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z' },
@@ -72,6 +76,7 @@ export function SettingsPanel({ onClose, openCli }: SettingsPanelProps) {
               data-testid={'settings-' + s.id}
               aria-current={activeSection === s.id ? 'page' : undefined}
               onClick={() => {
+                if (s.id === 'policy') visitPolicy(true)
                 if (s.id === 'network') setVisited(true)
                 if (s.id !== activeSection) editor.cancel()
                 setActiveSection(s.id)
@@ -95,7 +100,10 @@ export function SettingsPanel({ onClose, openCli }: SettingsPanelProps) {
           {visited && <div className="settings-network-page" hidden={activeSection !== 'network'}>
             <MihomoSection editor={editor} />
           </div>}
-          <div className="settings-scroll" hidden={activeSection === 'network'}>
+          {policyVisited && <div className="settings-network-page" hidden={activeSection !== 'policy'}>
+            <ProxySettings dirty={setPolicyDirty} visible={activeSection === 'policy'} />
+          </div>}
+          <div className="settings-scroll" hidden={activeSection === 'network' || activeSection === 'policy'}>
             {activeSection === 'desktop' && <DesktopSettings />}
             {activeSection === 'cli' && <CliVersions />}
             {activeSection === 'appearance' && (
@@ -115,12 +123,12 @@ export function SettingsPanel({ onClose, openCli }: SettingsPanelProps) {
       </div>
       {leaving && <ConfirmDialog title={t('profiles.unsaved')} cancel={t('profiles.continue')}
         confirm={t('profiles.discard')} onClose={resume} onConfirm={onClose} pending={editor.working}
-        extra={!editor.active && editor.ready && <button className="settings-action primary"
+        extra={!policyDirty && !editor.active && editor.ready && <button className="settings-action primary"
           disabled={editor.blocked} onClick={async () => {
             if (await editor.apply('save')) onClose()
             else resume()
           }}>{t('network.save')}</button>}>
-        <p>{t('profiles.leave')}</p>
+        <p>{t(policyDirty ? 'policy.leave' : 'profiles.leave')}</p>
       </ConfirmDialog>}
     </Modal>
   )

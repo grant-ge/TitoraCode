@@ -48,8 +48,8 @@ pub async fn open_login(
     let url = address(&url)?;
     let net = app.state::<Arc<Network>>().inner().clone();
     on_main(app, move || {
-        net.with_browser_route(|route| {
-            if !crate::login::pending(id) || net.environment()?.version != version {
+        net.with_login_route(|route| {
+            if !crate::login::pending(id) || net.auxiliary_environment()?.version != version {
                 return Err("cancelled".into());
             }
             platform::open_login(id, url, chinese, route)
