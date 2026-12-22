@@ -6,6 +6,7 @@ mod library;
 mod policy;
 mod power;
 mod profile;
+mod region;
 pub mod service;
 pub(crate) mod supervisor;
 mod system;
@@ -15,6 +16,8 @@ mod vault;
 use self::library::{Key, Library};
 use self::{core::Core, gateway::Gateway, http::Probe, profile::*, vault::Vault};
 pub use gateway::Environment;
+use gateway::Launch;
+use region::Regional;
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -146,14 +149,14 @@ impl Network {
     // renderer never receives the authenticated endpoint or chooses a route.
     pub(crate) fn with_browser_route<T>(
         &self,
-        open: impl FnOnce(Option<(u16, &str)>) -> Result<T, String>,
+        open: impl FnOnce(Launch<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
         self.browser_route(false, open)
     }
 
     pub(crate) fn with_login_route<T>(
         &self,
-        open: impl FnOnce(Option<(u16, &str)>) -> Result<T, String>,
+        open: impl FnOnce(Launch<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
         self.browser_route(true, open)
     }
@@ -161,60 +164,42 @@ impl Network {
     fn browser_route<T>(
         &self,
         auxiliary: bool,
-        open: impl FnOnce(Option<(u16, &str)>) -> Result<T, String>,
+        open: impl FnOnce(Launch<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
         let _job = self.work.begin(Uuid::new_v4())?;
-        let proxy = {
-            let d = self.data.lock().unwrap();
-            let routed = !auxiliary || d.extras();
-            if self.closing.load(Ordering::Acquire)
-                || d.power.paused()
-                || d.stage.is_some()
-                || (routed && d.error.is_some())
-            {
-                return Err("network_unavailable".into());
-            }
-            match d.live.as_ref().filter(|_| routed) {
-                Some(live) if live.probe.is_some() && live.core.running() => Some((
-                    self.gateway.port().ok_or("network_unavailable")?,
-                    self.gateway.password(),
-                )),
-                Some(_) => return Err("network_unavailable".into()),
-                None => None,
-            }
-        };
-        open(proxy)
+        open(self.launch_context(auxiliary)?)
     }
 
     pub fn auxiliary_environment(&self) -> Result<Environment, String> {
-        self.environment_for(true)
+        self.launch_context(true).map(Launch::environment)
     }
     pub fn environment(&self) -> Result<Environment, String> {
-        self.environment_for(false)
+        self.launch_context(false).map(Launch::environment)
     }
-    fn environment_for(&self, auxiliary: bool) -> Result<Environment, String> {
+
+    fn launch_context(&self, auxiliary: bool) -> Result<Launch<'_>, String> {
         let d = self.data.lock().unwrap();
-        if self.closing.load(Ordering::Acquire) || d.power.paused() || d.stage.is_some() {
-            return Err("network_unavailable".into());
-        }
         let routed = !auxiliary || d.extras();
-        if routed && d.error.is_some() {
+        if self.closing.load(Ordering::Acquire)
+            || d.power.paused()
+            || d.stage.is_some()
+            || (routed && d.error.is_some())
+        {
             return Err("network_unavailable".into());
         }
-        if let Some(live) = d.live.as_ref().filter(|_| routed) {
-            if !live.core.running() {
-                return Err("network_unavailable".into());
+        let (proxy, regional) = match d.live.as_ref().filter(|_| routed) {
+            Some(live) if live.core.running() => {
+                let probe = live.probe.as_ref().ok_or("network_unavailable")?;
+                let port = self.gateway.port().ok_or("network_unavailable")?;
+                (Some((port, self.gateway.password())), probe.regional)
             }
-            return Ok(Environment {
-                region: live.saved.profile.region.clone(),
-                version: d.version,
-                address: Some(self.gateway.address().ok_or("network_unavailable")?),
-            });
-        }
-        Ok(Environment {
-            region: "auto".into(),
+            Some(_) => return Err("network_unavailable".into()),
+            None => (None, Regional::System),
+        };
+        Ok(Launch {
             version: d.version,
-            address: None,
+            proxy,
+            regional,
         })
     }
 
@@ -241,7 +226,10 @@ impl Network {
         } else {
             "off"
         };
-        let region = live.map_or("auto", |l| l.saved.profile.region.as_str());
+        let regional = live
+            .and_then(|l| l.probe.as_ref())
+            .map(|p| p.regional)
+            .unwrap_or_default();
         let probe = live
             .filter(|_| !d.power.paused())
             .and_then(|l| l.probe.as_ref());
@@ -251,13 +239,13 @@ impl Network {
             "hasProfile": d.library.as_ref().map_or_else(|| self.vault.exists(), |book| book.current().is_some()),
             "profiles": d.library.as_ref().map(|book| book.summary()),
             "choice": profile.and_then(|p|p.choice.as_ref()),
-            "expectedIp": profile.map_or("",|p|p.exit_ip.as_str()), "region": region,
+            "expectedIp": profile.map_or("",|p|p.exit_ip.as_str()), "region": regional.id(), "regional": regional,
             "appProxy": {
                 "tunnel": self.tunnel.status(),
                 "access":d.access.summary(),
                 "mode":d.library.as_ref().map(|b|b.settings.policy.mode),
                 "extras":d.extras(),
-                "key": if live.is_some() { format!("proxy:{region}") } else { "system".into() },
+                "key": regional.key(live.is_some()),
                 "actualIp": probe.map(|p|&p.ip), "latencyMs": probe.map(|p|p.latency)
             }
         })
@@ -458,7 +446,7 @@ impl Network {
     }
 
     async fn check(&self, core: &Core, p: &Profile) -> Result<Probe, String> {
-        let probe = http::verify(Some(&core.probe_url()), &p.exit_ip).await?;
+        let probe = http::verify_route(&core.probe_url(), &p.exit_ip, &p.region).await?;
         if !core.running() {
             return Err("core_failed".into());
         }

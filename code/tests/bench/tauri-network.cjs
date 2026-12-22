@@ -49,6 +49,7 @@ async function main() {
       if (index === 3) return reply(502, '')
       if (url.endsWith('/browser')) return reply(200, browserPage(index === 0 ? 'TOKYO' : 'SINGAPORE'))
       if (url.includes('generate_204')) return setTimeout(() => reply(204, ''), 10)
+      if (url.endsWith('/region')) return reply(200, JSON.stringify({ ip: '198.51.100.' + (index + 1), timezone: index ? 'Asia/Singapore' : 'Asia/Tokyo' }))
       if (url.endsWith('/ip')) return reply(200, '198.51.100.' + (index + 1))
       reply(404, '')
     }
@@ -79,6 +80,7 @@ async function main() {
   let fixedChecks = 0
   const fixedIp = () => ++fixedChecks === 3 ? '203.0.113.9' : '203.0.113.8'
   const source = await serve((req, res) => {
+    if (req.url === 'http://exit.test/region') return res.end('{"ip":"203.0.113.7","timezone":"Asia/Tokyo"}')
     if (req.url === 'http://exit.test/ip') return res.end(fixedIp())
     if (req.url === '/browser' || req.url === '/shared') {
       res.setHeader('Content-Type', 'text/html')
@@ -104,7 +106,10 @@ async function main() {
     socket.on('error', () => {})
     if (req.url !== 'exit.test:80') return socket.destroy()
     socket.write('HTTP/1.1 200 OK\r\n\r\n')
-    socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 11\r\n\r\n' + fixedIp()))
+    socket.once('data', data => {
+      const body = data.toString().startsWith('GET /region ') ? '{"ip":"203.0.113.7","timezone":"Asia/Tokyo"}' : fixedIp()
+      socket.end('HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: ' + body.length + '\r\n\r\n' + body)
+    })
   })
   const metrics = soak && require('./processes.cjs').meter()
   const args = ['--locked', '--manifest-path', 'src-tauri/Cargo.toml']

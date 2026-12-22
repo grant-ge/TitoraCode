@@ -86,7 +86,7 @@ test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "$bundle_id"
 test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
 binary="$app/Contents/MacOS/titora-desktop"
 test "$(lipo -archs "$binary")" = arm64
-if LC_ALL=C grep -aEq 'TITORA_TAURI_SMOKE|TITORA_TEST_HOLD_LOGIN|TITORA_TEST_LOAD|TITORA_TEST_MODEL_PORT|TITORA_TEST_PASSIVE|TITORA_TEST_PANEL|TITORA_TEST_SAMPLE_ACK|TITORA_TEST_IMMEDIATE|tt_desktop_test_show|tt_desktop_test_click|private-login-fixture|Offline CLI stand-in|TitoraTest:' "$binary"; then
+if LC_ALL=C grep -aEq 'TITORA_CEF_PREVIEW|TITORA_TAURI_SMOKE|TITORA_TEST_HOLD_LOGIN|TITORA_TEST_LOAD|TITORA_TEST_MODEL_PORT|TITORA_TEST_PASSIVE|TITORA_TEST_PANEL|TITORA_TEST_SAMPLE_ACK|TITORA_TEST_IMMEDIATE|tt_desktop_test_show|tt_desktop_test_click|private-login-fixture|Offline CLI stand-in|TitoraTest:' "$binary"; then
   echo "Debug hooks found in release" >&2; exit 1
 fi
 engine="$app/Contents/Resources/mihomo/mihomo"
@@ -96,6 +96,9 @@ if [[ "$mode" == --prepare-* ]]; then
   codesign --force --timestamp --options runtime --sign "$APPLE_SIGNING_IDENTITY" --identifier "$bundle_id.mihomo" "$engine"
   codesign --verify --strict -R="$(requirement "$bundle_id.mihomo")" "$engine"
   if [ "$channel" = stable ]; then
+    bash helper/browser/build.sh --embed "$app"
+    browser="$app/Contents/Frameworks/Titora Browser.app"
+    codesign --verify --deep --strict -R="$(requirement "$bundle_id.browser") and info[CFBundleShortVersionString] = \"$version\"" "$browser"
     bash tests/bench/service-xpc.sh
     bash ../scripts/build-tauri-tunnel.sh --embed "$app"
   fi
@@ -106,6 +109,9 @@ codesign --verify --deep --strict "$app"
 # Signing changes the engine digest. Exercise the actual packaged trust
 # decision and process cleanup before creating the disk image.
 python3 tests/bench/tauri-preview.py "$app"
+if [ "$channel" = stable ]; then
+  /usr/bin/python3 tests/bench/cef-preview.py "$browser/Contents/MacOS/Titora Browser"
+fi
 ln -s /Applications "$stage/content/Applications"
 if [ "$mode" = --local ]; then name="LOCAL-$name"; fi
 image="$stage/$name"

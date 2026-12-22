@@ -295,7 +295,8 @@ export function TerminalApp() {
     setDragOver(false)
   }, [])
 
-  const environmentKey = environment.stage ? undefined : environment.appProxy?.key
+  const environmentKey = environment.stage || (environment.enabled && !environment.appProxy?.actualIp)
+    ? undefined : environment.appProxy?.key
   const stale = activeTab && !activeTab.isExited && environmentKey && activeTab.environmentKey !== environmentKey
 
   return (

@@ -148,6 +148,8 @@ impl Policy {
         // Diagnostics have a separate authenticated identity. Shared clients
         // can never choose DIRECT to reach services on the host's network.
         let mut rules = vec![format!("IN-USER,probe,{EXIT}")];
+        // Never forward the browser's proxy authentication check.
+        rules.push("DOMAIN,proxy-check.titora.invalid,REJECT".into());
         for cidr in ["127.0.0.0/8", "::1/128"].iter().chain(PRIVATE) {
             rules.push(format!(
                 "AND,((IN-NAME,share),(IP-CIDR,{cidr},no-resolve)),REJECT"
@@ -207,6 +209,9 @@ mod tests {
         let mut p=Policy{rules:"direct *.EXAMPLE.org\nreject ad.example.org\nproxy 10.0.0.0/8\nreject 2001:db8::/32".into(),..Default::default()};
         let rules = p.compile().unwrap();
         let at = |s: &str| rules.iter().position(|r| r == s).unwrap();
+        assert!(
+            at("DOMAIN,proxy-check.titora.invalid,REJECT") < at("DOMAIN-SUFFIX,example.org,DIRECT")
+        );
         assert!(at("DOMAIN,ad.example.org,REJECT") < at("DOMAIN-SUFFIX,example.org,DIRECT"));
         assert!(
             at("IP-CIDR,10.0.0.0/8,Titora Exit,no-resolve")

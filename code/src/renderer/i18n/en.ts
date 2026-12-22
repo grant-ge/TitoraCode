@@ -196,7 +196,7 @@ export const en = {
   'policy.systemStop': 'Disable system proxy',
   'policy.systemConsent': 'Temporarily set web proxies for this network. Local apps can connect without authentication. Existing proxies or PAC settings can prevent activation.',
   'nodes.appScope': 'Proxy the built-in browser and new shells. Add other tools in Proxy settings.',
-  'nodes.workspaceChanged': 'This terminal still has its previous network settings. Open a new terminal to apply the changes.',
+  'nodes.workspaceChanged': 'This terminal keeps its original proxy and region settings. Open a new terminal to apply the changes.',
   'profiles.manage': 'Manage',
   'profiles.leave': 'Closing will discard your unsaved network changes.',
   'profiles.continue': 'Keep editing',
@@ -340,7 +340,16 @@ export const en = {
   'settings.about': 'About',
 
   // Proxy
-  'settings.proxyRegion': 'Environment Region',
+  'settings.proxyRegion': 'Browser and terminal language and time zone',
+  'region.system': 'Use system settings',
+  'region.exit': 'Detect from exit',
+  'region.lookup': 'Checks the region via GeoJS through the proxy on connection and retest. Uses system settings for mismatched IPs or unlisted time zones.',
+  'region.scope': 'Applies to new terminals and browser sessions. If the region changes after a retest, close all browser windows and reopen.',
+  'region.active': 'Browser and terminal · {locale} · {zone}',
+  'region.unknown': 'Browser and terminal · Region unknown, using system settings',
+  'region.east': 'US East (New York)',
+  'region.west': 'US West (Los Angeles)',
+  'region.sydney': 'Australia (Sydney)',
 
   // Welcome
   'welcome.recentProjects': 'Recent Projects',

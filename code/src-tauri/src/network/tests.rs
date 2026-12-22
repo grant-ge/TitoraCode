@@ -6,12 +6,13 @@ fn browser_opens_only_on_a_stable_route() {
     let root = tempfile::tempdir().unwrap();
     let net = Network::new(root.path().join("absent"), root.path().to_owned());
     net.with_browser_route(|route| {
-        assert!(route.is_none());
+        assert!(route.proxy.is_none());
+        assert_eq!(route.regional, Regional::System);
         assert!(net.work.begin(Uuid::new_v4()).is_err());
         Ok(())
     })
     .unwrap();
-    fn reject(_: Option<(u16, &str)>) -> Result<(), String> {
+    fn reject(_: Launch<'_>) -> Result<(), String> {
         panic!("must not open a browser")
     }
     let job = net.work.begin(Uuid::new_v4()).unwrap();
@@ -24,7 +25,8 @@ fn browser_opens_only_on_a_stable_route() {
     );
     assert!(net.auxiliary_environment().unwrap().address.is_none());
     net.with_login_route(|route| {
-        assert!(route.is_none());
+        assert!(route.proxy.is_none());
+        assert_eq!(route.regional, Regional::System);
         Ok(())
     })
     .unwrap();

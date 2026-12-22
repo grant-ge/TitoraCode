@@ -2,6 +2,7 @@
   "productName": "TitoraCode",
   "identifier": "com.titora.code",
   "bundle": {
+    "macOS": { "minimumSystemVersion": "13.0" },
     "resources": {
       "../dist/tauri-assets/mihomo/": "mihomo/"
     }

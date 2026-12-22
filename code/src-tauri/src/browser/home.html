@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="__LANG__" data-route="__ROUTE__" data-storage="__STORAGE__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://get.geojs.io; base-uri 'none'; form-action 'none'">
+<title>TitoraCode</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f6f8; --panel: #fff; --line: #e1e5eb; --ink: #1a222e;
+    --muted: #606b7b; --accent: #275bc7; --tint: #e7efff;
+    font: 14px -apple-system, BlinkMacSystemFont, sans-serif;
+    color: var(--ink); background: var(--bg);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #181a1f; --panel: #23262d; --line: #393d46; --ink: #f0f2f6;
+      --muted: #b1b9c8; --accent: #98bcff; --tint: #24375a;
+    }
+  }
+  * { box-sizing: border-box }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 32px }
+  main { width: min(100%, 620px); min-width: 0 }
+  header, .brand, footer, button { display: flex; align-items: center; gap: 10px }
+  header, footer { justify-content: space-between }
+  header { margin: 0 2px 20px }
+  .brand { gap: 14px }
+  .logo { display: grid; place-items: center; background: var(--tint); color: var(--accent);
+    width: 46px; height: 46px; border-radius: 14px }
+  svg { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round }
+  h1 { margin: 3px 0 0; font-size: 23px; font-weight: 640; letter-spacing: -.4px }
+  h2 { margin: 0; font-size: 13px; color: var(--accent); font-weight: 600 }
+  .product { color: var(--muted); font-size: 12px; font-weight: 540 }
+  button { border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+    color: var(--ink); padding: 7px 12px; font: inherit; font-size: 13px; gap: 6px; cursor: pointer }
+  button:hover { border-color: var(--accent); color: var(--accent) }
+  button:disabled { opacity: .6; cursor: default }
+  article { background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+    box-shadow: 0 4px 16px #101f3705; overflow: hidden }
+  section { padding: 20px 24px 12px }
+  section + section { border-top: 1px solid var(--line) }
+  dl { margin: 10px 0 0 }
+  dl > div { display: grid; grid-template-columns: 115px minmax(0,1fr); align-items: center;
+    min-height: 42px; gap: 8px }
+  dl > div + div { border-top: 1px solid var(--line) }
+  dt, time, footer, aside { color: var(--muted); font-size: 13px }
+  dd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 5px 12px; margin: 0; padding: 9px 0; font-weight: 540; overflow-wrap: anywhere }
+  time { font-weight: 400; font-variant-numeric: tabular-nums }
+  #ip { font: 14px ui-monospace, monospace }
+  footer { flex-wrap: wrap; padding: 14px 2px; font-size: 12px }
+  aside { margin: 14px 0 0; text-align: center; line-height: 1.6; font-size: 12px }
+  @media (max-height: 470px) {
+    body { padding-block: 18px }
+    header { margin-bottom: 12px }
+    section { padding-block: 10px 4px }
+    dl { margin-top: 4px }
+    dl > div { min-height: 34px }
+    aside { margin-top: 0 }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <div class="logo" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 28 28">
+        <circle cx="14" cy="14" r="11"/><ellipse cx="14" cy="14" rx="5" ry="11"/><path d="M3 14h22M5.5 7.5q8.5 4 17 0M5.5 20.5q8.5-4 17 0"/>
+      </svg></div>
+      <div><div class="product">TitoraCode</div><h1 id="heading"></h1></div>
+    </div>
+    <button id="refresh"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M13.5 7A5.6 5.6 0 1 0 13 11M13.5 3v4h-4"/>
+    </svg><span id="refreshLabel"></span></button>
+  </header>
+  <article>
+    <section>
+      <h2 id="browser"></h2>
+      <dl>
+        <div><dt id="languageLabel"></dt><dd id="language"></dd></div>
+        <div><dt id="zoneLabel"></dt><dd><span id="zone"></span><time id="localTime"></time></dd></div>
+      </dl>
+    </section>
+    <section>
+      <h2 id="network"></h2>
+      <dl>
+        <div><dt id="ipLabel"></dt><dd id="ip"></dd></div>
+        <div><dt id="exitLabel"></dt><dd><span id="exitZone"></span><time id="exitTime"></time></dd></div>
+      </dl>
+    </section>
+  </article>
+  <footer><span id="status" role="status"></span><span id="source"></span></footer>
+  <aside id="privacy"></aside>
+</main>
+<script>
+(() => {
+  'use strict'
+  const el = id => document.getElementById(id)
+  const zh = document.documentElement.lang === 'zh-CN'
+  const text = (cn, en) => zh ? cn : en
+  const route = document.documentElement.dataset.route === 'proxy' ? 'Mihomo' : text('系统网络', 'System')
+  const labels = {
+    heading: text('浏览器环境', 'Browser environment'), refreshLabel: text('重新检测', 'Refresh'),
+    browser: text('当前浏览器', 'This browser'), network: text('网络出口', 'Network exit') + ' · ' + route,
+    languageLabel: text('当前语言', 'Language'), zoneLabel: text('当前时区', 'Time zone'),
+    ipLabel: text('出口 IP 地址', 'Exit IP address'), exitLabel: text('出口 IP 时区', 'Exit time zone'),
+    source: text('通过 GeoJS 检测 · 时区为估算值', 'Checked via GeoJS · Estimated time zone'),
+    privacy: document.documentElement.dataset.storage === 'profile'
+      ? text('按 ⌘L 输入网址。此浏览器会在本机保留网站数据。',
+          'Press ⌘L to enter a URL. This browser stores site data on this Mac.')
+      : text('按 ⌘L 输入网址。关闭全部标签页后，登录状态会清除。',
+          'Press ⌘L to enter a URL. Closing all tabs clears your sign-ins.')
+  }
+  for (const [id, value] of Object.entries(labels)) el(id).textContent = value
+  const ui = document.documentElement.lang
+  function readLanguage() {
+    const language = navigator.language
+    el('language').textContent = language
+    try {
+      const name = new Intl.DisplayNames([ui], { type: 'language' }).of(language)
+      if (name && name !== language) el('language').textContent = name + ' · ' + language
+    } catch {}
+  }
+  const clock = zone => new Intl.DateTimeFormat(ui, {
+    timeZone: zone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  })
+  let localClock, remoteClock, timer, pending
+  function tick() {
+    clearTimeout(timer)
+    const now = new Date()
+    el('localTime').textContent = localClock.format(now)
+    el('exitTime').textContent = remoteClock ? remoteClock.format(now) : ''
+    if (!document.hidden) timer = setTimeout(tick, 60020 - now.getTime() % 60000)
+  }
+  function validIP(ip) {
+    if (typeof ip !== 'string' || ip.length > 45) return false
+    if (ip.includes(':') && /^[0-9a-f:.]+$/i.test(ip)) {
+      try { return new URL('https://[' + ip + ']/').hostname.startsWith('[') } catch { return false }
+    }
+    const parts = ip.split('.')
+    return parts.length === 4 && parts.every(p => /^(0|[1-9]\d{0,2})$/.test(p) && +p <= 255)
+  }
+  async function lookup(signal) {
+    const response = await fetch('https://get.geojs.io/v1/ip/geo.json', {
+      cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal
+    })
+    if (!response.ok || !response.body) throw Error()
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let length = 0, body = ''
+    try {
+      while (true) {
+        const {value, done} = await reader.read()
+        if (done) break
+        length += value.length
+        if (length > 8192) throw Error()
+        body += decoder.decode(value, { stream: true })
+      }
+      return JSON.parse(body + decoder.decode())
+    } finally { reader.cancel().catch(() => {}) }
+  }
+  async function check() {
+    if (pending) return
+    readLanguage()
+    const local = Intl.DateTimeFormat().resolvedOptions().timeZone
+    el('zone').textContent = local || '—'
+    localClock = clock(local)
+    const request = pending = new AbortController()
+    const timeout = setTimeout(() => request.abort(), 6000)
+    el('refresh').disabled = true
+    el('status').textContent = text('正在检测当前出口…', 'Checking network exit…')
+    el('ip').textContent = el('exitZone').textContent = '—'
+    remoteClock = undefined
+    tick()
+    try {
+      const data = await lookup(request.signal)
+      if (pending !== request) return
+      if (!validIP(data.ip)) throw Error()
+      el('ip').textContent = data.ip
+      if (typeof data.timezone !== 'string' || !/^[A-Za-z][A-Za-z0-9_+/-]{0,79}$/.test(data.timezone)) throw Error()
+      remoteClock = clock(data.timezone)
+      el('exitZone').textContent = data.timezone
+      tick()
+      el('status').textContent = remoteClock.resolvedOptions().timeZone === localClock.resolvedOptions().timeZone
+        ? text('浏览器与出口时区一致', 'Browser and exit time zones match')
+        : text('浏览器与出口时区不同', 'Browser and exit time zones differ')
+    } catch {
+      if (pending === request) el('status').textContent = el('ip').textContent === '—'
+        ? text('无法检测出口，请检查网络后重试', 'Exit unavailable. Check your network and retry.')
+        : text('无法确定出口时区', 'Exit time zone unavailable')
+    } finally {
+      clearTimeout(timeout)
+      if (pending === request) {
+        pending = undefined
+        el('refresh').disabled = false
+      }
+    }
+  }
+  el('refresh').onclick = check
+  document.addEventListener('visibilitychange', tick)
+  window.addEventListener('languagechange', readLanguage)
+  window.addEventListener('pagehide', () => {
+    clearTimeout(timer)
+    pending?.abort()
+    pending = undefined
+  })
+  window.addEventListener('pageshow', e => { if (e.persisted) check() })
+  check()
+})()
+</script>
+</body>
+</html>

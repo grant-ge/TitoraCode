@@ -11,7 +11,7 @@ export function NodeMenu({ onSettings }: { onSettings: () => void }) {
   const { t } = useI18n()
   const { environment, testing, setTesting } = useNetworkStore()
   const { actualIp, latencyMs } = environment.appProxy ?? {}
-  const { phase, choice, hasProfile } = environment
+  const { phase, choice, hasProfile, regional } = environment
   const [measuring, setMeasuring] = useState(false)
   const [acting, setActing] = useState(false)
   const attempt = useRef(0)
@@ -93,6 +93,10 @@ export function NodeMenu({ onSettings }: { onSettings: () => void }) {
       <div>{t('network.exitIp')} · {actualIp || t('network.unverified')}{latencyMs != null && ' · ' + latencyMs + ' ms'}</div>
       <button onClick={() => void test()} disabled={locked || measuring}>{t(testing ? 'network.testing' : 'network.testNow')}</button>
     </div>}
+    {active && actualIp && regional && regional.source !== 'system' &&
+      <div className="network-region-hint" data-testid="active-region">
+        {'locale' in regional ? t('region.active', { locale: regional.locale, zone: regional.timeZone }) : t('region.unknown')}
+      </div>}
     {choice && (active || busy) && <NodePicker immediate choice={choice} disabled={locked} onMeasuring={setMeasuring}
       onChange={next => {
         if (next.nodes !== choice.nodes || next.relay !== choice.relay) void act(next)

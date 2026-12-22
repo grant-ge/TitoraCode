@@ -198,7 +198,7 @@ export const zh: Record<TranslationKey, string> = {
   'policy.systemStop': '关闭系统代理',
   'policy.systemConsent': '将临时修改当前网络的网页代理。本机应用可免认证使用。已有代理或 PAC 冲突时停止。',
   'nodes.appScope': '代理内置浏览器和新 Shell。其他工作台功能可在「代理策略」中开启。',
-  'nodes.workspaceChanged': '此终端仍使用原来的网络环境。新建终端可应用当前设置。',
+  'nodes.workspaceChanged': '此终端保留了启动时的代理和地区设置。新建终端可应用当前设置。',
   'profiles.manage': '管理',
   'profiles.leave': '关闭设置会丢弃未保存的网络更改。',
   'profiles.continue': '继续编辑',
@@ -342,7 +342,16 @@ export const zh: Record<TranslationKey, string> = {
   'settings.about': '关于',
 
   // Proxy
-  'settings.proxyRegion': '环境伪装地区',
+  'settings.proxyRegion': '浏览器与终端语言和时区',
+  'region.system': '跟随系统',
+  'region.exit': '根据出口识别',
+  'region.lookup': '连接和复测时，通过代理向 GeoJS 查询地区。出口 IP 不一致或时区不在列表中时沿用系统设置。',
+  'region.scope': '新终端和新启动的浏览器使用此设置。复测后如地区发生变化，请关闭所有浏览器窗口再打开。',
+  'region.active': '浏览器与终端 · {locale} · {zone}',
+  'region.unknown': '浏览器与终端 · 地区未确定，沿用系统设置',
+  'region.east': '美国东部（纽约）',
+  'region.west': '美国西部（洛杉矶）',
+  'region.sydney': '澳大利亚（悉尼）',
 
   // Welcome
   'welcome.recentProjects': '最近项目',

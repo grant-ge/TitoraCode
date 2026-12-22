@@ -74,22 +74,6 @@ impl Group {
     }
 }
 
-pub fn region_env(region: &str) -> Option<(&'static str, &'static str)> {
-    Some(match region {
-        "us" => ("America/New_York", "en_US.UTF-8"),
-        "usw" => ("America/Los_Angeles", "en_US.UTF-8"),
-        "gb" => ("Europe/London", "en_GB.UTF-8"),
-        "de" => ("Europe/Berlin", "de_DE.UTF-8"),
-        "jp" => ("Asia/Tokyo", "ja_JP.UTF-8"),
-        "kr" => ("Asia/Seoul", "ko_KR.UTF-8"),
-        "sg" => ("Asia/Singapore", "en_SG.UTF-8"),
-        "hk" => ("Asia/Hong_Kong", "zh_HK.UTF-8"),
-        "tw" => ("Asia/Taipei", "zh_TW.UTF-8"),
-        "au" => ("Australia/Sydney", "en_AU.UTF-8"),
-        _ => return None,
-    })
-}
-
 fn parse(raw: &str) -> Result<Url, String> {
     if raw.len() > 8192 || raw.chars().any(char::is_control) {
         return Err("invalid_address".into());
@@ -117,7 +101,7 @@ impl Profile {
         if !self.exit_ip.is_empty() && self.exit_ip.parse::<Ipv4Addr>().is_err() {
             return Err("invalid_ip".into());
         }
-        if self.region != "auto" && region_env(&self.region).is_none() {
+        if !super::region::valid(&self.region) {
             return Err("invalid_region".into());
         }
         if !self.tunnel_url.is_empty()

@@ -8,7 +8,7 @@ TitoraCode 是用 Tauri 2、Rust 和 React 开发的本地终端工作台。打�
 
 ## 快速开始
 
-在 Apple Silicon Mac 上，从 [GitHub Releases](https://github.com/grant-ge/TitoraCode/releases/latest) 下载正式版 DMG，打开后将 TitoraCode 拖入「应用程序」。升级前请保存工作并退出旧版。从 Electron 版或 Tauri 预览版升级时，需要重新导入网络配置。可使用本机已有 CLI，或在设置中安装。
+在装有 macOS 13 或更高版本的 Apple Silicon Mac 上，从 [GitHub Releases](https://github.com/grant-ge/TitoraCode/releases/latest) 下载正式版 DMG，打开后将 TitoraCode 拖入「应用程序」。升级前请保存工作并退出旧版。从 Electron 版或 Tauri 预览版升级时，需要重新导入网络配置。可使用本机已有 CLI，或在设置中安装。
 
 从源码运行时，准备 Node.js 22、Rust stable 和 Xcode 命令行工具，在仓库根目录执行以下命令。
 
@@ -21,13 +21,14 @@ npm run dev
 - 打开项目后可在终端执行 `claude` 或 `codex`。可用版本和安装选项见设置中的 CLI 页面。
 - 在 macOS 上关闭工作台窗口会保留任务，重新打开可继续操作。关闭标签会结束对应 Shell，退出应用会清理受管终端。
 - 默认使用系统网络。在网络设置中可保存多条固定代理和订阅，选节点、测速并核对出口。底部状态栏可快速切换已保存的配置。更新订阅后，点击保存或应用才会替换原配置。连接后，默认代理内置浏览器和新终端中读取代理变量的程序。已有任务可继续运行，需要新环境时请新建终端。
+- **内置浏览器**　macOS 正式版按需启动 CEF。首页显示语言、时区和通过 GeoJS 检测的出口 IP 与估算时区。普通窗口会保留网站数据，CLI 登录窗口单独隔离。在订阅与代理中可让浏览器和新终端跟随出口地区，或手动选择。详见[浏览器与终端](docs/tauri-preview.zh-CN.md)。
 - **升级提醒**　如需沿用 Chat、CLI 登录、工具安装和应用更新的代理，请在「设置 → 代理策略」打开「其他工作台功能」。
 
 ## 代理策略
 
 - **分流与范围**　按规则模式默认直连中国大陆域名和已知国内 IP。全局模式让公网流量默认走节点。两种模式都保留自定义规则，支持域名、后缀、IP 和网段。
 - **端口与共享**　固定端口默认关闭，开启后默认为 17897，可改为 7897 等空闲端口。外部工具通过 HTTP 或 SOCKS5 使用代理。局域网共享需要单独确认，只应在可信网络中使用。
-- **整台 Mac**　1.4.20 内置网络服务。整机代理处于实验阶段，默认关闭。已使用 Clash Verge 或 VPN 时请保持应用内代理模式。可在「代理策略 → 整台 Mac」启用服务、批准后台运行，再单独确认系统代理或 TUN。1.4.19 不含此服务。详见[网络策略与验收范围](docs/reviews/network-scope.zh-CN.md)。
+- **整台 Mac**　从 1.4.20 起内置网络服务。整机代理处于实验阶段，默认关闭。已使用 Clash Verge 或 VPN 时请保持应用内代理模式。可在「代理策略 → 整台 Mac」启用服务、批准后台运行，再单独确认系统代理或 TUN。1.4.19 不含此服务。详见[网络策略与验收范围](docs/reviews/network-scope.zh-CN.md)。
 
 ![代理策略设置](docs/reviews/network-policy.png)
 

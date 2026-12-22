@@ -69,9 +69,13 @@ window.checkNetwork = async waitFor => {
   assert(times.filter(t => choice(0).nodes === t.name || choice(1).nodes === t.name).every(t => t.delay != null) && times.at(-1).delay === null && times.filter(t => t.name === 'Offline' || t.name === 'Bad gateway').every(t => t.delay === null), 'delays ' + JSON.stringify(times))
   const initial = await network.access()
   assert(await window.api.network.service('check') === 'ready' && !initial.policy.extras && !initial.policy.fixed, 'safe network defaults')
+  profile.region = 'exit'
   await success(network.save(profile), 'save')
   await success(nodes.resume(), 'connect')
   assert(await ip() === '198.51.100.1', 'exit 1')
+  const first = await network.state()
+  assert(first.regional.source === 'exit' && first.regional.locale === 'ja-JP' &&
+    first.regional.timeZone === 'Asia/Tokyo' && first.region === 'jp', 'verified regional settings')
   const blocked = new URL(window.testSubscription).port
   const nextPolicy = { ...initial.policy, extras: true, fixed: true, port: Number(blocked) }
   const rejected = async promise => promise.then(() => false, () => true)
@@ -271,7 +275,7 @@ window.checkNetwork = async waitFor => {
   assert(await ip() === '198.51.100.1', 'app proxy preserved')
   document.querySelector('[data-testid="network-indicator"]').click()
   const shell = await pty.create({ cwd: window.testProject })
-  assert(shell.environmentKey === 'proxy:jp', 'shell environment')
+  assert(shell.environmentKey === 'proxy:jp' && shell.timeZone === 'Asia/Tokyo', 'shell environment')
   let output = ''
   const token = id()
   const off = pty.subscribe(shell.id, token, data => {
@@ -339,6 +343,13 @@ window.checkNetwork = async waitFor => {
   await checkPage('http://exit.test/browser', 3)
   await checkPage(window.testSubscription + '/browser', 1)
   await checkShell(2)
+  const second = await network.state()
+  assert(second.regional.locale === 'en-SG' && second.appProxy.key !== shell.environmentKey, 'exit changes region')
+  const nextShell = await pty.create({ cwd: window.testProject })
+  assert(nextShell.environmentKey === 'proxy:sg' && nextShell.timeZone === 'Asia/Singapore', 'new shell region')
+  output = ''
+  pty.write(shell.id, 'echo "$TZ|$LANG|$LC_ALL"\r')
+  await waitFor(() => output.includes('Asia/Tokyo|ja_JP.UTF-8|ja_JP.UTF-8'), 'old shell keeps original locale')
   assert(!(await nodes.select(choice(3))).success && await ip() === '198.51.100.2', 'reject 502 exit')
   assert((await network.state()).appProxy.tunnel.phase === 'on', 'preserved lease after failed switch')
   assert(await browser.hasWindows(), 'preserved browser after failed switch')
@@ -387,6 +398,7 @@ window.checkNetwork = async waitFor => {
   await checkShell(2)
   await success(network.enable(fixed), 'replace with fixed proxy')
   assert(await ip() === fixed.exitIp, 'fixed exit')
+  assert((await network.state()).regional.source === 'unresolved', 'ignore region from a different exit IP')
   if (window.api.system) {
     await power('sleep')
     await power('wake')

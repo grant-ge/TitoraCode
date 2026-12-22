@@ -1,5 +1,7 @@
 //! Only the trusted workspace invokes these commands. Remote pages live in
-//! native WebKit views with no Tauri protocols, handlers or injected scripts.
+//! isolated browsers without workspace protocols or native workspace bindings.
+#[cfg(target_os = "macos")]
+mod cef;
 use crate::Network;
 use std::{ffi::CString, sync::Arc, time::Duration};
 use tauri::{AppHandle, Manager};
@@ -49,10 +51,10 @@ pub async fn open_login(
     let net = app.state::<Arc<Network>>().inner().clone();
     on_main(app, move || {
         net.with_login_route(|route| {
-            if !crate::login::pending(id) || net.auxiliary_environment()?.version != version {
+            if !crate::login::pending(id) || route.version != version {
                 return Err("cancelled".into());
             }
-            platform::open_login(id, url, chinese, route)
+            platform::open_login(id, url, chinese, route.proxy)
         })
     })
     .await?
@@ -71,14 +73,26 @@ pub async fn browser_open(
 ) -> Result<(), String> {
     let url = url.as_deref().map(address).transpose()?;
     let net = app.state::<Arc<Network>>().inner().clone();
+    #[cfg(target_os = "macos")]
+    if cef::enabled(&app.config().identifier) {
+        let root = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|_| "browser_unavailable")?;
+        return cef::open(&net, &root, url, chinese).await;
+    }
     on_main(&app, move || {
-        net.with_browser_route(|route| platform::open(url, chinese, route))
+        net.with_browser_route(|route| platform::open(url, chinese, route.proxy))
     })
     .await?
 }
 
 #[tauri::command]
 pub fn browser_has_windows() -> bool {
+    #[cfg(target_os = "macos")]
+    if cef::active() {
+        return true;
+    }
     platform::has_windows()
 }
 
@@ -88,6 +102,8 @@ pub async fn browser_close_all(app: AppHandle) -> Result<(), String> {
 }
 
 pub async fn close(app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    cef::close().await?;
     if !platform::has_windows() {
         return Ok(());
     }
@@ -100,12 +116,21 @@ pub async fn close(app: &AppHandle) -> Result<(), String> {
 
 // Tauri dispatches RunEvent::Exit on the application thread.
 pub fn shutdown() {
+    #[cfg(target_os = "macos")]
+    cef::shutdown();
     platform::close();
 }
 
 #[cfg(target_os = "macos")]
 mod platform {
     use std::ffi::{c_char, CString};
+    // A static UTF-8 document owned by the binary. No local file access
+    // or registered URL scheme is necessary in the browsing WebView.
+    #[no_mangle]
+    extern "C" fn titora_browser_home() -> *const c_char {
+        concat!(include_str!("home.html"), "\0").as_ptr().cast()
+    }
+
     unsafe extern "C" {
         fn titora_browser_open(
             url: *const c_char,

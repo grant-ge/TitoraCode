@@ -1,11 +1,32 @@
 # TitoraCode 的 Tauri 桌面版
 
-## macOS 正式版 1.4.19
+## macOS 正式版 1.4.21
 
-面向 Apple Silicon Mac 的正式版使用 `com.titora.code`，拖入「应用程序」即可安装。1.4.20 包含 Mihomo 和按需启动的[网络服务](reviews/smappservice.zh-CN.md)。拖入应用时不会注册服务或修改系统网络。Electron 版和 Tauri 预览版的工作区和订阅不自动迁移。
+支持 macOS 13 及以上的 Apple Silicon Mac。正式版使用 `com.titora.code`，拖入「应用程序」即可安装。应用内置 CEF、Mihomo 和按需启动的[网络服务](reviews/smappservice.zh-CN.md)。安装不会注册服务或修改系统网络。Electron 版和 Tauri 预览版的工作区和订阅不自动迁移。
+
+### 浏览器和终端
+
+- 从工作台打开浏览器，首次启动显示「浏览器环境」。用 ⌘L 输入网址。指定链接会直达目标地址。首页读取网页可见的语言和时区，两个时钟显示同一时刻在浏览器和出口时区的当地日期与时间。
+- 打开首页或点击「重新检测」时会访问 [GeoJS](https://www.geojs.io/docs/v1/endpoints/geo/)。服务会看到这次请求的出口 IP。时区为估算值，规则分流下不同网站可能使用不同出口。首页检测失败后不保留上次的 IP，仍可查看浏览器信息。
+- 在「设置 → 网络 → 订阅与代理」的「浏览器与终端语言和时区」选择跟随系统（默认）、根据出口识别或手动指定地区。自动识别在连接和复测时经代理查询 GeoJS。仅在 IP 与独立验证结果一致且时区匹配[内置地区](../code/src/shared/regions.json)时应用对应语言与时区。其他情况沿用系统设置。复测不会改变运行中进程的环境，关闭所有浏览器窗口后重新打开或新建终端即可应用新地区。不会修改系统时钟。
+- 普通浏览窗口共享应用数据目录的 `browser-v1/`，与节点选择无关。关闭最后一个窗口后退出 CEF，持久 Cookie 和网站存储仍会保留。使用共享电脑时，请先在网站退出账号。CLI 授权窗口继续使用独立的临时 WebKit 会话，其独立代理配置要求 macOS 14 或更高版本。
+- 切换网络前先保存网页工作。宿主先验证新线路，再退出旧浏览器。CEF 通过私有管道获取本机网关信息，只为指定回环代理响应认证。Mihomo 在本地拒绝保留的检测域名。浏览器先检查代理质询及其结果，验证失败时不打开目标页面。该机制依赖当前打包的 Mihomo 和 CEF 行为，升级时需要一起回归。
+
+### 构建和验证
+
+正式版需 Xcode、CMake 3.31 与 Ninja。首次构建下载并校验 CEF 158.0.7 的 macOS arm64 SDK。正式打包从归档重新解压和编译，签署内嵌框架、各辅助进程及浏览器主程序，仅 Renderer 申请 JIT 权限。普通开发和 CI 预览使用 WebKit。如需在开发版验证 CEF，在 `code/` 执行 `bash helper/browser/build.sh`，再运行 `TITORA_CEF_PREVIEW=1 npm run dev`。
+
+- `/usr/bin/python3 tests/bench/cef-preview.py` 使用隔离的 Mihomo、模拟钥匙串和临时目录，验证错误凭据、首页、链接、网页语言、时区、请求语言和跨地区重启后的存储。正式打包会针对签名后的组件复测。
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml cef_window_lifecycle -- --ignored` 在可见桌面验证 Rust 宿主打开、聚焦、关闭及重启。未覆盖真实账号登录、长期能耗、所有网站兼容性和掉电恢复。系统代理及 TUN 的验收边界见[网络策略](reviews/network-scope.zh-CN.md)。
 
 - 在 `code/` 配置 `APPLE_SIGNING_IDENTITY` 后执行 `npm run tauri:release -- --prepare-stable`。打包脚本检查版本、应用标识、测试结果和资源，使用 Developer ID Application 按顺序签署内核、网络服务、应用和 DMG。另行向 Apple 提交 DMG 公证，装订票据后执行 `npm run tauri:release -- --verify-stable "$image"`。发布以装订后的 SHA-256 为准。
 - 应用内更新从 GitHub 最近 20 条 Release 中筛选 `macos-v<版本号>` 正式标签，校验资产名 `TitoraCode-stable-<版本号>-arm64.dmg`、大小、摘要、Developer ID 签名和系统策略。列表超出范围的旧版本可从 GitHub 手动查找。预览版仍使用独立的 `tauri-preview` 通道。
+
+### 1.4.21 正式包回归记录
+
+在 macOS 26.2 arm64 上，独立组件能启动，但首个内嵌构建在初始化时错误地从最外层应用定位框架。显式设置内嵌主程序和框架路径后，浏览窗口通过测试。查看 macOS 诊断报告发现，退出后另行启动的 Chromium 清理进程没有继承这两个路径。已为该进程单独传递路径，并在打包回归中检查新增的崩溃报告。升级 CEF 时要复查该进程的启动参数及代理认证响应。
+
+最终 Developer ID 签名组件在隔离测试中通过首页和链接加载、错误代理凭据拒绝、东京到新加坡重启、持久 Cookie 与本地存储保留。另测六个窗口、第七个请求被拒绝、已有窗口重新聚焦和测试宿主被强制结束后的进程组退出。检查期间没有新增浏览器崩溃报告。回环测试只允许测试站点，不验证公网 TLS。测试前后本机代理、DNS 和四项路由指纹一致。
 
 ## 本地预览版
 

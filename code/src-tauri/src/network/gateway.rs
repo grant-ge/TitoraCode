@@ -1,4 +1,4 @@
-use super::profile::region_env;
+use super::region::Regional;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -27,9 +27,7 @@ impl Gateway {
     pub fn password(&self) -> &str {
         &self.password
     }
-    pub fn url(&self, port: u16) -> String {
-        format!("http://titora:{}@127.0.0.1:{port}", self.password)
-    }
+
     pub fn route(&self, port: u16) {
         // Each publication retires the previous generation, including port reuse.
         self.route.send_replace(port);
@@ -37,8 +35,9 @@ impl Gateway {
     pub fn port(&self) -> Option<u16> {
         self.proxy.get().map(|(port, _)| *port)
     }
+    #[cfg(debug_assertions)]
     pub fn address(&self) -> Option<String> {
-        self.proxy.get().map(|(port, _)| self.url(*port))
+        self.port().map(|port| proxy_url(port, self.password()))
     }
     pub fn close(&self) {
         self.route(0);
@@ -163,22 +162,36 @@ mod tests {
     }
 }
 
+fn proxy_url(port: u16, password: &str) -> String {
+    format!("http://titora:{password}@127.0.0.1:{port}")
+}
+
+// Only the native opener receives borrowed credentials. Never serialize this
+// object, or construct a second snapshot while allocating a login session.
+pub(crate) struct Launch<'a> {
+    pub version: u64,
+    pub regional: Regional,
+    pub proxy: Option<(u16, &'a str)>,
+}
+impl Launch<'_> {
+    pub(crate) fn environment(self) -> Environment {
+        Environment {
+            address: self.proxy.map(|(port, password)| proxy_url(port, password)),
+            version: self.version,
+            regional: self.regional,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Environment {
-    pub region: String,
+    pub(crate) regional: Regional,
     pub version: u64,
     pub address: Option<String>,
 }
 impl Environment {
     pub fn key(&self) -> String {
-        if self.address.is_some() {
-            format!("proxy:{}", self.region)
-        } else {
-            "system".into()
-        }
-    }
-    pub fn timezone(&self) -> &str {
-        region_env(&self.region).map(|v| v.0).unwrap_or_default()
+        self.regional.key(self.address.is_some())
     }
     pub fn apply(&self, mut set: impl FnMut(&str, &str)) {
         if let Some(url) = &self.address {
@@ -195,12 +208,7 @@ impl Environment {
             for key in ["NO_PROXY", "no_proxy"] {
                 set(key, "localhost,127.0.0.1,::1")
             }
-            if let Some((tz, lang)) = region_env(&self.region) {
-                set("TZ", tz);
-                for key in ["LANG", "LC_ALL", "LC_CTYPE"] {
-                    set(key, lang)
-                }
-            }
+            self.regional.apply(set);
         }
     }
 }

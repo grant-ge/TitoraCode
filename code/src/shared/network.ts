@@ -64,7 +64,13 @@ export interface NetworkAccess {
   addresses: string[]
 }
 
+// Only the effective settings are public. The expected mode lives on the profile.
+export type RegionalEnvironment =
+  | { source: 'system' | 'unresolved' }
+  | { source: 'manual' | 'exit'; id: string; locale: string; timeZone: string }
+
 export interface NetworkEnvironment {
+  regional?: RegionalEnvironment
   appProxy?: {
     key: string
     actualIp: string | null

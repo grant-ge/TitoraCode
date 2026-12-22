@@ -1,4 +1,4 @@
-use super::profile::MAX_SUB;
+use super::{profile::MAX_SUB, region::Regional};
 use std::{
     net::Ipv4Addr,
     process::Stdio,
@@ -97,6 +97,7 @@ pub async fn download(url: &str) -> Result<String, String> {
 
 #[derive(Clone)]
 pub struct Probe {
+    pub regional: Regional,
     pub ip: String,
     pub latency: u64,
 }
@@ -119,7 +120,77 @@ pub async fn verify(proxy: Option<&str>, expected: &str) -> Result<Probe, String
         return Err("exit_mismatch".into());
     }
     Ok(Probe {
+        regional: Regional::System,
         ip,
         latency: start.elapsed().as_millis() as u64,
     })
+}
+
+// A diagnostic identity forces both checks through the same selected exit.
+// Region discovery is opt-in and must never replace the independent IP check.
+pub(super) async fn verify_route(
+    proxy: &str,
+    expected: &str,
+    setting: &str,
+) -> Result<Probe, String> {
+    let lookup = async {
+        if setting != "exit" {
+            return None;
+        }
+        let url = if super::isolated() {
+            "http://exit.test/region"
+        } else {
+            "https://get.geojs.io/v1/ip/geo.json"
+        };
+        timeout(Duration::from_secs(3), fetch(url, Some(proxy), 4096, false))
+            .await
+            .ok()?
+            .ok()
+    };
+    let (mut probe, location) = tokio::try_join!(verify(Some(proxy), expected), async {
+        Ok::<_, String>(lookup.await)
+    })?;
+    probe.regional = resolve_region(setting, &probe.ip, location.as_deref());
+    Ok(probe)
+}
+
+fn resolve_region(setting: &str, expected: &str, response: Option<&str>) -> Regional {
+    #[derive(serde::Deserialize)]
+    struct Location {
+        ip: String,
+        timezone: String,
+    }
+    let zone = response
+        .and_then(|text| serde_json::from_str::<Location>(text).ok())
+        .filter(|data| data.ip == expected)
+        .map(|data| data.timezone);
+    Regional::resolve(setting, zone.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_exit_before_applying_location() {
+        let ip = "192.0.2.5";
+        let data = r#"{"ip":"192.0.2.5","timezone":"America/Los_Angeles","extra":1}"#;
+        assert_eq!(resolve_region("exit", ip, Some(data)).id(), "usw");
+        assert_eq!(
+            resolve_region("exit", "192.0.2.6", Some(data)),
+            Regional::Unresolved
+        );
+        assert_eq!(resolve_region("jp", ip, Some(data)).id(), "jp");
+        assert_eq!(resolve_region("auto", ip, Some(data)), Regional::System);
+        for value in [
+            None,
+            Some(""),
+            Some("[]"),
+            Some(r#"{"ip":"192.0.2.5","timezone":"../etc"}"#),
+            Some(r#"{"ip":"192.0.2.5","timezone":"Asia/Tokyo","timezone":"Asia/Seoul"}"#),
+            Some(r#"{"ip":"192.0.2.5","timezone":"America/Chicago"}"#),
+        ] {
+            assert_eq!(resolve_region("exit", ip, value), Regional::Unresolved);
+        }
+    }
 }

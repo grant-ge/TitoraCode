@@ -8,7 +8,7 @@ TitoraCode is a local terminal workspace built with Tauri 2, Rust and React. Ope
 
 ## Getting started
 
-On Apple Silicon Macs, download the DMG from [GitHub Releases](https://github.com/grant-ge/TitoraCode/releases/latest) and drag TitoraCode into Applications. Save your work and quit the old app before upgrading. If you are upgrading from Electron or Tauri Preview, import your network profiles again. Use your existing CLI installations or install them in Settings.
+On Apple Silicon Macs running macOS 13 or later, download the DMG from [GitHub Releases](https://github.com/grant-ge/TitoraCode/releases/latest) and drag TitoraCode into Applications. Save your work and quit the old app before upgrading. If you are upgrading from Electron or Tauri Preview, import your network profiles again. Use your existing CLI installations or install them in Settings.
 
 To run from source, install Node.js 22, stable Rust and Xcode Command Line Tools, then run the following from the repository root.
 
@@ -20,6 +20,7 @@ npm run dev
 
 - Open a project and run `claude` or `codex` in the terminal. Check CLI settings for available versions and installation options.
 - On macOS, closing the window keeps tasks running. Closing a tab ends its shell. Quitting the app ends all managed terminals.
+- **Built-in browser** · The macOS release starts CEF on demand. Its home page shows the browser language and time zone, plus the exit IP and estimated time zone from GeoJS. Regular windows keep site data. CLI sign-ins use isolated temporary sessions. Choose a region or detect it from the proxy exit for new browser sessions and terminals.
 - The workspace uses system networking by default. In Network settings, save named proxies and subscriptions, select a node, measure latency and verify the exit. Switch saved profiles from the status bar. Refreshing a subscription leaves the saved copy intact until you save or apply it. The app proxy covers the built-in browser and new shells that honor proxy variables. Enable Chat, CLI sign-in and downloads separately in Proxy settings.
 - **Upgrading from 1.4.18?** Turn on Other workspace tools under Settings → Proxy settings to route Chat, CLI sign-in, tool installation and app updates through your node.
 
@@ -27,7 +28,7 @@ npm run dev
 
 - **Routing** sends mainland China domains and known mainland IP addresses directly in Rules mode. Global mode defaults public traffic to the selected node. Both modes honor custom rules for domains, suffixes, IPs and networks.
 - **Ports & LAN** provides an optional authenticated HTTP/SOCKS5 TCP proxy. Enable port 17897 or choose another available port such as 7897. LAN sharing requires separate confirmation. Only enable it on a trusted network.
-- **This Mac** in 1.4.20 includes an experimental network service, off by default. Keep using app-only mode if you rely on Clash Verge or a VPN. Enable it in Proxy settings, approve background access, then confirm system proxy or TUN separately. Version 1.4.19 does not include the service. See [network scope and validation](docs/reviews/network-scope.zh-CN.md).
+- **This Mac** includes an experimental network service, off by default. Keep using app-only mode if you rely on Clash Verge or a VPN. Enable it in Proxy settings, approve background access, then confirm system proxy or TUN separately. Version 1.4.19 does not include the service. See [network scope and validation](docs/reviews/network-scope.zh-CN.md).
 
 ![Proxy settings](docs/reviews/network-policy.png)
 

@@ -1,0 +1,12 @@
+[
+  {"id": "us", "locale": "en-US", "timeZone": "America/New_York"},
+  {"id": "usw", "locale": "en-US", "timeZone": "America/Los_Angeles"},
+  {"id": "gb", "locale": "en-GB", "timeZone": "Europe/London"},
+  {"id": "de", "locale": "de-DE", "timeZone": "Europe/Berlin"},
+  {"id": "jp", "locale": "ja-JP", "timeZone": "Asia/Tokyo"},
+  {"id": "kr", "locale": "ko-KR", "timeZone": "Asia/Seoul"},
+  {"id": "sg", "locale": "en-SG", "timeZone": "Asia/Singapore"},
+  {"id": "hk", "locale": "zh-HK", "timeZone": "Asia/Hong_Kong"},
+  {"id": "tw", "locale": "zh-TW", "timeZone": "Asia/Taipei"},
+  {"id": "au", "locale": "en-AU", "timeZone": "Australia/Sydney"}
+]

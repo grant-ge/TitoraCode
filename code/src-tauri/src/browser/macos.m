@@ -5,6 +5,7 @@
 #import <Network/Network.h>
 #import <stdatomic.h>
 
+extern const char *titora_browser_home(void);
 static const NSUInteger MaxPages = 6;
 @class TTBrowserPage;
 static NSMutableArray<TTBrowserPage *> *pages;
@@ -68,7 +69,7 @@ static WKWebsiteDataStore *makeSession(uint16_t port, const char *password) {
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic, strong) NSTextField *address;
 @property(nonatomic, strong) NSTextField *notice;
-@property(nonatomic, strong) NSView *welcome;
+@property(nonatomic) BOOL home;
 @property(nonatomic, strong) NSButton *back;
 @property(nonatomic, strong) NSButton *forward;
 @property(nonatomic, strong) NSButton *reload;
@@ -141,7 +142,15 @@ static TTBrowserPage *currentPage(void) {
     scope.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
     scope.textColor = proxied ? NSColor.systemBlueColor : NSColor.secondaryLabelColor;
     NSMutableArray *items = [@[self.back, self.forward, self.reload, scope, self.address] mutableCopy];
-    if (!login) [items addObject:add];
+    if (!login) {
+        NSButton *home = [self button:@"⌂" hint:zh ? @"浏览器首页" : @"Home" action:@selector(showHome:)];
+        if (@available(macOS 11, *)) {
+            home.image = [NSImage imageWithSystemSymbolName:@"house" accessibilityDescription:home.toolTip];
+            home.imagePosition = NSImageOnly;
+        }
+        [items insertObject:home atIndex:3];
+        [items addObject:add];
+    }
     NSStackView *bar = [NSStackView stackViewWithViews:items];
     bar.edgeInsets = NSEdgeInsetsMake(10, 14, 10, 14);
     bar.wantsLayer = YES;
@@ -182,59 +191,40 @@ static TTBrowserPage *currentPage(void) {
     [window makeKeyAndOrderFront:nil];
     if (url) [self navigate:url];
     else {
-        [self showWelcome];
-        [window makeFirstResponder:self.address];
+        [self showHome:nil];
     }
 }
 
-- (void)showWelcome {
-    BOOL zh = self.chinese;
-    NSTextField *title = [NSTextField labelWithString:zh ? @"在 TitoraCode 中浏览" : @"Browse in TitoraCode"];
-    title.font = [NSFont systemFontOfSize:23 weight:NSFontWeightSemibold];
-    NSTextField *hint = [NSTextField labelWithString:zh ? @"按 ⌘L 输入网址，也可以直接点击终端里的链接。" :
-        @"Press ⌘L to enter an address, or click a link in your terminal."];
-    NSTextField *privacy = [NSTextField labelWithString:zh ? @"关闭全部标签页后，登录状态会清除。" :
-        @"Closing all tabs clears this session’s sign-ins."];
-    for (NSTextField *label in @[hint, privacy]) {
-        label.font = [NSFont systemFontOfSize:14];
-        label.textColor = NSColor.secondaryLabelColor;
+- (void)showHome:(id)sender {
+    if (self.loginID || !self.web) return;
+    self.home = YES;
+    self.requested = nil;
+    self.notice.hidden = YES;
+    self.address.stringValue = @"";
+    self.window.title = self.chinese ? @"TitoraCode · 浏览器环境" : @"TitoraCode · Browser environment";
+    NSString *html = [NSString stringWithUTF8String:titora_browser_home()];
+    html = [html stringByReplacingOccurrencesOfString:@"__LANG__" withString:self.chinese ? @"zh-CN" : @"en"];
+    html = [html stringByReplacingOccurrencesOfString:@"__ROUTE__" withString:sessionPort ? @"proxy" : @"system"];
+#ifdef TT_BROWSER_TEST
+    if (getenv("TITORA_TAURI_SMOKE")) {
+        html = [html stringByReplacingOccurrencesOfString:@"connect-src https://get.geojs.io" withString:@"connect-src data:"];
+        html = [html stringByReplacingOccurrencesOfString:@"https://get.geojs.io/v1/ip/geo.json"
+            withString:@"data:application/json,%7B%22ip%22:%22198.51.100.42%22,%22timezone%22:%22Asia/Tokyo%22%7D"];
     }
-    NSStackView *group = [NSStackView stackViewWithViews:@[title, hint, privacy]];
-    group.orientation = NSUserInterfaceLayoutOrientationVertical;
-    group.alignment = NSLayoutAttributeCenterX;
-    group.spacing = 8;
-    if (@available(macOS 11, *)) {
-        NSImage *icon = [NSImage imageWithSystemSymbolName:@"globe" accessibilityDescription:nil];
-        NSImageView *globe = [NSImageView imageViewWithImage:icon];
-        globe.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:42 weight:NSFontWeightLight];
-        globe.contentTintColor = NSColor.controlAccentColor;
-        [group insertArrangedSubview:globe atIndex:0];
-        [group setCustomSpacing:18 afterView:globe];
-    }
-    NSBox *background = [[NSBox alloc] init];
-    background.boxType = NSBoxCustom;
-    background.borderWidth = 0;
-    background.fillColor = NSColor.controlBackgroundColor;
-    background.translatesAutoresizingMaskIntoConstraints = NO;
-    group.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.window.contentView addSubview:background];
-    [background.contentView addSubview:group];
-    [NSLayoutConstraint activateConstraints:@[
-        [background.leadingAnchor constraintEqualToAnchor:self.web.leadingAnchor],
-        [background.trailingAnchor constraintEqualToAnchor:self.web.trailingAnchor],
-        [background.topAnchor constraintEqualToAnchor:self.web.topAnchor],
-        [background.bottomAnchor constraintEqualToAnchor:self.web.bottomAnchor],
-        [group.centerXAnchor constraintEqualToAnchor:background.centerXAnchor],
-        [group.centerYAnchor constraintEqualToAnchor:background.centerYAnchor constant:-24],
-    ]];
-    self.welcome = background;
+#endif
+    [self.web loadHTMLString:html baseURL:nil];
+    [self.window makeFirstResponder:self.address];
+}
+
+- (BOOL)isHomeNavigation:(NSURL *)url {
+    return self.home && !self.loginID && [url.absoluteString isEqual:@"about:blank"];
 }
 
 - (void)syncControls {
     self.back.enabled = self.web.canGoBack;
     self.forward.enabled = self.web.canGoForward;
     self.reload.title = self.web.loading ? @"×" : @"↻";
-    self.reload.enabled = self.web.loading || self.web.URL || self.requested;
+    self.reload.enabled = self.home || self.web.loading || self.web.URL || self.requested;
 }
 
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object
@@ -271,8 +261,7 @@ static TTBrowserPage *currentPage(void) {
         [self error:self.chinese ? @"请输入不含账号密码的 HTTP 或 HTTPS 网址" : @"Use an HTTP or HTTPS address without credentials."];
         return;
     }
-    [self.welcome removeFromSuperview];
-    self.welcome = nil;
+    self.home = NO;
     self.requested = url;
     self.address.stringValue = [self displayAddress:url];
     self.notice.hidden = YES;
@@ -305,6 +294,7 @@ static TTBrowserPage *currentPage(void) {
 - (void)goForward:(id)sender { [self.web goForward]; }
 - (void)refresh:(id)sender {
     if (self.web.loading) [self.web stopLoading];
+    else if (self.home) [self showHome:nil];
     else if (!self.notice.hidden && self.requested) [self navigate:self.requested];
     else [self.web reload];
 }
@@ -312,6 +302,10 @@ static TTBrowserPage *currentPage(void) {
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action
     decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     NSURL *url = action.request.URL;
+    if (self.web && action.targetFrame.mainFrame && [self isHomeNavigation:url]) {
+        decide(WKNavigationActionPolicyAllow);
+        return;
+    }
     if (!validURL(url) || !self.web) {
         decide(WKNavigationActionPolicyCancel);
         return;
@@ -322,6 +316,7 @@ static TTBrowserPage *currentPage(void) {
         return;
     }
     if (action.targetFrame.mainFrame) {
+        self.home = NO;
         self.requested = url;
         self.notice.hidden = YES;
     }
@@ -330,7 +325,8 @@ static TTBrowserPage *currentPage(void) {
 
 - (void)webView:(WKWebView *)web decidePolicyForNavigationResponse:(WKNavigationResponse *)response
     decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
-    BOOL allowed = response.canShowMIMEType && validURL(response.response.URL);
+    BOOL allowed = response.canShowMIMEType && (validURL(response.response.URL) ||
+        (response.forMainFrame && [self isHomeNavigation:response.response.URL]));
     if (!allowed && response.forMainFrame) {
         [self error:self.chinese ? @"无法显示此内容" : @"This content cannot be displayed."];
     }

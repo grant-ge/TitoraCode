@@ -9,6 +9,7 @@ import { useProfileEditor } from './useProfileEditor'
 import { ProxySettings } from './ProxySettings'
 import { DeviceTunnel } from './DeviceTunnel'
 import { NodePicker } from './NodePicker'
+import regions from '../../../shared/regions.json'
 import { isSubscription } from '../../../shared/network'
 import { useI18n } from '../../i18n'
 
@@ -136,19 +137,23 @@ export function SettingsPanel({ onClose, openCli }: SettingsPanelProps) {
 
 // --- Section Components ---
 
-const REGION_OPTIONS = [
-  { id: 'us',   label: '🇺🇸 US East' },
-  { id: 'usw',  label: '🇺🇸 US West' },
-  { id: 'gb',   label: '🇬🇧 United Kingdom' },
-  { id: 'de',   label: '🇩🇪 Germany' },
-  { id: 'jp',   label: '🇯🇵 Japan' },
-  { id: 'kr',   label: '🇰🇷 Korea' },
-  { id: 'sg',   label: '🇸🇬 Singapore' },
-  { id: 'hk',   label: '🇭🇰 Hong Kong' },
-  { id: 'tw',   label: '🇹🇼 Taiwan' },
-  { id: 'au',   label: '🇦🇺 Australia' },
-  { id: 'auto', label: '🖥 System (no mask)' },
-]
+function RegionSelect({ value, change }: { value: string; change: (id: string) => void }) {
+  const { t, language } = useI18n()
+  const names = new Intl.DisplayNames([language], { type: 'region' })
+  const location = (id: string, locale: string) => {
+    if (id === 'us') return t('region.east')
+    if (id === 'usw') return t('region.west')
+    if (id === 'au') return t('region.sydney')
+    return names.of(locale.split('-')[1]) ?? locale
+  }
+  return <select className="settings-select" aria-label={t('settings.proxyRegion')} value={value}
+    onChange={event => change(event.target.value)}>
+    <option value="auto">{t('region.system')}</option>
+    <option value="exit">{t('region.exit')}</option>
+    {regions.map(({ id, locale }) =>
+      <option key={id} value={id}>{location(id, locale)} · {locale}</option>)}
+  </select>
+}
 
 function MihomoSection({ editor }: { editor: ReturnType<typeof useProfileEditor> }) {
   const { t } = useI18n()
@@ -231,14 +236,13 @@ function MihomoSection({ editor }: { editor: ReturnType<typeof useProfileEditor>
                 onChange={e => update({ exitIp: e.target.value })} placeholder="203.0.113.1" />
             </SettingsGroup>
             <SettingsGroup title={t('settings.proxyRegion')}>
-              <select className="settings-select" aria-label={t('settings.proxyRegion')} value={profile.region}
-                onChange={e => update({ region: e.target.value })}>
-                {REGION_OPTIONS.map(region => <option key={region.id} value={region.id}>
-                  {region.label}
-                </option>)}
-              </select>
+              <RegionSelect value={profile.region} change={region => update({ region })} />
             </SettingsGroup>
           </div>
+          {profile.region !== 'auto' && <p className="network-region-hint">
+            {profile.region === 'exit' && <>{t('region.lookup')} </>}
+            {t('region.scope')}
+          </p>}
         </fieldset>
       </details>
     </fieldset>
