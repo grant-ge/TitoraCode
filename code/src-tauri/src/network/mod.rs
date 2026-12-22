@@ -226,20 +226,17 @@ impl Network {
         } else {
             "off"
         };
-        let regional = live
-            .and_then(|l| l.probe.as_ref())
-            .map(|p| p.regional)
-            .unwrap_or_default();
         let probe = live
             .filter(|_| !d.power.paused())
             .and_then(|l| l.probe.as_ref());
+        let regional = probe.map(|p| p.regional).unwrap_or_default();
         json!({
             "phase": phase, "enabled": live.is_some(), "version": d.version, "stage": stage,
             "error": d.error.as_deref().unwrap_or_default(),
             "hasProfile": d.library.as_ref().map_or_else(|| self.vault.exists(), |book| book.current().is_some()),
             "profiles": d.library.as_ref().map(|book| book.summary()),
             "choice": profile.and_then(|p|p.choice.as_ref()),
-            "expectedIp": profile.map_or("",|p|p.exit_ip.as_str()), "region": regional.id(), "regional": regional,
+            "regional": regional,
             "appProxy": {
                 "tunnel": self.tunnel.status(),
                 "access":d.access.summary(),

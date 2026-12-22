@@ -34,7 +34,6 @@ async function workspace(browser, compact) {
       id: 'shell',
       cwd,
       region: 'auto',
-      environmentVersion: 1,
       environmentKey: 'system',
       timeZone: 'Asia/Shanghai',
     }
@@ -96,6 +95,9 @@ async function workspace(browser, compact) {
               hasProfile: true,
               choice,
               phase: 'on',
+              enabled: true,
+              error: '',
+              regional: { source: 'system' },
               version: 1,
               appProxy: { key: 'system', actualIp: '198.51.100.1', latencyMs: 81 },
             },

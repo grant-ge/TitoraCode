@@ -28,11 +28,11 @@ npm run dev
 
 - **Routing** sends mainland China domains and known mainland IP addresses directly in Rules mode. Global mode defaults public traffic to the selected node. Both modes honor custom rules for domains, suffixes, IPs and networks.
 - **Ports & LAN** provides an optional authenticated HTTP/SOCKS5 TCP proxy. Enable port 17897 or choose another available port such as 7897. LAN sharing requires separate confirmation. Only enable it on a trusted network.
-- **This Mac** includes an experimental network service, off by default. Keep using app-only mode if you rely on Clash Verge or a VPN. Enable it in Proxy settings, approve background access, then confirm system proxy or TUN separately. Version 1.4.19 does not include the service. See [network scope and validation](docs/reviews/network-scope.zh-CN.md).
+- **This Mac** includes an experimental network service, off by default. Keep using app-only mode if you rely on Clash Verge or a VPN. Enable it in Proxy settings, approve background access, then confirm system proxy or TUN separately. See [network scope and validation](docs/reviews/network-scope.zh-CN.md).
 
 ![Proxy settings](docs/reviews/network-policy.png)
 
-## Workspace and network settings in 1.4.18
+## Workspace and network settings
 
 - **Choose a route.** In Settings → Network, test latency and select a node. Compare the active and pending nodes before applying the change. For a quick switch, select a node or choose “Switch to fastest” in the status bar network menu.
 - **Keep drafts.** Network edits survive switching settings categories. Closing Settings prompts you to review unsaved changes. Chat drafts stay in memory per conversation until you send them, delete the conversation or quit the app.
@@ -41,6 +41,8 @@ npm run dev
 ![Active and pending nodes in Network settings](docs/reviews/network-layout.png)
 
 ## Development and verification
+
+Development builds and CI previews use WebKit by default. To test the browser used in the macOS release, run `bash helper/browser/build.sh` in `code/`, then `TITORA_CEF_PREVIEW=1 npm run dev`. See [CEF build and test instructions in Chinese](docs/tauri-preview.zh-CN.md#构建与测试-cef).
 
 | Command | Purpose |
 | --- | --- |

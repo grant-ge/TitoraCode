@@ -376,7 +376,7 @@ export const en = {
   'sidebar.pinned': 'Pinned',
 
   // StatusBar
-  'browser.proxy': 'The built-in browser requires macOS 14 or later to use this proxy. Check your network configuration.',
+  'browser.proxy': 'A separate proxy for WebKit windows requires macOS 14 or later. Check your network configuration.',
   'browser.url': 'Open an HTTP or HTTPS address without embedded credentials.',
   'browser.limit': 'Close one of the six browser tabs before opening another.',
   'browser.network': 'Verify your connection before opening the browser.',

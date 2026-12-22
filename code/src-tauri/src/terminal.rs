@@ -360,7 +360,6 @@ fn read_output(mut reader: impl Read, flow: &Arc<Flow>) {
 pub struct Metadata {
     pub(crate) id: String,
     cwd: PathBuf,
-    environment_version: u64,
     environment_key: String,
     region: String,
     time_zone: String,
@@ -732,7 +731,6 @@ fn start(
         meta: Metadata {
             id,
             cwd,
-            environment_version: env.version,
             environment_key: env.key(),
             time_zone: env.regional.timezone().into(),
             region: env.regional.id().into(),

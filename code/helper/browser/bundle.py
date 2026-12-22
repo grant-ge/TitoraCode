@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory(dir='.') as tmp:
     plist.write_bytes(plistlib.dumps(metadata))
     sign(app.parent)
     subprocess.run(['codesign', '--verify', '--strict', '--deep', app.parent], check=True)
-    final = Path(destination or '.') / app.parent.name
+    final = (Path(destination) if destination else root / 'release/cef') / app.parent.name
     final.parent.mkdir(parents=True, exist_ok=True)
     if destination and final.exists():
         raise RuntimeError('Refusing to overwrite an existing nested app')

@@ -1,4 +1,4 @@
-"""Offline preview check with real Mihomo, a disposable profile and mock Keychain."""
+"""Offline CEF check with real Mihomo, a disposable profile and mock Keychain."""
 import json
 import os
 import queue
@@ -15,7 +15,7 @@ from pathlib import Path
 events = queue.Queue()
 diagnostics = Path.home() / 'Library/Logs/DiagnosticReports'
 started = time.time_ns()
-binary = Path(sys.argv[1] if len(sys.argv) == 2 else 'release/a8/Titora Browser.app/Contents/MacOS/Titora Browser').resolve()
+binary = Path(sys.argv[1] if len(sys.argv) == 2 else 'release/cef/Titora Browser.app/Contents/MacOS/Titora Browser').resolve()
 core = Path('dist/tauri-assets/mihomo/mihomo').resolve()
 
 class Site(BaseHTTPRequestHandler):

@@ -13,24 +13,30 @@ if [[ $# -ne 0 ]]; then
   [[ "$APPLE_SIGNING_IDENTITY" != - ]]
   export TITORA_CEF_DEST="$2/Contents/Frameworks"
 fi
-mkdir -p release/a8
-cd release/a8
-if [[ ! -f sdk.tar.bz2 ]]; then
-  curl -fsSL --retry 2 'https://cef-builds.spotifycdn.com/cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_macosarm64_minimal.tar.bz2' -o sdk.part
-  mv sdk.part sdk.tar.bz2
+mkdir -p release/cef
+cd release/cef
+sdk_name='cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_macosarm64_minimal.tar.bz2'
+digest=45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647
+archive="$PWD/$digest.tar.bz2"
+stage="$(mktemp -d "$PWD/build.XXXXXX")"
+trap '/usr/bin/python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$stage"' EXIT
+if ! echo "$digest  $archive" | shasum -a 256 -c - >/dev/null 2>&1; then
+  curl -fsSL --max-time 300 --retry 2 "https://cef-builds.spotifycdn.com/$sdk_name" -o "$stage/sdk.part"
+  echo "$digest  $stage/sdk.part" | shasum -a 256 -c -
+  mv "$stage/sdk.part" "$archive"
 fi
-echo '45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647  sdk.tar.bz2' | shasum -a 256 -c -
-archive="$PWD/sdk.tar.bz2"
+# A new SDK gets a new CMake cache. Only the verified archive is shared
+# with release builds, never development binaries or unpacked headers.
 if [[ -n ${TITORA_CEF_DEST:-} ]]; then
-  # Do not sign a previously unpacked SDK, wrapper or development executable.
-  cd "$(mktemp -d "$PWD/build.XXXXXX")"
-  trap 'cd ..; /usr/bin/python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$work"' EXIT
-  work="$PWD"
+  cd "$stage"
+else
+  mkdir -p "$digest"
+  cd "$digest"
 fi
 if [[ ! -d sdk ]]; then
-  dir="$(mktemp -d "$PWD/sdk.XXXXXX")"
-  tar -xjf "$archive" -C "$dir" --strip-components=1
-  mv "$dir" sdk
+  mkdir "$stage/extract"
+  tar -xjf "$archive" -C "$stage/extract" --strip-components=1
+  mv "$stage/extract" sdk
 fi
 cmake -G Ninja -S sdk -B build -DCMAKE_BUILD_TYPE=Release -DPROJECT_ARCH=arm64 -DUSE_SANDBOX=ON
 cmake --build build --target libcef_dll_wrapper -j 4

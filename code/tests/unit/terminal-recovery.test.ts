@@ -3,7 +3,7 @@ import { useTerminalStore as store } from '../../src/renderer/stores/terminal'
 import type { TerminalSession } from '../../src/shared/terminal'
 
 const session = (id: string, exited = false): TerminalSession => ({
-  id, exited, cwd: '/work/' + id, environmentVersion: 1, environmentKey: 'local',
+  id, exited, cwd: '/work/' + id, environmentKey: 'local',
   timeZone: 'UTC', region: 'local',
 })
 

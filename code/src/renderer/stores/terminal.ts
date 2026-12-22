@@ -1,16 +1,9 @@
 import { create } from 'zustand'
-import type { Engine, TerminalSession } from '../../shared/terminal'
+import type { TerminalSession } from '../../shared/terminal'
 
-export interface TerminalTab {
-  id: string
+export interface TerminalTab extends Omit<TerminalSession, 'exited'> {
   ptyId: string | null
   title: string
-  engine?: Engine
-  cwd: string
-  region: string
-  environmentVersion: number
-  environmentKey: string
-  timeZone: string
   dismissedEnvironment?: string
   previewFile?: string
   gitBranch?: string

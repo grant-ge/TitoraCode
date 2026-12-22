@@ -70,7 +70,7 @@ export type RegionalEnvironment =
   | { source: 'manual' | 'exit'; id: string; locale: string; timeZone: string }
 
 export interface NetworkEnvironment {
-  regional?: RegionalEnvironment
+  regional: RegionalEnvironment
   appProxy?: {
     key: string
     actualIp: string | null
@@ -84,14 +84,12 @@ export interface NetworkEnvironment {
   profiles?: ProfileList | null
   choice?: NodeChoice
   stage?: NetworkStage
-  expectedIp: string
   enabled: boolean
   version: number
   phase: 'off' | 'connecting' | 'on' | 'stopping' | 'error'
-  region: string
   error: string
 }
 
 export const systemEnvironment: NetworkEnvironment = {
-  expectedIp: '', enabled: false, version: 0, phase: 'off', region: 'auto', error: '',
+  enabled: false, version: 0, phase: 'off', regional: { source: 'system' }, error: '',
 }

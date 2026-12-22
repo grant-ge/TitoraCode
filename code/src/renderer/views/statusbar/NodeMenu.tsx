@@ -93,7 +93,7 @@ export function NodeMenu({ onSettings }: { onSettings: () => void }) {
       <div>{t('network.exitIp')} · {actualIp || t('network.unverified')}{latencyMs != null && ' · ' + latencyMs + ' ms'}</div>
       <button onClick={() => void test()} disabled={locked || measuring}>{t(testing ? 'network.testing' : 'network.testNow')}</button>
     </div>}
-    {active && actualIp && regional && regional.source !== 'system' &&
+    {active && actualIp && regional.source !== 'system' &&
       <div className="network-region-hint" data-testid="active-region">
         {'locale' in regional ? t('region.active', { locale: regional.locale, zone: regional.timeZone }) : t('region.unknown')}
       </div>}

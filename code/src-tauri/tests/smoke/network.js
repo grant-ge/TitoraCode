@@ -75,7 +75,7 @@ window.checkNetwork = async waitFor => {
   assert(await ip() === '198.51.100.1', 'exit 1')
   const first = await network.state()
   assert(first.regional.source === 'exit' && first.regional.locale === 'ja-JP' &&
-    first.regional.timeZone === 'Asia/Tokyo' && first.region === 'jp', 'verified regional settings')
+    first.regional.timeZone === 'Asia/Tokyo' && first.regional.id === 'jp', 'verified regional settings')
   const blocked = new URL(window.testSubscription).port
   const nextPolicy = { ...initial.policy, extras: true, fixed: true, port: Number(blocked) }
   const rejected = async promise => promise.then(() => false, () => true)

@@ -29,7 +29,7 @@ pub fn enabled(identifier: &str) -> bool {
 fn executable() -> Option<std::path::PathBuf> {
     Some(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../release/a8/Titora Browser.app/Contents/MacOS/Titora Browser"),
+            .join("../release/cef/Titora Browser.app/Contents/MacOS/Titora Browser"),
     )
 }
 

@@ -378,7 +378,7 @@ export const zh: Record<TranslationKey, string> = {
   'sidebar.pinned': '固定项目',
 
   // StatusBar
-  'browser.proxy': '内置浏览器使用代理需要 macOS 14 或更高版本，请检查系统和代理配置。',
+  'browser.proxy': 'WebKit 窗口单独设置代理需要 macOS 14 或更高版本，请检查系统和代理配置。',
   'browser.url': '请打开不含账号密码的 HTTP 或 HTTPS 网址。',
   'browser.limit': '最多打开 6 个标签页，请先关闭一个。',
   'browser.network': '请先恢复并验证网络连接，再打开浏览器。',

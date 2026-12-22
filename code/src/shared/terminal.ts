@@ -8,7 +8,6 @@ export interface TerminalOptions {
 export interface TerminalSession {
   id: string
   cwd: string
-  environmentVersion: number
   region: string
   timeZone: string
   environmentKey: string

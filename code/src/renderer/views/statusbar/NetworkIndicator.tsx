@@ -21,7 +21,8 @@ export function NetworkIndicator({ onSettings }: { onSettings: () => void }) {
   let dotColor: string
   let text: string
   const tunnel = environment.appProxy?.tunnel
-  const currentNode = environment.choice?.nodes || environment.choice?.relay
+  const { choice, regional } = environment
+  const routeLabel = choice?.nodes || choice?.relay || ('id' in regional ? regional.id.toUpperCase() : '')
   if (environment.phase !== 'on') {
     dotColor = environment.phase === 'error' ? 'var(--error)' : 'var(--text-muted)'
     text = environment.stage ? t(`network.stage.${environment.stage}`) : t(`network.phase.${environment.phase}`)
@@ -56,7 +57,7 @@ export function NetworkIndicator({ onSettings }: { onSettings: () => void }) {
         ref={anchorRef}
         data-testid="network-indicator"
         onClick={() => setPopoverOpen((v) => !v)}
-        title={currentNode || t('network.indicatorTooltip')}
+        title={routeLabel || t('network.indicatorTooltip')}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -85,7 +86,7 @@ export function NetworkIndicator({ onSettings }: { onSettings: () => void }) {
           {tunnel && ['on', 'error'].includes(tunnel.phase) && (tunnel.system ? t('policy.system') : 'TUN') + (tunnel.phase === 'error' ? ' ! · ' : ' · ')}
           {environment.appProxy?.access?.lan && 'LAN · '}
           {environment.phase === 'on' && environment.appProxy?.mode && t(environment.appProxy.mode === 'rules' ? 'policy.rules' : 'policy.global') + ' · '}
-          {environment.phase === 'on' ? `${currentNode || environment.region.toUpperCase()} · ${text}` : text}
+          {environment.phase === 'on' && routeLabel ? `${routeLabel} · ${text}` : text}
         </span>
       </button>
       {popoverOpen && (

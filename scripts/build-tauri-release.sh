@@ -110,7 +110,7 @@ codesign --verify --deep --strict "$app"
 # decision and process cleanup before creating the disk image.
 python3 tests/bench/tauri-preview.py "$app"
 if [ "$channel" = stable ]; then
-  /usr/bin/python3 tests/bench/cef-preview.py "$browser/Contents/MacOS/Titora Browser"
+  /usr/bin/python3 tests/bench/cef-browser.py "$browser/Contents/MacOS/Titora Browser"
 fi
 ln -s /Applications "$stage/content/Applications"
 if [ "$mode" = --local ]; then name="LOCAL-$name"; fi
