@@ -17,7 +17,7 @@ pub(super) const MANIFEST: &str = include_str!("../../../build/mihomo-resources.
 
 // Developer ID signing changes the pinned binary digest. A signed app
 // may use only its own bundled engine. Never broaden the privileged helper's
-// separate root-owned path and signing requirements.
+// private staged copy, digest pin and signing requirements.
 #[cfg(target_os = "macos")]
 fn signed_bundled_engine(path: &Path) -> Option<()> {
     use core_foundation::url::CFURL;
@@ -91,6 +91,21 @@ pub struct Core {
     pub exports: Option<super::access::Ports>,
 }
 
+// Mihomo's mixed listener binds both protocols on one port. A free TCP
+// port alone can still collide with an unrelated UDP listener.
+pub(super) fn mixed_sockets() -> Result<(TcpListener, std::net::UdpSocket), String> {
+    for _ in 0..8 {
+        let tcp = TcpListener::bind(("127.0.0.1", 0)).map_err(|_| "port_unavailable")?;
+        let address = tcp.local_addr().map_err(|_| "port_unavailable")?;
+        match std::net::UdpSocket::bind(address) {
+            Ok(udp) => return Ok((tcp, udp)),
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(_) => break,
+        }
+    }
+    Err("port_unavailable".into())
+}
+
 impl Core {
     pub fn probe_url(&self) -> String {
         format!("http://probe:{}@127.0.0.1:{}", self.probe_key, self.port)
@@ -124,7 +139,12 @@ impl Core {
     ) -> Result<Self, String> {
         let socket = || TcpListener::bind(("127.0.0.1", 0)).map_err(|_| "port_unavailable");
         let control_socket = socket()?;
-        let proxy_socket = socket()?;
+        let (proxy_socket, udp_socket) = if active.is_some() {
+            let (tcp, udp) = mixed_sockets()?;
+            (tcp, Some(udp))
+        } else {
+            (socket()?, None)
+        };
         let control = control_socket
             .local_addr()
             .map_err(|_| "port_unavailable")?
@@ -170,7 +190,7 @@ impl Core {
             }
         }
         drop(reserved);
-        drop((control_socket, proxy_socket));
+        drop((control_socket, proxy_socket, udp_socket));
         let child = Supervisor::spawn(
             binary,
             [

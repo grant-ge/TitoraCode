@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useI18n } from '../../i18n'
 import { useNetworkStore } from '../../stores/network'
 
-export function DeviceTunnel({ expanded = false }: { expanded?: boolean }) {
+export function DeviceTunnel({ expanded = false, verified = false }: { expanded?: boolean; verified?: boolean }) {
   const { t } = useI18n()
   const environment = useNetworkStore(s => s.environment)
   const tunnel = environment.appProxy?.tunnel
@@ -11,10 +11,32 @@ export function DeviceTunnel({ expanded = false }: { expanded?: boolean }) {
   const [failure, setFailure] = useState('')
   const [system, setSystem] = useState(false)
   const change = expanded ? window.api.deviceRoute : window.api.deviceTunnel
+  const [enabled, setEnabled] = useState(false)
+  useEffect(() => {
+    if (!change || verified) return
+    let current = 0
+    const inspect = () => {
+      const id = ++current
+      void window.api.network.service('inspect').then(state => {
+        if (current === id) setEnabled(state === 'enabled')
+      }, () => { if (current === id) setEnabled(false) })
+    }
+    inspect()
+    window.addEventListener('focus', inspect)
+    window.addEventListener('network-service-change', inspect)
+    return () => {
+      current++
+      window.removeEventListener('focus', inspect)
+      window.removeEventListener('network-service-change', inspect)
+    }
+  }, [change, verified])
   if (!change || !tunnel) return <p className="network-region-hint">{t('nodes.previewScope')}</p>
   const on = tunnel.phase === 'on'
   const starting = tunnel.phase === 'starting'
   const busy = starting || tunnel.phase === 'stopping' || pending
+  if (tunnel.cleanupPending || (!verified && !enabled && !on && !busy)) {
+    return failure || tunnel.error ? <p role="alert" className="node-error">{tunnel.error || failure}</p> : null
+  }
   const confirm = confirmation === environment.version && !on && !busy
   const submit = async (enable: boolean) => {
     setPending(true)

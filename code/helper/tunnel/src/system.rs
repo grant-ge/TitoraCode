@@ -1,6 +1,6 @@
 // A temporary per-service State key is owned by this configd session.
 // Never edit Setup preferences or restore snapshots over somebody else's VPN.
-use super::{console_owner, dns::open, Route};
+use super::{console_owner, dns::open, Refusal, Route};
 use std::{thread::sleep, time::Duration};
 use system_configuration::{
     core_foundation::{
@@ -39,6 +39,40 @@ fn conflict(dict: &CFDictionary) -> bool {
 fn enabled(dict: &CFDictionary, name: &str) -> bool {
     field(dict, name).is_some_and(|v| v.downcast::<CFNumber>().and_then(|n| n.to_i64()) != Some(0))
 }
+fn occupied(dict: &CFDictionary) -> bool {
+    conflict(dict) || enabled(dict, "HTTPEnable") || enabled(dict, "HTTPSEnable")
+}
+
+// Check effective settings and dynamic per-service overrides. configd can
+// be between two updates. A failed read must not authorize a takeover.
+fn clear(store: &SCDynamicStore) -> Option<()> {
+    let keys = store.get_keys("^State:/Network/(Global|Service/[^/]+)/Proxies$")?;
+    if keys.len() > 64 {
+        return None;
+    }
+    for key in keys.iter() {
+        if occupied(
+            &store
+                .get(key.to_string().as_str())?
+                .downcast::<CFDictionary>()?,
+        ) {
+            return None;
+        }
+    }
+    if let Some(effective) = store.get_proxies() {
+        if occupied(&effective.into_untyped()) {
+            return None;
+        }
+    } else if !keys.is_empty() {
+        return None;
+    }
+    Some(())
+}
+
+pub(super) fn available() -> bool {
+    open().and_then(|store| clear(&store)).is_some()
+}
+
 fn matches_port(dict: &CFDictionary, port: u16) -> bool {
     ["HTTP", "HTTPS"].iter().all(|kind| owns(dict, kind, port))
 }
@@ -72,27 +106,13 @@ pub struct Proxy {
     port: u16,
 }
 impl Proxy {
-    pub fn install(port: u16) -> Option<Self> {
-        let store = open()?;
-        let network = store.get(PRIMARY)?;
-        let id = field(&network.downcast::<CFDictionary>()?, "PrimaryService")?
-            .downcast::<CFString>()?
-            .to_string();
-        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-            return None;
-        }
-        if let Some(global) = store.get(GLOBAL) {
-            let current = global.downcast::<CFDictionary>()?;
-            if conflict(&current)
-                || enabled(&current, "HTTPEnable")
-                || enabled(&current, "HTTPSEnable")
-            {
-                return None;
-            }
-        }
-        let key = format!("State:/Network/Service/{id}/Proxies");
+    pub fn install(port: u16, current: impl Fn() -> bool) -> Result<Self, Refusal> {
+        let (store, network, key) = Self::primary().ok_or(Refusal::Failed)?;
         let path = CFString::new(&key);
         let value = settings(port);
+        if clear(&store).is_none() || !current() || store.get(PRIMARY).as_ref() != Some(&network) {
+            return Err(Refusal::Conflict);
+        }
         // SAFETY: all CF objects remain alive throughout this create-only call.
         if unsafe {
             SCDynamicStoreAddTemporaryValue(
@@ -102,7 +122,7 @@ impl Proxy {
             )
         } == 0
         {
-            return None;
+            return Err(Refusal::Failed);
         }
         let proxy = Self {
             store,
@@ -111,12 +131,35 @@ impl Proxy {
             port,
         };
         for _ in 0..20 {
+            if !current() {
+                break;
+            }
             if proxy.valid() == Some(true) {
-                return Some(proxy);
+                return Ok(proxy);
             }
             sleep(Duration::from_millis(75))
         }
-        None
+        Err(if proxy.finish() {
+            Refusal::Failed
+        } else {
+            Refusal::Cleanup
+        })
+    }
+
+    fn primary() -> Option<(SCDynamicStore, CFPropertyList, String)> {
+        let store = open()?;
+        let network = store.get(PRIMARY)?;
+        let id = field(&network.downcast::<CFDictionary>()?, "PrimaryService")?
+            .downcast::<CFString>()?
+            .to_string();
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return None;
+        }
+        Some((
+            store,
+            network,
+            format!("State:/Network/Service/{id}/Proxies"),
+        ))
     }
     fn valid(&self) -> Option<bool> {
         let global = self.store.get(GLOBAL)?.downcast::<CFDictionary>()?;
@@ -133,26 +176,27 @@ impl Route for Proxy {
     fn running(&mut self) -> bool {
         true
     }
-    fn changed(&mut self, wake: bool, owner: i32) -> Option<bool> {
+    fn changed(&mut self, wake: bool, owner: u32) -> Option<bool> {
         (console_owner(owner) && self.valid()?).then_some(wake)
     }
     fn finish(self) -> bool {
         let port = self.port;
+        let service = self.key.clone();
         drop(self);
         let Some(store) = open() else { return false };
         for _ in 0..20 {
             sleep(Duration::from_millis(75));
-            // The global dictionary may disappear when the last proxy is
-            // removed. Distinguish a confirmed absence from a failed read.
-            match store.get(GLOBAL).and_then(|v| v.downcast::<CFDictionary>()) {
-                Some(d) if !owns(&d, "HTTP", port) && !owns(&d, "HTTPS", port) => return true,
-                None if store
-                    .get_keys("^State:/Network/Global/Proxies$")
-                    .is_some_and(|keys| keys.is_empty()) =>
-                {
-                    return true
+            // Both layers must stop referencing our port. Never delete a
+            // replacement written by a different session.
+            if [GLOBAL, service.as_str()].into_iter().all(|key| {
+                match store.get(key).and_then(|v| v.downcast::<CFDictionary>()) {
+                    Some(d) => !owns(&d, "HTTP", port) && !owns(&d, "HTTPS", port),
+                    None => store
+                        .get_keys(format!("^{key}$").as_str())
+                        .is_some_and(|keys| keys.is_empty()),
                 }
-                _ => {}
+            }) {
+                return true;
             }
         }
         false
@@ -180,4 +224,22 @@ fn requires_both_loopback_proxies() {
         CFNumber::from(1),
     )]);
     assert!(conflict(&pac.into_untyped()));
+}
+
+#[test]
+fn refuses_other_app_proxies_and_invalid_flags() {
+    for key in [
+        "HTTPEnable",
+        "HTTPSEnable",
+        "SOCKSEnable",
+        "ProxyAutoConfigEnable",
+        "ProxyAutoDiscoveryEnable",
+    ] {
+        let flag =
+            |value| CFDictionary::from_CFType_pairs(&[(CFString::new(key), value)]).into_untyped();
+        assert!(occupied(&flag(CFNumber::from(1).as_CFType())));
+        assert!(!occupied(&flag(CFNumber::from(0).as_CFType())));
+        assert!(occupied(&flag(CFString::new("invalid").as_CFType())));
+    }
+    assert!(occupied(&settings(7897)));
 }

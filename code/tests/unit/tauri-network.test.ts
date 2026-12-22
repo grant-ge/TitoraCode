@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
-import { networkBridge } from '../../src/renderer/tauri/network'
+import { deviceTunnel, networkBridge } from '../../src/renderer/tauri/network'
 import { systemEnvironment } from '../../src/shared/network'
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }))
@@ -78,4 +78,14 @@ it('binds access changes and credential requests to the viewed revision', async 
   ])
   vi.mocked(invoke).mockRejectedValueOnce('invalid_rule:3')
   await expect(network.policy(policy, 'revision')).rejects.toThrow('policy.badRule')
+})
+
+it('keeps service approval separate from routing and reports conflicts without retrying', async () => {
+  vi.mocked(invoke).mockResolvedValueOnce('pending').mockRejectedValueOnce('tunnel_conflict')
+  expect(await network.service('register')).toBe('pending')
+  expect(await deviceTunnel(true, true)).toEqual({ success: false, error: 'nodes.deviceConflict' })
+  expect(vi.mocked(invoke).mock.calls).toEqual([
+    ['network_service', { action: 'register' }],
+    ['network_tunnel', { enabled: true, system: true }],
+  ])
 })

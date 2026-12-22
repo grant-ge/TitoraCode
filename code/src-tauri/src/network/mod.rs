@@ -6,6 +6,7 @@ mod library;
 mod policy;
 mod power;
 mod profile;
+pub mod service;
 pub(crate) mod supervisor;
 mod system;
 mod tunnel;
@@ -102,7 +103,7 @@ impl Network {
     pub fn tunnel_capable(&self) -> bool {
         isolated()
             || (self.binary == std::path::Path::new(titora_tunnel::USER_CORE)
-                && std::path::Path::new(titora_tunnel::SOCKET).exists())
+                && std::path::Path::new(titora_tunnel::SERVICE).exists())
     }
 
     pub fn available(&self) -> bool {

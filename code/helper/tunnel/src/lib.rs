@@ -1,11 +1,10 @@
 //! The socket itself is the lease. V2 has a fixed-size request,
 //! followed by single-byte status probes or release. No paths, remote
 //! addresses, DNS servers or configuration documents cross this boundary.
-pub const SOCKET: &str = "/var/run/com.titora.code.tunnel.sock";
 pub const APP: &str = "/Applications/TitoraCode.app";
 pub const USER_CORE: &str = "/Applications/TitoraCode.app/Contents/Resources/mihomo/mihomo";
-pub const ENGINE: &str = "/Library/PrivilegedHelperTools/com.titora.code.tunnel.mihomo";
-pub const SERVICE: &str = "/Library/PrivilegedHelperTools/com.titora.code.tunnel";
+pub const SERVICE: &str =
+    "/Applications/TitoraCode.app/Contents/Library/LaunchServices/com.titora.code.network";
 pub const LEN: usize = 38;
 pub const PING: u8 = b'?';
 pub const STOP: u8 = b'-';
@@ -13,7 +12,9 @@ pub const READY: u8 = b'+';
 pub const STOPPED: u8 = b'.';
 pub const CHANGED: u8 = b'~';
 pub const FAILURE: u8 = b'!';
-pub const BUSY: u8 = b'*';
+pub const CONFLICT: u8 = b'#';
+pub const RELEASED: u8 = b'R';
+pub const CLEANUP_UNKNOWN: u8 = b'X';
 
 pub fn request(port: u16, password: &str) -> Option<[u8; LEN]> {
     if port < 1024 || password.len() != 32 || !password.bytes().all(|b| b.is_ascii_hexdigit()) {

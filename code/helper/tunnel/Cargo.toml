@@ -10,9 +10,10 @@ path = "src/main.rs"
 required-features = ["service"]
 
 [features]
-service = ["dep:serde_json", "dep:tempfile", "dep:system-configuration", "dep:system-configuration-sys"]
+service = ["dep:ring", "dep:serde_json", "dep:tempfile", "dep:system-configuration", "dep:system-configuration-sys"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
+ring = { version = "0.17", optional = true }
 libc = "0.2"
 security-framework = "3"
 core-foundation = "0.10"
@@ -20,6 +21,9 @@ serde_json = { version = "1", optional = true }
 tempfile = { version = "3", optional = true }
 system-configuration = { version = "0.6", optional = true }
 system-configuration-sys = { version = "0.6", optional = true }
+
+[build-dependencies]
+cc = "1"
 
 [profile.dev]
 debug = 0

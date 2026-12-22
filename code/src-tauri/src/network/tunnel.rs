@@ -41,6 +41,26 @@ impl Tunnel {
         matches!(*self.0.lock().unwrap(), State::Live { .. })
     }
 
+    pub(super) fn mutable_service(&self) -> bool {
+        match &*self.0.lock().unwrap() {
+            State::Off => true,
+            State::Failed(err) => err != UNCONFIRMED,
+            _ => false,
+        }
+    }
+
+    fn begin_start(&self, system: bool) -> Result<()> {
+        let mut state = self.0.lock().unwrap();
+        match &*state {
+            State::Failed(err) if err == UNCONFIRMED => return Err(err.clone()),
+            State::Off | State::Failed(_) => {}
+            _ => return Err("network_busy".into()),
+        }
+        self.1.store(system, Ordering::Release);
+        *state = State::Starting;
+        Ok(())
+    }
+
     pub fn system(&self) -> bool {
         self.1.load(Ordering::Acquire)
     }
@@ -53,7 +73,7 @@ impl Tunnel {
             State::Live { stop: None, .. } => ("stopping", ""),
             State::Failed(err) => ("error", err.as_str()),
         };
-        json!({"phase": phase, "error":error,"system": phase!="off" && self.system()})
+        json!({"phase": phase, "error":error,"cleanupPending":error==UNCONFIRMED,"system": phase!="off" && self.system()})
     }
 
     pub fn shutdown(&self) {
@@ -182,16 +202,7 @@ impl Network {
             .port()
             .and_then(|port| wire::request(port, self.gateway.password()))
             .ok_or("network_unavailable")?;
-        let previous_cleanup_unconfirmed = {
-            let mut state = self.tunnel.0.lock().unwrap();
-            if !matches!(*state, State::Off | State::Failed(_)) {
-                return Err("network_busy".into());
-            }
-            let unconfirmed = matches!(&*state, State::Failed(err) if err == UNCONFIRMED);
-            self.tunnel.1.store(system, Ordering::Release);
-            *state = State::Starting;
-            unconfirmed
-        };
+        self.tunnel.begin_start(system)?;
         self.publish(app);
         let connect = async {
             if cancel.is_cancelled() {
@@ -210,7 +221,7 @@ impl Network {
             } else {
                 frame
             };
-            let mut stream = Transport::open(&frame).await?;
+            let mut stream = Transport::open(&frame, cancel).await?;
             let check = tokio::select! {
                 _ = cancel.cancelled() => Err("cancelled".into()),
                 result = self.system_probe(&ip,web.as_ref()) => result,
@@ -229,9 +240,7 @@ impl Network {
         let (mut stream, web) = match connect.await {
             Ok(stream) => stream,
             Err(err) => {
-                *self.tunnel.0.lock().unwrap() = if previous_cleanup_unconfirmed {
-                    State::Failed(UNCONFIRMED.into())
-                } else if err == "cancelled" {
+                *self.tunnel.0.lock().unwrap() = if err == "cancelled" {
                     State::Off
                 } else {
                     State::Failed(err.clone())
@@ -330,74 +339,105 @@ async fn track(
 }
 
 #[cfg(target_os = "macos")]
-struct Transport(tokio::net::UnixStream);
+struct Transport {
+    socket: tokio::net::UnixStream,
+    released: bool,
+}
 
-pub(super) async fn health(net: &Network) -> bool {
-    if !net.tunnel_capable() {
-        return false;
-    }
-    if net.tunnel.has_lease() {
-        return true;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        timeout(Duration::from_secs(4), async {
-            let mut socket = Transport::socket().await.ok()?;
-            socket.write_all(&wire::HEALTH).await.ok()?;
-            (socket.read_u8().await.ok()? == wire::READY).then_some(())
-        })
-        .await
-        .ok()
-        .flatten()
-        .is_some()
-    }
-    #[cfg(not(target_os = "macos"))]
-    false
+#[cfg(target_os = "macos")]
+pub(super) async fn health() -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    timeout(Duration::from_secs(5), async {
+        let mut socket = Transport::socket().await?;
+        socket
+            .write_all(&wire::HEALTH)
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+        // Wait for the final acknowledgement so an immediate start cannot
+        // race with release of the service's single connection slot.
+        let mut reply = [0; 2];
+        socket
+            .read_exact(&mut reply)
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+        if reply == [wire::READY, wire::STOPPED] {
+            Ok(())
+        } else {
+            Err(UNAVAILABLE.into())
+        }
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)?
 }
 
 #[cfg(target_os = "macos")]
 impl Transport {
+    fn new(socket: tokio::net::UnixStream) -> Self {
+        Self {
+            socket,
+            released: false,
+        }
+    }
+
     async fn socket() -> Result<tokio::net::UnixStream> {
         #[cfg(debug_assertions)]
         if super::isolated() {
             return mock::connect();
         }
-        use std::os::unix::fs::{FileTypeExt, MetadataExt};
-        let valid = tauri::async_runtime::spawn_blocking(|| {
-            std::fs::symlink_metadata(wire::SOCKET)
-                .is_ok_and(|m| m.file_type().is_socket() && m.uid() == 0)
-                && wire::trust::installed_app()
-                && wire::trust::service().is_some()
-        })
-        .await
-        .unwrap_or(false);
-        if !valid {
-            return Err(UNAVAILABLE.into());
-        }
-        let socket = tokio::net::UnixStream::connect(wire::SOCKET)
-            .await
-            .map_err(|_| UNAVAILABLE)?;
-        if socket.peer_cred().map_err(|_| UNAVAILABLE)?.uid() != 0 {
-            return Err(UNAVAILABLE.into());
-        }
-        Ok(socket)
-    }
-
-    async fn open(frame: &[u8; wire::LEN]) -> Result<Self> {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let mut socket = timeout(Duration::from_secs(4), Self::socket())
+        let socket = tauri::async_runtime::spawn_blocking(super::service::connect)
             .await
             .map_err(|_| UNAVAILABLE)??;
+        socket.set_nonblocking(true).map_err(|_| UNAVAILABLE)?;
+        tokio::net::UnixStream::from_std(socket).map_err(|_| UNAVAILABLE.into())
+    }
+
+    async fn open(frame: &[u8; wire::LEN], cancel: &CancellationToken) -> Result<Self> {
+        let socket = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err("cancelled".into()),
+            result = timeout(Duration::from_secs(4), Self::socket()) => result.map_err(|_| UNAVAILABLE)??,
+        };
+        Self::request(socket, frame, cancel).await
+    }
+
+    async fn request(
+        mut socket: tokio::net::UnixStream,
+        frame: &[u8; wire::LEN],
+        cancel: &CancellationToken,
+    ) -> Result<Self> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        if cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
         let start = async {
             socket.write_all(frame).await.map_err(|_| LOST)?;
-            match socket.read_u8().await.map_err(|_| UNCONFIRMED)? {
-                wire::READY => Ok(Self(socket)),
-                wire::BUSY => Err("network_busy".to_string()),
-                _ => Err("tunnel_failed".into()),
+            // Once a frame is sent, cancellation also needs a terminal reply.
+            // STOP can race READY or cause the helper to abort before spawning.
+            let reply = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    let _ = socket.write_u8(wire::STOP).await;
+                    let first = socket.read_u8().await.map_err(|_| UNCONFIRMED)?;
+                    let last = if first == wire::READY {
+                        socket.read_u8().await.map_err(|_| UNCONFIRMED)?
+                    } else {
+                        first
+                    };
+                    return Err(match last {
+                        wire::STOPPED | wire::RELEASED | wire::CONFLICT | wire::FAILURE => "cancelled",
+                        _ => UNCONFIRMED,
+                    }.into());
+                }
+                result = socket.read_u8() => result.map_err(|_| UNCONFIRMED)?,
+            };
+            match reply {
+                wire::READY => Ok(Self::new(socket)),
+                wire::CONFLICT => Err("tunnel_conflict".into()),
+                wire::FAILURE => Err("tunnel_failed".into()),
+                _ => Err(UNCONFIRMED.into()),
             }
         };
-        timeout(Duration::from_secs(10), start)
+        timeout(Duration::from_secs(14), start)
             .await
             .map_err(|_| UNCONFIRMED)?
     }
@@ -405,10 +445,15 @@ impl Transport {
     async fn ping(&mut self) -> Result<bool> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         timeout(Duration::from_secs(3), async {
-            self.0.write_u8(wire::PING).await.map_err(|_| LOST)?;
-            match self.0.read_u8().await.map_err(|_| LOST)? {
-                wire::READY => Ok(false),
-                wire::CHANGED => Ok(true),
+            // Even after a failed write the peer may have queued a final reply.
+            let sent = self.socket.write_u8(wire::PING).await.is_ok();
+            match self.socket.read_u8().await.map_err(|_| LOST)? {
+                wire::READY if sent => Ok(false),
+                wire::CHANGED if sent => Ok(true),
+                wire::RELEASED => {
+                    self.released = true;
+                    Err(LOST.into())
+                }
                 _ => Err(LOST.into()),
             }
         })
@@ -418,11 +463,14 @@ impl Transport {
 
     async fn close(&mut self) -> Result<()> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        if self.released {
+            return Ok(());
+        }
         timeout(Duration::from_secs(7), async {
-            self.0.write_u8(wire::STOP).await.map_err(|_| UNCONFIRMED)?;
+            let _ = self.socket.write_u8(wire::STOP).await;
             for _ in 0..2 {
-                match self.0.read_u8().await.map_err(|_| UNCONFIRMED)? {
-                    wire::STOPPED => return Ok(()),
+                match self.socket.read_u8().await.map_err(|_| UNCONFIRMED)? {
+                    wire::STOPPED | wire::RELEASED => return Ok(()),
                     wire::READY | wire::CHANGED => continue,
                     _ => break,
                 }
@@ -438,7 +486,7 @@ impl Transport {
 struct Transport;
 #[cfg(not(target_os = "macos"))]
 impl Transport {
-    async fn open(_: &[u8; wire::LEN]) -> Result<Self> {
+    async fn open(_: &[u8; wire::LEN], _: &CancellationToken) -> Result<Self> {
         Err(UNAVAILABLE.into())
     }
     async fn ping(&mut self) -> Result<bool> {
@@ -461,6 +509,83 @@ mod tests {
         net::UnixStream,
     };
 
+    #[test]
+    fn uncertain_cleanup_blocks_both_modes_and_service_changes() {
+        let service = Tunnel::default();
+        *service.0.lock().unwrap() = State::Failed(UNCONFIRMED.into());
+        for system in [false, true] {
+            assert_eq!(service.begin_start(system).unwrap_err(), UNCONFIRMED);
+        }
+        assert!(!service.mutable_service());
+        assert_eq!(service.status()["cleanupPending"], true);
+        *service.0.lock().unwrap() = State::Failed("tunnel_conflict".into());
+        service.begin_start(true).unwrap();
+        assert!(service.begin_start(false).is_err());
+    }
+
+    #[tokio::test]
+    async fn cancelled_handshake_does_not_send_a_request() {
+        let (client, mut peer) = UnixStream::pair().unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let result =
+            Transport::request(client, &wire::system_request(7897).unwrap(), &cancel).await;
+        assert_eq!(result.err().as_deref(), Some("cancelled"));
+        assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn cancellation_after_start_waits_for_cleanup() {
+        for (reply, expected) in [
+            (wire::STOPPED, "cancelled"),
+            (wire::CLEANUP_UNKNOWN, UNCONFIRMED),
+        ] {
+            let (client, mut peer) = UnixStream::pair().unwrap();
+            let cancel = CancellationToken::new();
+            let frame = wire::system_request(7897).unwrap();
+            let server = async {
+                let mut sent = [0; wire::LEN];
+                peer.read_exact(&mut sent).await.unwrap();
+                assert_eq!(sent, frame);
+                cancel.cancel();
+                assert_eq!(peer.read_u8().await.unwrap(), wire::STOP);
+                peer.write_all(&[wire::READY, reply]).await.unwrap();
+            };
+            let (result, ()) = tokio::join!(Transport::request(client, &frame, &cancel), server);
+            assert_eq!(result.err().as_deref(), Some(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn conflict_is_retryable_but_unknown_reply_is_not() {
+        for (reply, expected) in [
+            (wire::CONFLICT, "tunnel_conflict"),
+            (wire::FAILURE, "tunnel_failed"),
+            (wire::CLEANUP_UNKNOWN, UNCONFIRMED),
+            (0, UNCONFIRMED),
+        ] {
+            let (client, mut peer) = UnixStream::pair().unwrap();
+            peer.write_u8(reply).await.unwrap();
+            let result = Transport::request(
+                client,
+                &wire::system_request(7897).unwrap(),
+                &CancellationToken::new(),
+            )
+            .await;
+            assert_eq!(result.err().as_deref(), Some(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn external_change_with_confirmed_cleanup_is_not_a_stuck_lease() {
+        let (client, mut peer) = UnixStream::pair().unwrap();
+        peer.write_u8(wire::RELEASED).await.unwrap();
+        drop(peer);
+        let mut transport = Transport::new(client);
+        assert!(transport.ping().await.is_err());
+        assert!(transport.close().await.is_ok());
+    }
+
     #[tokio::test]
     async fn release_requires_explicit_confirmation_even_after_inflight_ping() {
         for (reply, ok) in [
@@ -474,7 +599,7 @@ mod tests {
                 assert_eq!(service.read_u8().await.unwrap(), wire::STOP);
                 service.write_u8(reply).await.unwrap();
             });
-            assert_eq!(Transport(client).close().await.is_ok(), ok);
+            assert_eq!(Transport::new(client).close().await.is_ok(), ok);
             reply_task.await.unwrap();
         }
     }
@@ -518,7 +643,7 @@ mod tests {
     async fn broken_socket_does_not_report_a_clean_release() {
         let (client, service) = UnixStream::pair().unwrap();
         drop(service);
-        assert!(Transport(client).close().await.is_err());
+        assert!(Transport::new(client).close().await.is_err());
         let service = Tunnel::default();
         drop(service.attach());
         assert!(service.release().await.is_err());

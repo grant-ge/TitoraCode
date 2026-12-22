@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { NetworkAccess, NetworkPolicy } from '../../../shared/network'
 import { useI18n } from '../../i18n'
 import { useNetworkStore } from '../../stores/network'
-import { DeviceTunnel } from './DeviceTunnel'
+import { MacNetworkService } from './MacNetworkService'
 
 type Page = 'routing' | 'ports' | 'mac'
 type Confirmation = 'share' | 'rotate' | 'apply' | 'secret' | 'lanKey'
@@ -139,18 +139,9 @@ export function ProxySettings({ dirty, visible }: { dirty: (changed: boolean) =>
           {!access.lan && <button className="settings-action" disabled={changed} onClick={() => void run(() => load(true))}>{t('policy.refresh')}</button>}
         </> : <p>{t('policy.inactive')}</p>}
       </>}
-      {page === 'mac' && <>
-        <div className="policy-line">
-          <strong>{t(saved.service ? 'policy.ready' : 'policy.missing')}</strong>
-          <button className="settings-action" disabled={changed} onClick={() => void run(() => load(true))}>{t('policy.refresh')}</button>
-        </div>
-        {saved.service && <DeviceTunnel expanded />}
-        <p>{t('policy.macHint')}</p>
-        <p>{t('policy.install')}</p>
-        <button className="settings-action" onClick={() => void run(() => window.api.shell.openExternal('https://github.com/grant-ge/TitoraCode/releases'))}>{t('policy.packages')}</button>
-      </>}
+      {page === 'mac' && visible && <MacNetworkService />}
     </fieldset>
-    <div className="policy-footer">
+    {(page !== 'mac' || changed || error) && <div className="policy-footer">
       <p role="status" className={error ? 'node-error' : ''}>{error || (confirmation ?
         t(confirmation === 'share' ? 'policy.shareWarn' : confirmation === 'apply' ? 'policy.applyWarn'
           : confirmation === 'rotate' ? 'policy.rotateWarn' : 'policy.secretWarn') : message || (changed ? t('policy.pending') : t('policy.all')))}</p>
@@ -162,6 +153,6 @@ export function ProxySettings({ dirty, visible }: { dirty: (changed: boolean) =>
         <button className="settings-action primary" disabled={busy || !changed}
           onClick={() => environment.enabled ? confirm('apply') : void run(() => apply())}>{t('policy.apply')}</button>
       </>}
-    </div>
+    </div>}
   </div>
 }

@@ -284,7 +284,7 @@ fn cancelled_job_does_not_cancel_a_successor() {
 async fn udp_association_returns_core_port_and_retires_with_route() {
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
-        net::{TcpListener, TcpStream, UdpSocket},
+        net::{TcpStream, UdpSocket},
         process::Command,
         time::{sleep, timeout},
     };
@@ -298,12 +298,12 @@ async fn udp_association_returns_core_port_and_retires_with_route() {
     gateway.bind().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let local = "127.0.0.1";
-    let port = TcpListener::bind((local, 0))
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let sockets = core::mixed_sockets().unwrap();
+    let port = sockets.0.local_addr().unwrap().port();
+    assert_eq!(
+        sockets.0.local_addr().unwrap(),
+        sockets.1.local_addr().unwrap()
+    );
     let mut cfg = json!({"mixed-port":port,"bind-address":local,"allow-lan":false,"log-level":"silent",
         "authentication":[format!("titora:{}",gateway.password())],
         "proxies":[{"name":EXIT,"type":"http","server":local,"port":port}]});
@@ -315,6 +315,7 @@ async fn udp_association_returns_core_port_and_retires_with_route() {
     .unwrap();
     let path = dir.path().join("config.json");
     fs::write(&path, cfg.to_string()).unwrap();
+    drop(sockets);
     let mut child = Command::new(binary)
         .arg("-d")
         .arg(dir.path())
@@ -349,9 +350,20 @@ async fn udp_association_returns_core_port_and_retires_with_route() {
         let mut packet = vec![0, 0, 0, 1, 127, 0, 0, 1];
         packet.extend_from_slice(&target.local_addr().unwrap().port().to_be_bytes());
         packet.push(42);
-        client.send_to(&packet, (local, port)).await.unwrap();
         let mut buf = [0; 32];
-        let (size, peer) = target.recv_from(&mut buf).await.unwrap();
+        // TCP readiness does not imply the UDP socket has bound yet.
+        let (size, peer) = timeout(Duration::from_secs(2), async {
+            loop {
+                client.send_to(&packet, (local, port)).await.unwrap();
+                if let Ok(reply) =
+                    timeout(Duration::from_millis(200), target.recv_from(&mut buf)).await
+                {
+                    break reply.unwrap();
+                }
+            }
+        })
+        .await
+        .expect("UDP relay did not deliver to the loopback target");
         assert_eq!(&buf[..size], &[42]);
         target.send_to(&[43], peer).await.unwrap();
         let size = client.recv(&mut buf).await.unwrap();

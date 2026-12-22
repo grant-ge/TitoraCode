@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { onEvent } from './events'
-import type { NetworkAccess, NetworkPolicy, NetworkEnvironment, NetworkProfile, NodeChoice, NodeCatalog, NodeGroup, NodeDelay, ProfileKey, ProfileList } from '../../shared/network'
+import type { ServiceAction, ServiceStatus, NetworkAccess, NetworkPolicy, NetworkEnvironment, NetworkProfile, NodeChoice, NodeCatalog, NodeGroup, NodeDelay, ProfileKey, ProfileList } from '../../shared/network'
 import { getT, type TranslationKey } from '../i18n'
 
 const errors: Record<string, TranslationKey> = {
@@ -12,7 +12,7 @@ const errors: Record<string, TranslationKey> = {
   browser_unavailable: 'browser.unavailable',
   network_busy: 'nodes.busy', refresh_subscription: 'nodes.invalid', missing_node: 'nodes.missing',
   tunnel_unavailable: 'nodes.deviceMissing', tunnel_failed: 'nodes.deviceFailure', tunnel_cleanup: 'nodes.deviceCleanup',
-  tunnel_lost: 'nodes.deviceLost', network_unavailable: 'nodes.deviceLost',
+  tunnel_conflict: 'nodes.deviceConflict', tunnel_lost: 'nodes.deviceLost', network_unavailable: 'nodes.deviceLost',
   invalid_port: 'policy.badPort', port_unavailable: 'policy.occupied', rule_limit: 'policy.limit', lan_invalid: 'policy.badLan',
   invalid_address: 'nodes.hint', cancelled: 'nodes.cancelled',
 }
@@ -42,6 +42,7 @@ function request<T>(command: string, args?: Record<string, unknown>) {
 }
 
 const network = {
+  service: (action: ServiceAction) => request<ServiceStatus>('network_service', { action }),
   access: () => request<NetworkAccess>('network_access'),
   policy: (policy: NetworkPolicy, revision: string, rotate = false) => request<void>('network_policy', { policy, revision, rotate }),
   share: (address: string | null, version: number) => request<void>('network_share', { address, version }),

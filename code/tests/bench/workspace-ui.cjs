@@ -42,6 +42,7 @@ async function workspace(browser, compact) {
 
     const hist = { id: '1', cwd, title: 'studio', size: 2400, createdAt: Date.now(), closedAt: Date.now() }
     window.calls = []
+    let service = 'unregistered'
     let seq = 1
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
     window.__TAURI_INTERNALS__ = {
@@ -52,6 +53,12 @@ async function workspace(browser, compact) {
       api: {},
       async invoke(cmd, args = {}) {
         window.calls.push(cmd)
+        if (cmd === 'network_service') {
+          if (args.action === 'register') service = 'pending'
+          if (args.action === 'settings') service = 'ready'
+          if (args.action === 'unregister') service = 'unregistered'
+          return service
+        }
         if (cmd === 'pty_attach') {
           const fn = args.output.onmessage
           fn?.(
@@ -94,7 +101,7 @@ async function workspace(browser, compact) {
             },
             network_access: {
               policy: { mode: 'rules', extras: false, fixed: false, port: 17897, rules: '' },
-              revision: 'fixture', addresses: [], service: false,
+              revision: 'fixture', addresses: [],
             },
             network_profiles: profiles,
             network_profile: {
@@ -200,6 +207,15 @@ async function check(browser, compact) {
       await expect(policy.locator('.policy-footer .primary')).toBeEnabled()
       await policy.locator('.policy-footer button').first().click()
       await expect(input).toBeDisabled()
+    }
+    if (index === 2) {
+      await id('service-register').click()
+      await expect(policy.locator('[data-service=pending]')).toBeVisible()
+      await id('service-settings').click()
+      await expect(policy.locator('[data-service=ready]')).toBeVisible()
+      await id('service-unregister').click()
+      await policy.locator('.policy-tools button').last().click()
+      await expect(policy.locator('[data-service=unregistered]')).toBeVisible()
     }
     if (process.env.TITORA_POLICY_SNAPSHOTS) await page.locator('.settings-panel').screenshot({
       path: resolve(process.env.TITORA_POLICY_SNAPSHOTS, (compact ? 'en' : 'zh') + index + '.png'),

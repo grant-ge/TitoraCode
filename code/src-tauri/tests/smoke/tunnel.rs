@@ -15,6 +15,10 @@ pub fn connect() -> Result<UnixStream> {
         {
             return;
         }
+        if frame == wire::HEALTH {
+            let _ = service.write_all(&[wire::READY, wire::STOPPED]).await;
+            return;
+        }
         let mut response = wire::READY;
         while service.write_u8(response).await.is_ok() {
             match service.read_u8().await {

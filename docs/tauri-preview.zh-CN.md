@@ -2,9 +2,9 @@
 
 ## macOS 正式版 1.4.19
 
-面向 Apple Silicon Mac 的正式版使用 `com.titora.code`，拖入「应用程序」即可安装。应用内含 Mihomo，支持应用代理，不安装系统服务。配套网络服务安装包由独立脚本构建，不随此次 DMG 分发。Electron 版和 Tauri 预览版的工作区和订阅不自动迁移。
+面向 Apple Silicon Mac 的正式版使用 `com.titora.code`，拖入「应用程序」即可安装。1.4.20 包含 Mihomo 和按需启动的[网络服务](reviews/smappservice.zh-CN.md)。拖入应用时不会注册服务或修改系统网络。Electron 版和 Tauri 预览版的工作区和订阅不自动迁移。
 
-- 在 `code/` 配置 `APPLE_SIGNING_IDENTITY` 后执行 `npm run tauri:release -- --prepare-stable`。打包脚本检查版本、应用标识、测试结果和资源，使用 Developer ID Application 签署内核、应用和 DMG。另行向 Apple 提交 DMG 公证，装订票据后执行 `npm run tauri:release -- --verify-stable "$image"`。发布以装订后的 SHA-256 为准。
+- 在 `code/` 配置 `APPLE_SIGNING_IDENTITY` 后执行 `npm run tauri:release -- --prepare-stable`。打包脚本检查版本、应用标识、测试结果和资源，使用 Developer ID Application 按顺序签署内核、网络服务、应用和 DMG。另行向 Apple 提交 DMG 公证，装订票据后执行 `npm run tauri:release -- --verify-stable "$image"`。发布以装订后的 SHA-256 为准。
 - 应用内更新从 GitHub 最近 20 条 Release 中筛选 `macos-v<版本号>` 正式标签，校验资产名 `TitoraCode-stable-<版本号>-arm64.dmg`、大小、摘要、Developer ID 签名和系统策略。列表超出范围的旧版本可从 GitHub 手动查找。预览版仍使用独立的 `tauri-preview` 通道。
 
 ## 本地预览版

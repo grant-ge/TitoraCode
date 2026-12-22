@@ -125,6 +125,7 @@ fn main() {
             network::access::network_share,
             network::access::network_copy,
             network::network_tunnel,
+            network::service::network_service,
             network::network_state,
             network::network_cancel,
             network::network_profile,

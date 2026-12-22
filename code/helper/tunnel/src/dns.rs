@@ -87,6 +87,10 @@ impl Dns {
 
     pub fn release(self) -> bool {
         drop(self);
+        Self::absent()
+    }
+
+    pub fn absent() -> bool {
         let Some(reader) = open() else {
             return false;
         };

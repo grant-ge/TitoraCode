@@ -1,6 +1,6 @@
 # TitoraCode 网络策略与代理范围
 
-本文对应 1.4.19。该版本的 GitHub Release 不包含网络服务安装包，首次安装 DMG 后无法启用系统代理或 TUN。配套系统服务尚未完成签名安装后的真机验收。默认关闭系统接管、固定端口和局域网共享。
+本文对应 1.4.20。应用内代理可独立使用。默认关闭系统接管、固定端口和局域网共享。整机网络为实验功能，真实接管与恢复仍需隔离机器验证，见[服务设计与验收记录](smappservice.zh-CN.md)。
 
 ## 从哪里操作
 
@@ -17,7 +17,7 @@
 | 接管 IP 路由 | 在「整台 Mac」选择 TUN 并确认 | 同时验证两条 IPv4 和两条 IPv6 路由是否指向同一 utun，接入 DNS。UDP 取决于节点及中转链路 |
 | 共享给其他设备 | 启用固定端口，连接后选择私有 IPv4，确认共享 | 只在所选以太网或 Wi-Fi 地址监听，限制同子网私有来源。使用 share 和独立密码，仅在可信网络开启 |
 
-系统代理和 TUN 互斥，均需要独立的系统服务。切换节点和恢复工作区不会自动申请系统接管。系统接管开启期间，未注入代理变量的工具仍可能经过系统网络。睡眠、核心进程退出、断开及退出应用均触发释放。全机接管中断后可能恢复系统默认联网，不提供全机断网保护。
+系统代理和 TUN 互斥，均需批准应用内的网络服务。切换节点和恢复工作区不会自动申请系统接管。系统接管开启期间，未注入代理变量的工具仍可能经过系统网络。睡眠、核心进程退出、断开及退出应用均触发释放。全机接管中断后可能恢复系统默认联网，不提供全机断网保护。
 
 ## P1、P2 和 P4　规则、范围与版本
 
@@ -45,9 +45,11 @@ proxy 203.0.113.0/24
 
 ## P5 到 P7　系统服务
 
-运行 `scripts/build-tauri-tunnel.sh --check` 可检查服务构建。正式构建需要 Developer ID Application、Developer ID Installer 及匹配的 Team ID。运行不带参数的脚本生成独立的 Network 和 Remove-Network 两个 PKG。脚本不发布或公证。分发前需分别公证、装订和验签。
+将正式签名的 TitoraCode.app 拖入 /Applications。在「设置 → 代理策略 → 整台 Mac」启用网络服务，按提示在系统设置中批准 TitoraCode 后台运行。返回后检查服务并连接节点，选择系统代理或全机 TUN，再确认开启。仅批准后台服务不会改变网络。缺少管理员权限或遇到冲突时，仍可使用应用内代理。
 
-将正式签名的 TitoraCode.app 放在 /Applications，退出工作台后用系统安装器运行 Network 包完成安装或升级。Remove-Network 包只卸载服务、配套引擎和 launchd 配置。系统服务包不再替换主应用。重新打开「整台 Mac」检测服务，检查应用身份、套接字、服务签名、配套内核和协议。缺少管理员权限、已启用其他代理或 VPN、不能确认路由和 DNS 时应保留工作区模式。
+![整台 Mac 服务入口](network-service.png)
+
+停止接管后可在同一处注销服务。升级前先停止接管并退出，再整体替换 App。重新打开时检查服务，若版本不一致可选择重新注册并按提示批准。卸载前先注销，最后移除 App。
 
 - [系统代理](../../code/helper/tunnel/src/system.rs)只在当前主网络服务的动态 State 中添加临时值，不写入持久的 Setup。已有代理、PAC、外部变更或系统没有同时采用两个回环端口均会阻止接管或终止租约。依据 [Apple configd 的合并逻辑](https://github.com/apple-oss-distributions/configd/blob/main/Plugins/IPMonitor/ip_plugin.c#L4900-L4956)，已有 Setup 字段可能覆盖临时值。普通用户进程只在该模式运行独立 HTTP 适配器。
 - [TUN 服务](../../code/helper/tunnel/src/engine.rs)仅使用固定配置，与普通用户内核之间通过认证 SOCKS5 接入。[UDP 关联](https://github.com/MetaCubeX/mihomo/blob/v1.19.35/adapter/outbound/socks5.go#L113-L145)在稳定 TCP 网关协商，数据报发往内核返回的回环 UDP 端口。切换路由会关闭上代控制连接。DNS 使用临时补充解析器，TUN 内置 DoH 上游为 223.5.5.5 和 1.1.1.1。

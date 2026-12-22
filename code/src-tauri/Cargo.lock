@@ -3720,7 +3720,7 @@ dependencies = [
 
 [[package]]
 name = "titora-desktop"
-version = "1.4.19"
+version = "1.4.20"
 dependencies = [
  "base64 0.23.1",
  "cc",
@@ -3755,6 +3755,7 @@ dependencies = [
 name = "titora-tunnel"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "core-foundation",
  "libc",
  "security-framework",

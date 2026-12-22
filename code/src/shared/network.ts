@@ -54,11 +54,14 @@ export interface NetworkPolicy {
   rules: string
 }
 
+export type ServiceAction = 'inspect' | 'check' | 'register' | 'settings' | 'unregister' | 'repair'
+export type ServiceStatus = 'unsupported' | 'missing' | 'conflict' | 'unregistered' | 'pending'
+  | 'enabled' | 'ready' | 'busy' | 'repair' | 'failed'
+
 export interface NetworkAccess {
   policy: NetworkPolicy
   revision: string
   addresses: string[]
-  service: boolean
 }
 
 export interface NetworkEnvironment {
@@ -69,7 +72,7 @@ export interface NetworkEnvironment {
     access?: { port: number | null; lan: string | null }
     mode?: NetworkPolicy['mode']
     extras?: boolean
-    tunnel?: { system?: boolean; phase: 'off' | 'on' | 'starting' | 'stopping' | 'error'; error: string }
+    tunnel?: { cleanupPending?: boolean; system?: boolean; phase: 'off' | 'on' | 'starting' | 'stopping' | 'error'; error: string }
   }
   hasProfile?: boolean
   profiles?: ProfileList | null

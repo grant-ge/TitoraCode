@@ -219,14 +219,11 @@ impl Access {
 #[tauri::command]
 pub async fn network_access(host: Host<'_>) -> Result<Value, String> {
     let book = host.library().await?;
-    let service = super::tunnel::health(&host).await;
     let ips = interfaces()
         .into_iter()
         .map(|nic| nic.ip)
         .collect::<Vec<_>>();
-    Ok(
-        json!({"policy":book.settings.policy,"revision":book.settings.revision,"addresses":ips,"service":service}),
-    )
+    Ok(json!({"policy":book.settings.policy,"revision":book.settings.revision,"addresses":ips}))
 }
 
 #[tauri::command]

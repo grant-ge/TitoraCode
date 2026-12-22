@@ -95,6 +95,10 @@ diff -qr dist/tauri-assets/mihomo "$app/Contents/Resources/mihomo"
 if [[ "$mode" == --prepare-* ]]; then
   codesign --force --timestamp --options runtime --sign "$APPLE_SIGNING_IDENTITY" --identifier "$bundle_id.mihomo" "$engine"
   codesign --verify --strict -R="$(requirement "$bundle_id.mihomo")" "$engine"
+  if [ "$channel" = stable ]; then
+    bash tests/bench/service-xpc.sh
+    bash ../scripts/build-tauri-tunnel.sh --embed "$app"
+  fi
   codesign --force --timestamp --options runtime --sign "$APPLE_SIGNING_IDENTITY" --identifier "$bundle_id" "$app"
   codesign --verify --strict -R="$(requirement "$bundle_id")" "$app"
 fi

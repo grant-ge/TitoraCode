@@ -1,3 +1,4 @@
+use super::{system, Refusal};
 use serde_json::{json, Value};
 use std::{
     fs::OpenOptions,
@@ -8,7 +9,46 @@ use std::{
     thread::sleep,
     time::{Duration, Instant},
 };
-use titora_tunnel::{trust, ENGINE, USER_CORE};
+use titora_tunnel::{trust, USER_CORE};
+
+// Never execute a user-owned path as root. Validate exactly the bytes copied
+// into the private runtime directory, including the release's timestamped signature.
+fn copy_pinned(source: &Path, target: &Path, expected: &str) -> Option<()> {
+    use ring::digest::{Context, SHA256};
+    const LIMIT: u64 = 128 * 1024 * 1024;
+    let mut input = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(source)
+        .ok()?;
+    let meta = input.metadata().ok()?;
+    if !meta.is_file() || !(1..=LIMIT).contains(&meta.len()) {
+        return None;
+    }
+    let mut output = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o500)
+        .open(target)
+        .ok()?;
+    let mut digest = Context::new(&SHA256);
+    let mut buf = [0u8; 65536];
+    let mut remaining = meta.len();
+    while remaining > 0 {
+        let len = remaining.min(buf.len() as u64) as usize;
+        input.read_exact(&mut buf[..len]).ok()?;
+        output.write_all(&buf[..len]).ok()?;
+        digest.update(&buf[..len]);
+        remaining -= len as u64;
+    }
+    let hash = digest
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    (hash == expected).then_some(())
+}
 
 fn config(port: u16, password: &str) -> Value {
     // Only the user core parses subscriptions and exposes a controller. Its
@@ -39,7 +79,22 @@ fn interface(output: &str) -> Option<&str> {
 }
 
 // Query the kernel only. The two addresses exercise both halves of IPv4.
-fn route(ip: &str) -> Option<String> {
+#[derive(Debug, PartialEq)]
+enum Lookup {
+    Interface(String),
+    Missing,
+}
+
+fn parsed_route(stdout: &str, stderr: &str) -> Option<Lookup> {
+    if stderr.trim().is_empty() {
+        return interface(stdout).map(|v| Lookup::Interface(v.to_owned()));
+    }
+    // On macOS an absent IPv6 route may return exit status zero.
+    (stdout.trim().is_empty() && stderr.trim() == "route: writing to routing socket: not in table")
+        .then_some(Lookup::Missing)
+}
+
+fn route(ip: &str) -> Option<Lookup> {
     let mut task = Command::new("/sbin/route")
         .env_clear()
         .args([
@@ -50,10 +105,10 @@ fn route(ip: &str) -> Option<String> {
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .ok()?;
-    let until = Instant::now() + Duration::from_millis(700);
+    let until = Instant::now() + Duration::from_millis(400);
     loop {
         match task.try_wait() {
             Ok(Some(status)) if status.success() => break,
@@ -72,7 +127,13 @@ fn route(ip: &str) -> Option<String> {
         .take(4096)
         .read_to_string(&mut text)
         .ok()?;
-    interface(&text).map(str::to_owned)
+    let mut error = String::new();
+    task.stderr
+        .take()?
+        .take(4096)
+        .read_to_string(&mut error)
+        .ok()?;
+    parsed_route(&text, &error)
 }
 
 const CHECKS: [&str; 4] = [
@@ -82,7 +143,30 @@ const CHECKS: [&str; 4] = [
     "2001:4860:4860::8888",
 ];
 fn paths() -> Option<Vec<String>> {
-    CHECKS.iter().map(|ip| route(ip)).collect()
+    CHECKS
+        .iter()
+        .map(|ip| match route(ip)? {
+            Lookup::Interface(name) => Some(name),
+            Lookup::Missing => None,
+        })
+        .collect()
+}
+
+fn safe_path(index: usize, path: Option<Lookup>) -> bool {
+    match path {
+        Some(Lookup::Interface(name)) => !["utun", "tun", "tap", "ppp", "ipsec", "gif"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix)),
+        Some(Lookup::Missing) => index >= 2,
+        None => false,
+    }
+}
+
+pub(super) fn available() -> bool {
+    CHECKS
+        .iter()
+        .enumerate()
+        .all(|(i, ip)| safe_path(i, route(ip)))
 }
 
 fn tunnel(paths: &[String]) -> Option<&str> {
@@ -99,20 +183,19 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn start(port: u16, password: &str) -> Option<Self> {
-        trust::engine(Path::new(ENGINE))?;
-        if CHECKS
-            .iter()
-            .enumerate()
-            .any(|(i, ip)| route(ip).map_or(i < 2, |s| s.starts_with("utun")))
-        {
-            return None;
-        }
+    fn prepare(port: u16, password: &str) -> Option<tempfile::TempDir> {
         let dir = tempfile::Builder::new()
             .prefix("titora-tun-")
             .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .tempdir_in("/private/var/run")
             .ok()?;
+        let engine_path = dir.path().join("mihomo");
+        copy_pinned(
+            Path::new(USER_CORE),
+            &engine_path,
+            option_env!("TT_SIGNED_ENGINE_SHA256")?,
+        )?;
+        trust::engine(&engine_path)?;
         let path = dir.path().join("config.json");
         let mut file = OpenOptions::new()
             .create_new(true)
@@ -123,9 +206,20 @@ impl Engine {
         file.write_all(config(port, password).to_string().as_bytes())
             .ok()?;
         drop(file);
+        Some(dir)
+    }
+
+    pub fn start(port: u16, password: &str, current: impl Fn() -> bool) -> Result<Self, Refusal> {
+        let dir = Self::prepare(port, password).ok_or(Refusal::Failed)?;
+        let engine_path = dir.path().join("mihomo");
+        let path = dir.path().join("config.json");
+        // Re-check after the potentially slow copy, immediately before spawning.
+        if !available() || !system::available() || !current() {
+            return Err(Refusal::Conflict);
+        }
         // Keep launchd's process group. A killed service cannot leave a
         // privileged tunnel child in a separate process group.
-        let child = Command::new(ENGINE)
+        let child = Command::new(&engine_path)
             .env_clear()
             .env("HOME", dir.path())
             .current_dir(dir.path())
@@ -137,24 +231,32 @@ impl Engine {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .ok()?;
+            .map_err(|_| Refusal::Failed)?;
         let mut engine = Self {
             child,
             _dir: dir,
             device: String::new(),
         };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline && engine.running() {
-            if let Some(routes) = paths() {
-                if let Some(device) = tunnel(&routes) {
-                    engine.device = device.to_owned();
-                    std::fs::remove_file(path).ok()?;
-                    return Some(engine);
+        if std::fs::remove_file(&engine_path).is_ok() {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline && engine.running() && current() {
+                if let Some(routes) = paths() {
+                    if let Some(device) = tunnel(&routes) {
+                        engine.device = device.to_owned();
+                        if std::fs::remove_file(&path).is_ok() && current() {
+                            return Ok(engine);
+                        }
+                        break;
+                    }
                 }
+                sleep(Duration::from_millis(120));
             }
-            sleep(Duration::from_millis(120));
         }
-        None
+        Err(if engine.stop() {
+            Refusal::Failed
+        } else {
+            Refusal::Cleanup
+        })
     }
 
     pub fn running(&mut self) -> bool {
@@ -187,11 +289,17 @@ impl Engine {
         false
     }
     pub fn stop(mut self) -> bool {
-        self.terminate()
-            && CHECKS
-                .iter()
-                .enumerate()
-                .all(|(i, ip)| route(ip).map_or(i >= 2, |s| s != self.device))
+        if !self.terminate() {
+            return false;
+        }
+        if self.device.is_empty() {
+            return available();
+        }
+        CHECKS.iter().enumerate().all(|(i, ip)| match route(ip) {
+            Some(Lookup::Interface(name)) => name != self.device,
+            Some(Lookup::Missing) => i >= 2,
+            None => false,
+        })
     }
 }
 impl Drop for Engine {
@@ -202,7 +310,36 @@ impl Drop for Engine {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pin_rejects_substitution_links_and_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input");
+        let link = dir.path().join("link");
+        let target = dir.path().join("verified");
+        std::fs::write(&path, b"abc").unwrap();
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(copy_pinned(&link, &target, hash).is_none());
+        assert!(copy_pinned(&path, &target, hash).is_some());
+        assert!(copy_pinned(&path, &target, hash).is_none());
+        std::fs::write(&path, b"xyz").unwrap();
+        assert!(copy_pinned(&path, &dir.path().join("mismatch"), hash).is_none());
+    }
+
     use super::*;
+    #[test]
+    fn route_errors_are_not_proof_of_an_absent_ipv6_route() {
+        let missing = || parsed_route("", "route: writing to routing socket: not in table\n");
+        assert!(safe_path(2, missing()));
+        assert!(!safe_path(0, missing()));
+        assert!(!safe_path(3, parsed_route("", "operation denied")));
+        assert!(!safe_path(2, parsed_route("", "")));
+        assert!(safe_path(0, parsed_route("interface: en0", "")));
+        for name in ["utun2", "ppp0", "ipsec0", "tun1", "tap0"] {
+            assert!(!safe_path(0, Some(Lookup::Interface(name.into()))));
+        }
+    }
+
     #[test]
     fn refuses_partial_routes_and_unknown_interfaces() {
         assert_eq!(interface("  interface: utun13\n flags: 0"), Some("utun13"));
