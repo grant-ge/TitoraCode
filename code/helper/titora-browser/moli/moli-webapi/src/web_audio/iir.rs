@@ -1,0 +1,290 @@
+//! Immutable IIR coefficients shared by frequency response and offline rendering.
+
+use super::*;
+use webidl::WebIdlDictionary;
+
+const FEEDFORWARD: &str = "__moliIirFeedforward";
+const FEEDBACK: &str = "__moliIirFeedback";
+
+#[derive(WebApiFunctionTemplate)]
+#[webapi(interface = web_api_interfaces::IIRFilterNode, enumerable)]
+struct PrototypeDeclaration {
+    #[webapi(method, length = 3, callback = get_frequency_response)]
+    get_frequency_response: (),
+}
+
+pub fn install<'s>(
+    scope: &mut v8::PinScope<'s, '_, ()>,
+    template: v8::Local<'s, v8::FunctionTemplate>,
+) {
+    PrototypeDeclaration::initialize_prototype_template(scope, template.prototype_template(scope));
+}
+
+#[derive(webidl::WebIdlDictionary)]
+#[webidl(prefix = "IIRFilterOptions")]
+struct Coefficients {
+    // WebIDL visits members lexically, after the inherited AudioNodeOptions.
+    #[webidl(required, converter = "raw")]
+    feedback: webidl::Sequence<webidl::Double>,
+    #[webidl(required, converter = "raw")]
+    feedforward: webidl::Sequence<webidl::Double>,
+}
+
+fn parse_options<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    value: v8::Local<'s, v8::Value>,
+) -> Result<(node::AudioNodeOptions, Coefficients), webidl::WebIdlError> {
+    let object = webidl::dictionary_value(value, webidl::Context::argument("IIRFilterNode", 2))?
+        .ok_or_else(|| {
+            webidl::WebIdlError::missing_required(webidl::Context::member(
+                "IIRFilterOptions",
+                "feedback",
+            ))
+        })?;
+    let options = node::AudioNodeOptions::parse_dictionary(scope, object)?;
+    let coefficients = Coefficients::parse_dictionary(scope, object)?;
+    Ok((options, coefficients))
+}
+
+fn valid_coefficients<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    feedforward: &[f64],
+    feedback: &[f64],
+) -> bool {
+    let lengths = 1..=dsp::MAX_IIR_COEFFICIENTS;
+    if !lengths.contains(&feedback.len()) || !lengths.contains(&feedforward.len()) {
+        throw_dom_exception(
+            scope,
+            "NotSupportedError",
+            9,
+            "IIR coefficient sequences need 1 to 20 entries.",
+        );
+        return false;
+    }
+    if feedback[0] == 0.0 || feedforward.iter().all(|value| *value == 0.0) {
+        throw_dom_exception(
+            scope,
+            "InvalidStateError",
+            11,
+            "The first feedback and at least one feedforward coefficient must be nonzero.",
+        );
+        return false;
+    }
+    // Stability is not a creation constraint. In particular, poles on or
+    // outside the unit circle remain valid coefficients for this interface.
+    true
+}
+
+fn store_coefficients<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    node: v8::Local<'s, v8::Object>,
+    slot: &'static str,
+    coefficients: &[f64],
+) {
+    let bytes = coefficients
+        .iter()
+        .flat_map(|value| value.to_ne_bytes())
+        .collect::<Vec<_>>();
+    let store = v8::ArrayBuffer::new_backing_store_from_vec(bytes).make_shared();
+    let buffer = v8::ArrayBuffer::with_backing_store(scope, &store);
+    set_private_value(scope, node, slot, buffer.into());
+}
+
+fn coefficients<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    node: v8::Local<'s, v8::Object>,
+    slot: &'static str,
+) -> Vec<f64> {
+    let buffer = get_private_value(scope, node, slot)
+        .and_then(|value| v8::Local::<v8::ArrayBuffer>::try_from(value).ok())
+        .expect("IIRFilterNode should have native coefficients");
+    buffer
+        .get_backing_store()
+        .as_chunks::<{ size_of::<f64>() }>()
+        .0
+        .iter()
+        .map(|bytes| {
+            let bytes = std::array::from_fn(|index| bytes[index].get());
+            f64::from_ne_bytes(bytes)
+        })
+        .collect()
+}
+
+fn initialize<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    node: v8::Local<'s, v8::Object>,
+    context: v8::Local<'s, v8::Object>,
+    options: node::AudioNodeOptions,
+    feedforward: &[f64],
+    feedback: &[f64],
+) -> bool {
+    graph::initialize_node(scope, node, context);
+    if !node::apply_options(scope, node, options) {
+        return false;
+    }
+    store_coefficients(scope, node, FEEDFORWARD, feedforward);
+    store_coefficients(scope, node, FEEDBACK, feedback);
+    true
+}
+
+pub(super) fn render_filter<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    node: v8::Local<'s, v8::Object>,
+) -> dsp::IirFilter {
+    let feedforward = coefficients(scope, node, FEEDFORWARD);
+    let feedback = coefficients(scope, node, FEEDBACK);
+    dsp::IirFilter::new(&feedforward, &feedback)
+}
+
+pub fn constructor<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s>,
+) {
+    if !args.is_construct_call() {
+        throw_type_error(scope, "IIRFilterNode requires new.");
+        return;
+    }
+    // Required arity precedes any conversion, including dictionary getters.
+    if args.length() < 2 {
+        throw_type_error(scope, "IIRFilterNode requires a context and options.");
+        return;
+    }
+    let Some(context) = v8::Local::<v8::Object>::try_from(args.get(0))
+        .ok()
+        .filter(|context| web_api_interfaces::BaseAudioContext::is_instance(scope, *context))
+    else {
+        throw_type_error(scope, "IIRFilterNode requires a BaseAudioContext.");
+        return;
+    };
+    let (options, coefficients) = match parse_options(scope, args.get(1)) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            webidl::throw_error(scope, &error);
+            return;
+        }
+    };
+    let feedforward: Vec<_> = coefficients
+        .feedforward
+        .0
+        .into_iter()
+        .map(|value| value.0)
+        .collect();
+    let feedback: Vec<_> = coefficients
+        .feedback
+        .0
+        .into_iter()
+        .map(|value| value.0)
+        .collect();
+    if !valid_coefficients(scope, &feedforward, &feedback) {
+        return;
+    }
+    web_api_interfaces::initialize(scope, args.this(), "IIRFilterNode")
+        .expect("IIRFilterNode brand should initialize");
+    if initialize(
+        scope,
+        args.this(),
+        context,
+        options,
+        &feedforward,
+        &feedback,
+    ) {
+        rv.set(args.this().into());
+    }
+}
+
+#[derive(webidl::WebIdlArgs)]
+#[webidl(prefix = "BaseAudioContext.createIIRFilter")]
+struct CreateArgs {
+    #[webidl(required, converter = "raw")]
+    feedforward: webidl::Sequence<webidl::Double>,
+    #[webidl(required, converter = "raw")]
+    feedback: webidl::Sequence<webidl::Double>,
+}
+
+pub fn create<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s>,
+) {
+    let Some(parsed) = webidl::parse_args::<CreateArgs>(scope, &args) else {
+        return;
+    };
+    let feedforward: Vec<_> = parsed
+        .feedforward
+        .0
+        .into_iter()
+        .map(|value| value.0)
+        .collect();
+    let feedback: Vec<_> = parsed.feedback.0.into_iter().map(|value| value.0).collect();
+    // Throw validation errors in the binding realm, then create the result in
+    // the context's relevant realm without consulting public constructors.
+    if !valid_coefficients(scope, &feedforward, &feedback) {
+        return;
+    }
+    let realm = args
+        .this()
+        .get_creation_context(scope)
+        .expect("Audio context should have a creation realm");
+    let scope = &mut v8::ContextScope::new(scope, realm);
+    let Ok(node) = web_api_interfaces::IIRFilterNode::DESCRIPTOR.new_instance(scope) else {
+        return;
+    };
+    if initialize(
+        scope,
+        node,
+        args.this(),
+        node::AudioNodeOptions::default(),
+        &feedforward,
+        &feedback,
+    ) {
+        rv.set(node.into());
+    }
+}
+
+fn float32_array<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: &v8::FunctionCallbackArguments<'s>,
+    index: i32,
+) -> Result<v8::Local<'s, v8::Float32Array>, webidl::WebIdlError> {
+    buffer::float32_array_value(
+        scope,
+        args.get(index),
+        webidl::Context::argument("IIRFilterNode.getFrequencyResponse", index as usize + 1),
+    )
+}
+
+#[derive(webidl::WebIdlArgs)]
+#[webidl(prefix = "IIRFilterNode.getFrequencyResponse")]
+struct ResponseArgs<'s> {
+    #[webidl(required, with = float32_array)]
+    frequencies: v8::Local<'s, v8::Float32Array>,
+    #[webidl(required, with = float32_array)]
+    magnitudes: v8::Local<'s, v8::Float32Array>,
+    #[webidl(required, with = float32_array)]
+    phases: v8::Local<'s, v8::Float32Array>,
+}
+
+fn get_frequency_response<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    _rv: v8::ReturnValue<'s>,
+) {
+    let Some(parsed) = webidl::parse_args::<ResponseArgs>(scope, &args) else {
+        return;
+    };
+    let Some(arrays) = filter_response::ResponseArrays::nonempty(
+        scope,
+        parsed.frequencies,
+        parsed.magnitudes,
+        parsed.phases,
+    ) else {
+        return;
+    };
+    let context =
+        graph::node_context(scope, args.this()).expect("IIRFilterNode should have a context");
+    let rate = audio_context_sample_rate(scope, context);
+    let feedforward = coefficients(scope, args.this(), FEEDFORWARD);
+    let feedback = coefficients(scope, args.this(), FEEDBACK);
+    arrays.write(|frequency| dsp::iir_frequency_response(&feedforward, &feedback, frequency, rate));
+}

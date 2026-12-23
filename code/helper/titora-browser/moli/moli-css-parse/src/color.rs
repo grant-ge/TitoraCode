@@ -1,0 +1,280 @@
+//! CSS color parsing helpers shared by HTML and CSS observable surfaces.
+
+use crate::device::with_initial_css_context;
+use cssparser::Parser;
+use style::{
+    color::{AbsoluteColor, ColorSpace},
+    context::QuirksMode,
+    custom_properties::AttrTaint,
+    parser::{Parse, ParserContext},
+    stylesheets::{CssRuleType, Origin, UrlExtraData},
+    values::{
+        computed::Color as ComputedColor,
+        specified::color::{Color, ColorScheme, ColorSchemeFlags, SystemColor},
+    },
+};
+use style_traits::ParsingMode;
+
+/// Parse a CSS color and serialize its opaque sRGB channels as lowercase
+/// `#rrggbb`.
+///
+/// This matches the HTML-compatible value mode of `<input type=color>`:
+/// alpha is discarded, out-of-gamut channels are clipped during sRGB
+/// serialization, `currentcolor` resolves to black, and system colors use the
+/// headless Servo light palette.
+pub fn parse_css_color_to_opaque_srgb_hex(value: &str) -> Option<String> {
+    let [red, green, blue, _alpha] = parse_css_color_to_srgb_bytes(value)?;
+    Some(format!("#{red:02x}{green:02x}{blue:02x}"))
+}
+
+/// Parse a CSS color and return clipped, unpremultiplied sRGB bytes.
+///
+/// This is the shared lower-level form used by protocol surfaces that must
+/// preserve alpha instead of applying HTML `<input type=color>`'s opaque
+/// serialization.
+pub fn parse_css_color_to_srgb_bytes(value: &str) -> Option<[u8; 4]> {
+    let color = parse_specified_color(value)?;
+    let computed = color
+        .to_computed_color(None)
+        .or_else(|_| compute_color_with_initial_values(&color))
+        .ok()?;
+    Some(absolute_srgb_bytes(
+        computed.resolve_to_absolute(&AbsoluteColor::BLACK),
+    ))
+}
+
+fn compute_color_with_initial_values(color: &Color) -> Result<ComputedColor, ()> {
+    with_initial_css_context(|context| color.to_computed_color(Some(context)))
+}
+
+/// Parse a context-independent CSS color and retain its color space and alpha.
+/// Colors requiring an owner foreground or theme cannot be computed here.
+pub fn parse_absolute_css_color(value: &str) -> Option<AbsoluteColor> {
+    let color = parse_specified_color(value)?.to_computed_color(None).ok()?;
+    color.as_absolute().copied()
+}
+
+/// Check whether the entire value is a CSS system-color keyword.
+pub fn is_css_system_color_keyword(value: &str) -> bool {
+    parse_system_color(value).is_some()
+}
+
+/// Resolve a CSS system-color keyword through the headless Servo light
+/// palette.
+pub fn css_system_color_srgb(value: &str) -> Option<(u8, u8, u8)> {
+    let color = Color::System(parse_system_color(value)?);
+    let computed = compute_color_with_initial_values(&color).ok()?;
+    let [red, green, blue, _alpha] = absolute_srgb_bytes(*computed.as_absolute()?);
+    Some((red, green, blue))
+}
+
+fn parse_system_color(value: &str) -> Option<SystemColor> {
+    Parser::new(value).parse_entirely(SystemColor::parse).ok()
+}
+
+/// Parse the CSS `color-scheme` grammar and return its known-scheme flags.
+///
+/// A successful value with no flags is the valid `normal` keyword. Custom
+/// schemes are preserved by Stylo's validation but do not set a known flag.
+pub fn parse_css_color_scheme_flags(value: &str) -> Option<ColorSchemeFlags> {
+    let url_data = UrlExtraData::from(url::Url::parse("about:blank").ok()?);
+    let context = ParserContext::new(
+        Origin::Author,
+        &url_data,
+        Some(CssRuleType::Style),
+        ParsingMode::DEFAULT,
+        QuirksMode::NoQuirks,
+        Default::default(),
+        None,
+        None,
+        AttrTaint::default(),
+    );
+    let input = value;
+    Parser::new(input)
+        .parse_entirely(|input| ColorScheme::parse(&context, input))
+        .ok()
+        .map(|scheme| scheme.bits)
+}
+
+/// Check a complete CSS color without requiring an element to resolve currentColor.
+pub fn is_valid_css_color(value: &str) -> bool {
+    parse_specified_color(value).is_some()
+}
+
+fn parse_specified_color(value: &str) -> Option<Color> {
+    let url_data = UrlExtraData::from(url::Url::parse("about:blank").ok()?);
+    let context = ParserContext::new(
+        Origin::Author,
+        &url_data,
+        Some(CssRuleType::Style),
+        ParsingMode::DEFAULT,
+        QuirksMode::NoQuirks,
+        Default::default(),
+        None,
+        None,
+        AttrTaint::default(),
+    );
+    let input = value;
+    Parser::new(input)
+        .parse_entirely(|input| Color::parse(&context, input))
+        .ok()
+}
+
+fn absolute_srgb_bytes(color: AbsoluteColor) -> [u8; 4] {
+    color
+        .to_color_space(ColorSpace::Srgb)
+        .raw_components()
+        .map(|component| (component * 255.0).round() as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use style_traits::ToCss;
+
+    #[test]
+    fn absolute_colors_preserve_space_and_alpha_without_an_owner() {
+        let p3 = parse_absolute_css_color("color(display-p3 1 0 0 / 0.1234567)").unwrap();
+        assert_eq!(p3.color_space, ColorSpace::DisplayP3);
+        assert_eq!(*p3.raw_components(), [1.0, 0.0, 0.0, 0.1234567]);
+        let mix = parse_absolute_css_color("color-mix(in srgb, red 50%, blue 50%)").unwrap();
+        assert_eq!(absolute_srgb_bytes(mix), [128, 0, 128, 255]);
+        for value in [
+            "currentcolor",
+            "\\63 urrentcolor",
+            "color-mix(in srgb, currentcolor 50%, red 50%)",
+            "CanvasText",
+            "light-dark(red, blue)",
+            "oklch(invalid)",
+            "rgb(1, 2, 3, 1, 0)",
+            "rgb(50%, 0, 0)",
+            "#💚",
+        ] {
+            assert_eq!(parse_absolute_css_color(value), None, "{value}");
+        }
+    }
+
+    #[test]
+    fn color_mix_preserves_zero_weights_and_serializes_omitted_percentages() {
+        // CSS Color 5 no longer rejects a zero-sum mix. The frozen WPT
+        // snapshot predates this rule and the percentage serialization update.
+        for value in [
+            "color-mix(in srgb, red 0%, blue 0%)",
+            "color-mix(in srgb, red 0%)",
+            "color-mix(in srgb, red 0%, green 0%, blue 0%)",
+        ] {
+            assert!(parse_specified_color(value).is_some(), "{value}");
+            assert_eq!(parse_css_color_to_srgb_bytes(value).unwrap()[3], 0);
+        }
+        assert!(parse_specified_color("color-mix(in srgb, red -1%, blue)").is_none());
+        assert!(parse_specified_color("color-mix(in srgb, red 101%, blue)").is_none());
+        assert_eq!(
+            parse_specified_color("color-mix(contrast-color(blue) 100%, purple)")
+                .unwrap()
+                .to_css_string(),
+            "color-mix(contrast-color(blue) 100%, purple 0%)",
+        );
+    }
+
+    #[test]
+    fn css_colors_convert_to_opaque_srgb_hex() {
+        for (value, expected) in [
+            ("#fff", "#ffffff"),
+            ("crimson", "#dc143c"),
+            ("rgb(1,1,1,0.2)", "#010101"),
+            ("hsl(150deg 100 53.5)", "#12ff88"),
+            ("color(display-p3 .5 0 0)", "#8c0000"),
+            ("color(display-p3 1 0 0)", "#ff0000"),
+            ("transparent", "#000000"),
+            ("currentColor", "#000000"),
+            ("ActiveBorder", "#a9a9a9"),
+        ] {
+            assert_eq!(
+                parse_css_color_to_opaque_srgb_hex(value).as_deref(),
+                Some(expected),
+                "{value}"
+            );
+        }
+        assert_eq!(parse_css_color_to_opaque_srgb_hex("inherit"), None);
+        assert_eq!(parse_css_color_to_opaque_srgb_hex("not-a-color"), None);
+    }
+
+    #[test]
+    fn css_colors_preserve_alpha_in_srgb_bytes() {
+        assert_eq!(
+            parse_css_color_to_srgb_bytes("#11223380"),
+            Some([0x11, 0x22, 0x33, 0x80])
+        );
+        assert_eq!(
+            parse_css_color_to_srgb_bytes("rgba(255, 0, 0, 0.25)"),
+            Some([255, 0, 0, 64])
+        );
+        assert_eq!(parse_css_color_to_srgb_bytes("not-a-color"), None);
+    }
+
+    #[test]
+    fn system_color_keyword_parsing_matches_palette_lookup() {
+        for (value, expected) in [
+            ("MenuText", (0, 0, 0)),
+            (r"active\42 order", (169, 169, 169)),
+        ] {
+            assert!(is_css_system_color_keyword(value), "{value}");
+            assert_eq!(css_system_color_srgb(value), Some(expected), "{value}");
+        }
+        for value in [
+            "red",
+            "currentcolor",
+            "light-dark(CanvasText, red)",
+            "CanvasText red",
+        ] {
+            assert!(!is_css_system_color_keyword(value), "{value}");
+            assert_eq!(css_system_color_srgb(value), None, "{value}");
+        }
+    }
+
+    #[test]
+    fn css_color_functions_resolve_against_initial_values() {
+        for (value, expected) in [
+            ("rgb(from AccentColor r g b / .5)", [0, 102, 204, 128]),
+            ("color-mix(in srgb, AccentColor, red)", [128, 51, 102, 255]),
+            ("light-dark(AccentColor, white)", [0, 102, 204, 255]),
+            (
+                "rgb(from AccentColor calc(r + 16) calc(g - 2) b / calc(.25 + .25))",
+                [16, 100, 204, 128],
+            ),
+            (
+                "color-mix(in srgb, AccentColor, currentcolor)",
+                [0, 51, 102, 255],
+            ),
+        ] {
+            assert_eq!(
+                parse_css_color_to_srgb_bytes(value),
+                Some(expected),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn color_scheme_flags_use_stylo_grammar() {
+        assert_eq!(
+            parse_css_color_scheme_flags("normal"),
+            Some(ColorSchemeFlags::empty())
+        );
+        assert_eq!(
+            parse_css_color_scheme_flags("light dark"),
+            Some(ColorSchemeFlags::LIGHT | ColorSchemeFlags::DARK)
+        );
+        assert_eq!(
+            parse_css_color_scheme_flags("BLUE light"),
+            Some(ColorSchemeFlags::LIGHT)
+        );
+        assert_eq!(
+            parse_css_color_scheme_flags("only light"),
+            Some(ColorSchemeFlags::ONLY | ColorSchemeFlags::LIGHT)
+        );
+        for invalid in ["", "light,dark", "light, dark", "only"] {
+            assert_eq!(parse_css_color_scheme_flags(invalid), None, "{invalid}");
+        }
+    }
+}

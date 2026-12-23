@@ -1,0 +1,33 @@
+[package]
+license.workspace = true
+name = "moli-dom"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+test-support = []
+
+[dependencies]
+cssparser = "0.38"
+hashbrown = { version = "0.17.1", default-features = false }
+html5ever = "0.40"
+indexmap = "2.14.2"
+moli-file-api = { path = "../moli-file-api" }
+moli-css-parse = { path = "../moli-css-parse" }
+moli-html-input-type = { path = "../moli-html-input-type" }
+moli-html2md = { path = "../moli-html2md" }
+moli-html-input-temporal = { path = "../moli-html-input-temporal" }
+moli-svg = { path = "../moli-svg" }
+parking_lot = "0.13.0"
+percent-encoding = "2.3"
+selectors = "0.41"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+servo_arc = "0.5"
+thin-vec = "0.2.14"
+strum = { version = "0.28.0", features = ["derive"] }
+stylo = "0.22"
+url = "2.5.7"
+
+[lints]
+workspace = true

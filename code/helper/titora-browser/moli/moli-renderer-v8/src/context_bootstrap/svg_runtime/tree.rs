@@ -1,0 +1,40 @@
+use crate::{
+    native_bridge::{
+        node_runtime_and_handle_from_object_or_detached, set_wrapped_handle_or_null_for_receiver,
+    },
+    webidl,
+};
+use moli_webapi_declare::WebApiInstance;
+
+#[derive(webidl::WebIdlArgs)]
+#[webidl(prefix = "SVGSVGElement.getElementById")]
+struct GetElementByIdArgs {
+    #[webidl(required, converter = "dom_string")]
+    element_id: String,
+}
+
+pub(super) fn get_element_by_id<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    instance: WebApiInstance<'s>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    let Some(parsed) = webidl::parse_args::<GetElementByIdArgs>(scope, &args) else {
+        return;
+    };
+    let receiver = instance.target();
+    let Ok((runtime_ptr, handle)) =
+        node_runtime_and_handle_from_object_or_detached(scope, receiver)
+    else {
+        rv.set_null();
+        return;
+    };
+    let host = unsafe { &*runtime_ptr }.dom_host();
+    let result = if parsed.element_id.is_empty() {
+        None
+    } else {
+        host.child_handles(handle)
+            .find_map(|child| host.element_handle_by_id_in_subtree(child, &parsed.element_id))
+    };
+    set_wrapped_handle_or_null_for_receiver(scope, &mut rv, runtime_ptr, receiver, result);
+}

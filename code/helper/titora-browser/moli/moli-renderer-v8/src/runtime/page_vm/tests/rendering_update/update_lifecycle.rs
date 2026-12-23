@@ -1,0 +1,769 @@
+// Tests grouped by behavior. Shared fixtures live in the parent module.
+use super::*;
+
+#[tokio::test(flavor = "current_thread")]
+async fn main_document_autofocus_runs_as_a_rendering_update_after_domcontentloaded() {
+    run_page_vm_async_test(async move {
+        let loader =
+            crate::network::ResourceRequestClient::new(&FetchConfig::default()).expect("loader");
+        let document_url = Url::parse("https://example.com/post-parse-autofocus").unwrap();
+        let (mut page_vm, _resource_source, _owner_wake_rx) =
+            page_vm_with_bound_task_sources_and_owner_wake(&loader, document_url);
+
+        page_vm.vm_mut().eval(
+            r#"
+document.body.innerHTML = `<input id="defaultFocus" autofocus>`;
+globalThis.__autofocusOrder = [];
+document.addEventListener("DOMContentLoaded", () => {
+  __autofocusOrder.push("dcl");
+  Promise.resolve().then(() => __autofocusOrder.push("dcl-microtask"));
+});
+defaultFocus.addEventListener("focus", () => {
+  __autofocusOrder.push("focus");
+  Promise.resolve().then(() => __autofocusOrder.push("focus-microtask"));
+});
+"installed"
+"#,
+        )?;
+        let owner =
+            dispatch_main_document_domcontentloaded_for_rendering_test(&mut page_vm).await?;
+
+        assert_eq!(
+            page_vm.vm_mut().eval("__autofocusOrder.join('|')")?,
+            "dcl|dcl-microtask",
+            "DOMContentLoaded and its checkpoint must finish before autofocus"
+        );
+        assert_eq!(
+            page_vm
+                .vm_mut()
+                .eval("document.activeElement === defaultFocus")?,
+            "false",
+            "the lifecycle body must only publish autofocus rendering work"
+        );
+
+        let claimed = page_vm
+            .claim_exact_selected_page_task_for_test(PageSelectedTaskTestSelector::RenderingUpdate)
+            .expect("post-parse autofocus should publish one exact rendering task");
+        let (selected_owner, selected_kind) = claimed
+            .rendering_update_owner_and_kind()
+            .expect("rendering selector must preserve the exact task identity");
+        assert_eq!(page_vm.vm().current_main_document_task_owner(), Some(owner));
+        assert!(matches!(
+            selected_owner.target(),
+            crate::page_task_queue::RenderingUpdateTarget::Document { .. }
+        ));
+        assert_eq!(
+            selected_kind,
+            RendererPageRenderingUpdateTaskKind::FrameLifecycle
+        );
+        page_vm
+            .run_claimed_selected_page_task_for_test(claimed, &loader)
+            .await?;
+        assert_eq!(
+            page_vm.vm_mut().eval("__autofocusOrder.join('|')")?,
+            "dcl|dcl-microtask|focus|focus-microtask",
+            "the selected rendering task must own autofocus callback completion"
+        );
+        assert_eq!(
+            page_vm
+                .vm_mut()
+                .eval("document.activeElement === defaultFocus")?,
+            "true"
+        );
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .expect("post-parse autofocus rendering-update test should run");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn domcontentloaded_microtask_focus_is_resolved_when_autofocus_runs() {
+    run_page_vm_async_test(async move {
+        let loader =
+            crate::network::ResourceRequestClient::new(&FetchConfig::default()).expect("loader");
+        for blur_before_rendering in [false, true] {
+            let document_url =
+                Url::parse("https://example.com/manual-focus-before-autofocus").unwrap();
+            let (mut page_vm, _resource_source, _owner_wake_rx) =
+                page_vm_with_bound_task_sources_and_owner_wake(&loader, document_url);
+            page_vm.vm_mut().eval(
+                r#"
+document.body.innerHTML = '<input id="defaultFocus" autofocus><input id="manualFocus">';
+document.addEventListener("DOMContentLoaded", () => {
+  Promise.resolve().then(() => manualFocus.focus());
+});
+"installed"
+"#,
+            )?;
+            dispatch_main_document_domcontentloaded_for_rendering_test(&mut page_vm).await?;
+            assert_eq!(
+                page_vm.vm_mut().eval("document.activeElement.id")?,
+                "manualFocus"
+            );
+            let claimed = page_vm
+                .claim_exact_selected_page_task_for_test(
+                    PageSelectedTaskTestSelector::RenderingUpdate,
+                )
+                .expect("candidate should be considered during rendering");
+            if blur_before_rendering {
+                page_vm.vm_mut().eval("manualFocus.blur()")?;
+            }
+            page_vm
+                .run_claimed_selected_page_task_for_test(claimed, &loader)
+                .await?;
+            assert_eq!(
+                page_vm.vm_mut().eval("document.activeElement.id")?,
+                if blur_before_rendering {
+                    "defaultFocus"
+                } else {
+                    "manualFocus"
+                },
+            );
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .expect("autofocus evaluates current focus at its rendering opportunity");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn claimed_autofocus_rendering_task_does_not_retarget_document_open_replacement() {
+    run_page_vm_async_test(async move {
+        let loader =
+            crate::network::ResourceRequestClient::new(&FetchConfig::default()).expect("loader");
+        let document_url = Url::parse("https://example.com/stale-post-parse-autofocus").unwrap();
+        let (mut page_vm, _resource_source, _owner_wake_rx) =
+            page_vm_with_bound_task_sources_and_owner_wake(&loader, document_url);
+
+        page_vm.vm_mut().eval(
+            r#"
+document.body.innerHTML = `<input id="retiredFocus" autofocus>`;
+globalThis.__retiredAutofocusEvents = 0;
+retiredFocus.addEventListener("focus", () => __retiredAutofocusEvents++);
+"installed"
+"#,
+        )?;
+        let retired_owner =
+            dispatch_main_document_domcontentloaded_for_rendering_test(&mut page_vm).await?;
+        let claimed = page_vm
+            .claim_exact_selected_page_task_for_test(PageSelectedTaskTestSelector::RenderingUpdate)
+            .expect("retired Document should publish one exact autofocus task");
+        let (claimed_owner, claimed_kind) = claimed
+            .rendering_update_owner_and_kind()
+            .expect("rendering claim must retain its exact owner and kind");
+        assert_eq!(
+            page_vm.vm().current_main_document_task_owner(),
+            Some(retired_owner)
+        );
+        assert!(matches!(
+            claimed_owner.target(),
+            crate::page_task_queue::RenderingUpdateTarget::Document { .. }
+        ));
+        assert_eq!(
+            claimed_kind,
+            RendererPageRenderingUpdateTaskKind::FrameLifecycle
+        );
+
+        page_vm.vm_mut().eval(
+            r#"
+document.open();
+document.write('<!doctype html><body><input id="replacementFocus" autofocus></body>');
+document.close();
+"replaced"
+"#,
+        )?;
+        let replacement_owner = page_vm
+            .vm()
+            .current_main_document_task_owner()
+            .expect("replacement Document owner");
+        assert_ne!(retired_owner, replacement_owner);
+
+        page_vm
+            .run_claimed_selected_page_task_for_test(claimed, &loader)
+            .await?;
+        assert_eq!(
+            page_vm.vm_mut().eval("String(__retiredAutofocusEvents)")?,
+            "0",
+            "a claimed old-Document task must not dispatch into the replacement"
+        );
+        assert_eq!(
+            page_vm
+                .vm_mut()
+                .eval("document.activeElement === replacementFocus")?,
+            "false",
+            "stale settlement must not reuse the payload against a colliding replacement"
+        );
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .expect("stale autofocus rendering-update test should run");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn rendering_update_checkpoints_events_without_pumping_unrelated_runtime_work() {
+    run_page_vm_async_test(async move {
+        let loader =
+            crate::network::ResourceRequestClient::new(&FetchConfig::default()).expect("loader");
+        let document_url = Url::parse("https://example.com/rendering-body-boundary").unwrap();
+        let (mut page_vm, _resource_source, _owner_wake_rx) =
+            page_vm_with_bound_task_sources_and_owner_wake(&loader, document_url);
+
+        page_vm.vm_mut().eval(
+            r#"
+globalThis.__renderingTaskBoundary = [];
+document.addEventListener("scroll", () => {
+  __renderingTaskBoundary.push("callback");
+  Promise.resolve().then(() => {
+    __renderingTaskBoundary.push("microtask");
+    const script = document.createElement("script");
+    script.textContent = "__renderingTaskBoundary.push('runtime-script')";
+    document.body.appendChild(script);
+  });
+});
+document.body.style.height = "200vh";
+scrollTo(0, 10);
+"queued"
+"#,
+        )?;
+        page_vm.vm_mut().enqueue_test_pending_runtime_source_load();
+
+        let task = page_vm
+            .take_rendering_update_body_task_for_test()
+            .expect("one exact rendering-update task should be ready");
+        let body = page_vm.apply_selected_page_rendering_update_turn(task)?;
+        assert_eq!(
+            body.action.target_effect,
+            PageRenderingUpdateTargetEffect::DispatchedToCurrentOwner
+        );
+        assert_eq!(
+            page_vm.vm_mut().eval("__renderingTaskBoundary.join('|')")?,
+            "callback|microtask|runtime-script",
+            "a script inserted synchronously by the checkpoint runs before the next event"
+        );
+        assert_eq!(
+            page_vm
+                .vm()
+                .document_runtime
+                .runtime_script_work()
+                .dynamic_scripts
+                .pending_source_load_count_for_test(),
+            1,
+            "the rendering-update body must not consume unrelated runtime residence"
+        );
+
+        page_vm
+            .finish_selected_page_task_completion(body.action.into_page_task_completion(), &loader)
+            .await?;
+        assert_eq!(
+            page_vm.vm_mut().eval("__renderingTaskBoundary.join('|')")?,
+            "callback|microtask|runtime-script",
+            "selected completion must still own runtime follow-up"
+        );
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .expect("rendering-update body/completion boundary test should run");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn rendering_update_without_a_live_event_target_only_checkpoints() {
+    run_page_vm_async_test(async move {
+        let loader =
+            crate::network::ResourceRequestClient::new(&FetchConfig::default()).expect("loader");
+        let document_url =
+            Url::parse("https://example.com/rendering-missing-event-target").unwrap();
+        let (mut page_vm, _resource_source, _owner_wake_rx) =
+            page_vm_with_bound_task_sources_and_owner_wake(&loader, document_url);
+
+        page_vm.vm_mut().eval(
+            r#"
+document.head.appendChild(document.createElement("style")).textContent = `
+  @keyframes removed { from { left: 0px; } to { left: 10px; } }
+  #removed-animation { position: relative; animation: removed 1s linear; }
+`;
+const removed = document.createElement("div");
+removed.id = "removed-animation";
+removed.addEventListener("animationstart", () => {
+  throw new Error("a removed animation target must not receive its queued scan");
+});
+document.body.appendChild(removed);
+removed.remove();
+"queued-then-removed"
+"#,
+        )?;
+        page_vm.vm_mut().enqueue_test_pending_runtime_source_load();
+
+        let task = page_vm
+            .take_rendering_update_body_task_for_test()
+            .expect("the removed target's exact animation scan should remain queued");
+        assert_eq!(
+            task.kind(),
+            RendererPageRenderingUpdateTaskKind::FrameLifecycle
+        );
+        let body = page_vm.apply_selected_page_rendering_update_turn(task)?;
+        assert_eq!(
+            body.action.target_effect,
+            PageRenderingUpdateTargetEffect::CurrentOwnerHadNoEventTarget
+        );
+        page_vm
+            .finish_selected_page_task_completion(body.action.into_page_task_completion(), &loader)
+            .await?;
+        assert_eq!(
+            page_vm
+                .vm()
+                .document_runtime
+                .runtime_script_work()
+                .dynamic_scripts
+                .pending_source_load_count_for_test(),
+            1,
+            "a current task with no callback only owns the agent checkpoint"
+        );
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .expect("rendering-update checkpoint-only test should run");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn claimed_scroll_task_keeps_its_document_and_queue_position_across_open() {
+    run_page_vm_async_test(async move {
+        let loader =
+            crate::network::ResourceRequestClient::new(&FetchConfig::default()).expect("loader");
+        let (mut page, _, _) = page_vm_with_bound_task_sources_and_owner_wake(
+            &loader,
+            Url::parse("https://example.com/scroll-document-open").unwrap(),
+        );
+        let before = page.vm().current_main_document_task_owner().unwrap();
+        page.vm_mut().eval(
+            r#"
+            globalThis.events = [];
+            document.addEventListener("scroll", () => events.push("old handler"));
+            document.body.style.height = "200vh";
+            scrollTo(0, 10);
+        "#,
+        )?;
+        let claimed = page
+            .claim_exact_selected_page_task_for_test(PageSelectedTaskTestSelector::RenderingUpdate)
+            .expect("scroll should already have a source entry");
+        let (owner, kind) = claimed.rendering_update_owner_and_kind().unwrap();
+        assert_eq!(kind, RendererPageRenderingUpdateTaskKind::FrameLifecycle);
+        assert!(matches!(
+            owner.target(),
+            crate::page_task_queue::RenderingUpdateTarget::Document { .. }
+        ));
+        page.vm_mut().eval(
+            r#"
+            document.open();
+            document.write("<!doctype html><body>replacement</body>");
+            document.close();
+            document.addEventListener("scroll", () => events.push("scroll"));
+            document.addEventListener("scrollend", () => events.push("scrollend"));
+            document.body.style.height = "200vh";
+            scrollTo(0, 20);
+        "#,
+        )?;
+        let after = page.vm().current_main_document_task_owner().unwrap();
+        assert_eq!(before.local_window_id, after.local_window_id);
+        assert_ne!(before.document_id, after.document_id);
+        page.run_claimed_selected_page_task_for_test(claimed, &loader)
+            .await?;
+        assert_eq!(page.vm_mut().eval("events.join('|')")?, "scroll|scrollend");
+        assert!(
+            page.claim_exact_selected_page_task_for_test(
+                PageSelectedTaskTestSelector::RenderingUpdate
+            )
+            .is_none(),
+            "a second scroll must coalesce into the original task across document.open()"
+        );
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .expect("claimed Document scroll task should run");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn animation_rendering_update_is_document_exact_across_document_open() {
+    run_page_vm_async_test(async move {
+        let loader =
+            crate::network::ResourceRequestClient::new(&FetchConfig::default()).expect("loader");
+        let document_url = Url::parse("https://example.com/animation-document-open").unwrap();
+        let (mut page_vm, _resource_source, _owner_wake_rx) =
+            page_vm_with_bound_task_sources_and_owner_wake(&loader, document_url);
+        let before_document = page_vm
+            .vm()
+            .current_main_document_task_owner()
+            .expect("initial main Document owner should exist");
+
+        page_vm.vm_mut().eval(
+            r#"
+document.head.appendChild(document.createElement("style")).textContent = `
+  @keyframes retired { from { left: 0px; } to { left: 10px; } }
+  #retired-animation { position: relative; animation: retired 1s linear; }
+`;
+document.body.innerHTML = `<div id="retired-animation"></div>`;
+globalThis.__retiredAnimationEvents = 0;
+document.getElementById("retired-animation").addEventListener(
+  "animationstart",
+  () => __retiredAnimationEvents++
+);
+document.open();
+document.write("<!doctype html><title>replacement</title><body></body>");
+document.close();
+"replaced"
+"#,
+        )?;
+        let after_document = page_vm
+            .vm()
+            .current_main_document_task_owner()
+            .expect("replacement main Document owner should exist");
+        assert_ne!(before_document, after_document);
+
+        let stale = page_vm
+            .claim_exact_selected_page_task_for_test(PageSelectedTaskTestSelector::RenderingUpdate)
+            .expect("retired Document animation work should remain an exact source entry");
+        let (stale_owner, stale_kind) = stale
+            .rendering_update_owner_and_kind()
+            .expect("rendering selector must retain the retired task identity");
+        assert_eq!(
+            stale_kind,
+            RendererPageRenderingUpdateTaskKind::FrameLifecycle
+        );
+        assert!(matches!(
+            stale_owner.target(),
+            crate::page_task_queue::RenderingUpdateTarget::Document { .. }
+        ));
+        page_vm
+            .run_claimed_selected_page_task_for_test(stale, &loader)
+            .await?;
+        assert_eq!(
+            page_vm.vm_mut().eval("String(__retiredAnimationEvents)")?,
+            "0"
+        );
+
+        page_vm.vm_mut().eval(
+            r#"
+document.head.appendChild(document.createElement("style")).textContent = `
+  @keyframes current { from { left: 0px; } to { left: 10px; } }
+  #current-animation { position: relative; animation: current 1s linear; }
+`;
+document.body.innerHTML = `<div id="current-animation"></div>`;
+globalThis.__currentAnimationEvents = 0;
+document.getElementById("current-animation").addEventListener(
+  "animationstart",
+  () => __currentAnimationEvents++
+);
+"queued-current"
+"#,
+        )?;
+        assert!(!page_vm.vm().has_ready_timeout());
+        let current = page_vm
+            .claim_exact_selected_page_task_for_test(PageSelectedTaskTestSelector::RenderingUpdate)
+            .expect("replacement Document animation work should remain runnable");
+        let (current_owner, selected_kind) = current
+            .rendering_update_owner_and_kind()
+            .expect("rendering selector must retain its exact owner and kind");
+        assert_eq!(
+            selected_kind,
+            RendererPageRenderingUpdateTaskKind::FrameLifecycle
+        );
+        assert_eq!(
+            stale_owner, current_owner,
+            "the Web Document survives, but its old scan must not run"
+        );
+        page_vm
+            .run_claimed_selected_page_task_for_test(current, &loader)
+            .await?;
+        assert_eq!(
+            page_vm.vm_mut().eval("String(__currentAnimationEvents)")?,
+            "1"
+        );
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .expect("Document-exact animation rendering update test should run");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn scroll_rendering_update_discards_a_retired_child_document() {
+    run_page_vm_async_test(async move {
+        let loader =
+            crate::network::ResourceRequestClient::new(&FetchConfig::default()).expect("loader");
+        let document_url = Url::parse("https://example.com/scroll-stale-child").unwrap();
+        let (mut page_vm, _resource_source, _owner_wake_rx) =
+            page_vm_with_bound_task_sources_and_owner_wake(&loader, document_url);
+        page_vm.vm_mut().eval(
+            r#"
+const frame = document.createElement("iframe");
+frame.id = "scroll-stale-child";
+document.body.appendChild(frame);
+"created"
+"#,
+        )?;
+        materialize_child_realm_through_page_turn_for_test(&mut page_vm, "scroll-stale-child")?;
+        page_vm.vm_mut().eval(
+            r#"
+globalThis.__retiredChildScrollEvents = 0;
+const staleFrame = document.getElementById("scroll-stale-child");
+staleFrame.contentDocument.addEventListener(
+  "scroll",
+  () => parent.__retiredChildScrollEvents++
+);
+staleFrame.contentDocument.addEventListener(
+  "scrollend",
+  () => parent.__retiredChildScrollEvents++
+);
+staleFrame.contentDocument.body.style.height = "200vh";
+staleFrame.contentWindow.scrollTo(0, 12);
+staleFrame.remove();
+"retired"
+"#,
+        )?;
+
+        assert!(!page_vm.vm().has_ready_timeout());
+        let stale = page_vm
+            .claim_exact_selected_page_task_for_test(PageSelectedTaskTestSelector::RenderingUpdate)
+            .expect("retired child rendering work should remain an exact source entry");
+        let (stale_owner, stale_kind) = stale
+            .rendering_update_owner_and_kind()
+            .expect("rendering selector must retain the retired child task identity");
+        assert_eq!(
+            stale_kind,
+            RendererPageRenderingUpdateTaskKind::FrameLifecycle
+        );
+        assert_eq!(
+            stale_owner.root_document(),
+            page_vm.document_lifecycle.identity().document
+        );
+        page_vm
+            .run_claimed_selected_page_task_for_test(stale, &loader)
+            .await?;
+        assert_eq!(
+            page_vm
+                .vm_mut()
+                .eval("String(__retiredChildScrollEvents)")?,
+            "0"
+        );
+        assert!(
+            page_vm
+                .claim_exact_selected_page_task_for_test(
+                    PageSelectedTaskTestSelector::RenderingUpdate,
+                )
+                .is_none(),
+            "stale settlement must retire the child Host-local payload"
+        );
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .expect("child-Document-exact rendering update test should run");
+}
+
+#[test]
+fn rendering_update_rejects_a_real_page_vm_replacement_id_collision() {
+    run_page_vm_large_stack_async_test(
+        "rendering-update-page-vm-replacement-id-collision",
+        || async move {
+            let loader = crate::network::ResourceRequestClient::new(&FetchConfig::default())
+                .expect("loader");
+            let document_url = Url::parse("https://example.com/initial.html").unwrap();
+            let (page_vm, _resource_source, _owner_wake_rx) =
+                page_vm_with_bound_task_sources_and_owner_wake(&loader, document_url);
+            let local_executor = page_vm.local_executor.clone();
+
+            local_executor
+                .run(async move {
+                    let mut page_vm = page_vm;
+                    page_vm.vm_mut().eval("document.body.style.height = '200vh'; scrollTo(0, 10); 'queued-retired'")?;
+                    let retired_root = page_vm.document_lifecycle.identity().document;
+
+                    let stale = page_vm
+                        .claim_exact_selected_page_task_for_test(
+                            PageSelectedTaskTestSelector::RenderingUpdate,
+                        )
+                        .expect("original PageVm should admit its scroll opportunity");
+                    let (stale_owner, stale_kind) = stale
+                        .rendering_update_owner_and_kind()
+                        .expect("rendering selector must retain the retired task identity");
+                    assert_eq!(
+                        stale_owner.root_document(),
+                        retired_root,
+                        "the first selected task must remain bound to the retired PageVm"
+                    );
+                    assert_eq!(
+                        stale_kind,
+                        RendererPageRenderingUpdateTaskKind::FrameLifecycle
+                    );
+
+                    // Exercise a real PageVm replacement with all parser input
+                    // resident for the standalone fixture's single turn. HTTP
+                    // EOF can instead leave an owner-owned phase one pending.
+                    let replacement_url =
+                        "data:text/html,<!doctype html><body>replacement</body>";
+                    page_vm
+                        .vm_mut()
+                        .eval(&format!("location.href = {replacement_url:?}; 'navigating'"))?;
+                    let mut pending_document_lifecycle_turn = None;
+                    let navigation = page_vm
+                        .follow_pending_location_navigation_one_turn_async(
+                            &mut pending_document_lifecycle_turn,
+                            PageVmInitStage::Load,
+                        )
+                        .await?;
+                    assert!(matches!(
+                        navigation,
+                        crate::runtime::PageVmFollowNavigationTurnOutcome::Completed
+                            | crate::runtime::PageVmFollowNavigationTurnOutcome::PostParseLifecycle {
+                                ..
+                            }
+                    ));
+
+                    let current_root = page_vm.document_lifecycle.identity().document;
+                    assert_ne!(retired_root, current_root);
+                    page_vm.vm_mut().eval(
+                        r#"
+globalThis.__replacementScrollEvents = [];
+document.addEventListener("scroll", () => __replacementScrollEvents.push("scroll"));
+document.addEventListener("scrollend", () => __replacementScrollEvents.push("scrollend"));
+document.body.style.height = "200vh";
+scrollTo(0, 20);
+"queued-current"
+"#,
+                    )?;
+
+                    page_vm
+                        .run_claimed_selected_page_task_for_test(stale, &loader)
+                        .await?;
+
+                    let current = page_vm
+                        .claim_exact_selected_page_task_for_test(
+                            PageSelectedTaskTestSelector::RenderingUpdate,
+                        )
+                        .expect("replacement rendering task must survive stale-head settlement");
+                    let (selected_owner, _) = current
+                        .rendering_update_owner_and_kind()
+                        .expect("rendering selector must retain its exact owner");
+                    assert_eq!(selected_owner.root_document(), current_root);
+                    assert_ne!(stale_owner, selected_owner);
+                    assert_eq!(
+                        stale_owner.target(),
+                        selected_owner.target(),
+                        "fresh PageVm counters should naturally reuse the local Document target"
+                    );
+                    page_vm
+                        .run_claimed_selected_page_task_for_test(current, &loader)
+                        .await?;
+                    assert_eq!(
+                        page_vm
+                            .vm_mut()
+                            .eval("__replacementScrollEvents.join('|')")?,
+                        "scroll|scrollend"
+                    );
+                    assert!(!page_vm.vm().has_ready_timeout());
+                    Ok::<_, anyhow::Error>(())
+                })
+                .await
+                .expect("rendering update replacement should use exact root arbitration");
+        },
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn rendering_update_completion_syncs_a_microtask_created_child_after_the_checkpoint() {
+    run_page_vm_async_test(async move {
+        let loader = crate::network::ResourceRequestClient::new(&FetchConfig::default()).expect("loader");
+        let document_url =
+            Url::parse("https://example.com/rendering-microtask-child").unwrap();
+        let (mut page_vm, _resource_source, _owner_wake_rx) =
+            page_vm_with_bound_task_sources_and_owner_wake(&loader, document_url);
+
+        page_vm.vm_mut().eval(
+            r#"
+globalThis.__renderingChildOrder = [];
+document.addEventListener("scroll", () => {
+  __renderingChildOrder.push("callback");
+  Promise.resolve().then(() => {
+    __renderingChildOrder.push("microtask");
+    const frame = document.createElement("iframe");
+    frame.id = "rendering-microtask-child";
+    frame.srcdoc = "<!doctype html><body>child</body>";
+    document.body.appendChild(frame);
+  });
+});
+document.body.style.height = "200vh";
+scrollTo(0, 15);
+"queued"
+"#,
+        )?;
+
+        assert!(
+            page_vm
+                .run_exact_selected_page_task_for_test(PageSelectedTaskTestSelector::RenderingUpdate, &loader)
+                .await?,
+            "the exact rendering update should run through the selected dispatcher"
+        );
+        assert_eq!(
+            page_vm.vm_mut().eval("__renderingChildOrder.join('|')")?,
+            "callback|microtask",
+            "the agent checkpoint must precede callback child-record synchronization"
+        );
+        assert!(
+            page_vm.vm().has_pending_child_navigation_commit_for_test(),
+            "a reaction-created srcdoc frame must publish a typed navigation commit during callback completion"
+        );
+        assert_eq!(
+            page_vm
+                .run_next_child_frame_task_source_for_semantic_test()
+                .await,
+            Some(crate::frame_owner_model::ChildFrameSemanticTurnKind::NavigationCommit),
+            "the microtask-created frame must remain a concrete later Page task"
+        );
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .expect("rendering-update post-checkpoint child synchronization test should run");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn opening_dialog_consumes_its_documents_pending_autofocus() {
+    run_page_vm_async_test(async move {
+        let loader =
+            crate::network::ResourceRequestClient::new(&FetchConfig::default()).expect("loader");
+        for method in ["show", "showModal"] {
+            let document_url = Url::parse("https://example.com/dialog-autofocus-on-open")?;
+            let (mut page_vm, _resource_source, _owner_wake_rx) =
+                page_vm_with_bound_task_sources_and_owner_wake(&loader, document_url);
+            page_vm.vm_mut().eval(
+                r#"
+document.body.innerHTML = '<input autofocus><dialog id="testDialog"><input><input id="dialogFocus" autofocus></dialog>';
+globalThis.dialogFocusCount = 0;
+dialogFocus.addEventListener('focus', () => dialogFocusCount++);
+"installed"
+"#,
+            )?;
+            dispatch_main_document_domcontentloaded_for_rendering_test(&mut page_vm).await?;
+            let claimed = page_vm
+                .claim_exact_selected_page_task_for_test(PageSelectedTaskTestSelector::RenderingUpdate)
+                .expect("the outside candidate should publish an autofocus task");
+            assert_eq!(
+                page_vm.vm_mut().eval(&format!(
+                    "testDialog.{method}(); document.activeElement === dialogFocus"
+                ))?,
+                "true",
+                "opening should focus the dialog's autofocus descendant synchronously"
+            );
+            page_vm.vm_mut().eval("dialogFocus.blur()")?;
+            page_vm
+                .run_claimed_selected_page_task_for_test(claimed, &loader)
+                .await?;
+            assert_eq!(
+                page_vm.vm_mut().eval(
+                    "JSON.stringify([document.activeElement === document.body, dialogFocusCount])"
+                )?,
+                "[true,1]",
+                "the pending document task should not focus either candidate again"
+            );
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .expect("dialog autofocus should consume its own document's pending autofocus");
+}

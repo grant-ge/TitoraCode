@@ -1,0 +1,181 @@
+[workspace]
+resolver = "3"
+members = [
+    "moli-webgpu",
+    "moli",
+    "moli-action-window",
+    "moli-angle",
+    "moli-animation",
+    "moli-base64",
+    "moli-bounded-buffer",
+    "moli-bounded-json",
+    "moli-broadcast-channel",
+    "client/molio",
+    "client/molio-ios",
+    "client/molio-ohos",
+    "moli-browser-profile",
+    "moli-canvas",
+    "moli-charset-parser",
+    "moli-cookie-cache",
+    "moli-cookie-db",
+    "moli-cookie-import",
+    "moli-protocol-cdp",
+    "moli-protocol-cdp-defs",
+    "moli-cookie-store",
+    "moli-content-type",
+    "moli-css-parse",
+    "moli-csp",
+    "moli-crypto",
+    "moli-curl",
+    "moli-dns-resolver",
+    "moli-disk-pool",
+    "moli-protocol",
+    "moli-encoding",
+    "moli-encoding-detector",
+    "moli-core",
+    "moli-import-map",
+    "moli-input",
+    "moli-inspector-json",
+    "moli-indexeddb",
+    "moli-local-executor",
+    "moli-layout",
+    "moli-leveldb-parser",
+    "moli-message-port",
+    "moli-multipart",
+    "moli-xpath",
+    "moli-module-script-tree",
+    "moli-module-syntax",
+    "moli-owner-queue",
+    "moli-opfs",
+    "moli-dom",
+    "moli-parser",
+    "moli-paint",
+    "moli-types/moli-command-types",
+    "moli-types/moli-page-types",
+    "moli-process-signal",
+    "moli-renderer-v8",
+    "moli-robots",
+    "moli-protocol-server",
+    "moli-script",
+    "moli-selector",
+    "moli-session-history",
+    "moli-site",
+    "moli-shared-worker",
+    "moli-storage-service",
+    "moli-storage-key",
+    "moli-sqlite",
+    "moli-streams",
+    "moli-structured-clone",
+    "moli-stylesheet-blocking",
+    "moli-svg",
+    "moli-svg-dom",
+    "moli-svg2anyrender",
+    "moli-system-fonts",
+    "moli-system-locale",
+    "moli-test-support",
+    "moli-url",
+    "moli-url-policy",
+    "moli-v8-init",
+    "moli-v8-platform",
+    "moli-v8-test-util",
+    "moli-v8-util",
+    "moli-web-mime",
+    "moli-web-storage",
+    "moli-web-bot-auth",
+    "moli-web-errors",
+    "moli-protocol-webdriver-bidi",
+    "moli-protocol-webdriver-classic",
+    "moli-webcrypto",
+    "moli-webapi",
+    "moli-webapi-declare",
+    "moli-webapi-declare-derive",
+    "moli-webgl",
+    "moli-webidl",
+    "moli-webidl-callback",
+    "moli-webidl-derive",
+    "moli-webmcp",
+    "moli-cookie-jar",
+    "moli-websocket",
+    "moli-fetch",
+    "moli-types/moli-fetch-types",
+    "moli-types/moli-websocket-types",
+    "moli-types/moli-indexeddb-types",
+    "moli-file-api",
+    "moli-geometry",
+    "moli-header-field",
+    "moli-headless",
+    "moli-history",
+    "moli-html-input-type",
+    "moli-html2md",
+    "moli-html-input-temporal",
+    "moli-window-features",
+    "moli-time",
+    "moli-trace",
+    "moli-http-cache",
+    "moli-wpt-compat",
+    "multi-media/moli-audio",
+    "multi-media/moli-image",
+    "multi-media/moli-parkable-image",
+    "multi-media/moli-video",
+    "multi-media/moli-video-frame",
+]
+
+[workspace.package]
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+v8 = "=158.1.0"
+anyrender = { git = "https://github.com/lexmount/anyrender", rev = "633f2bdeca018ad672ca0c5c5dc4ff18e0fa13fd" }
+anyrender_vello_cpu = { git = "https://github.com/lexmount/anyrender", rev = "633f2bdeca018ad672ca0c5c5dc4ff18e0fa13fd", default-features = false, features = ["filters"] }
+
+glifo = { git = "https://github.com/lexmount/vello", rev = "34e7dcdbf7fc0c219c46c242b42f3447fdef2036", default-features = false }
+
+[patch.crates-io]
+# Share AWS-LC 0.46 with aws-lc-rs until upstream openssl-sys updates its backend.
+openssl-sys = { git = "https://github.com/lexmount/rust-openssl", rev = "4497b245b09660f838dd00750616929b4cfe52ba" }
+parley = { git = "https://github.com/lexmount/parley", rev = "4d65ba4b8de4c7bb815b683d3dd66e78ddd46731" }
+fontique = { git = "https://github.com/lexmount/parley", rev = "4d65ba4b8de4c7bb815b683d3dd66e78ddd46731" }
+# Share fontations between shaping, raster rendering and PDF font subsetting.
+subsetter = { git = "https://github.com/lexmount/subsetter", rev = "8d3815245835af309559c3b4a872d6a0a54913a9" }
+url = { git = "https://github.com/lexmount/rust-url", rev = "ca9fcad2b99f20c30c28a618ad78410f6fd31161" }
+idna = { git = "https://github.com/lexmount/rust-url", rev = "ca9fcad2b99f20c30c28a618ad78410f6fd31161" }
+xml5ever = { git = "https://github.com/lexmount/html5ever", rev = "4574311c63e79bba7d4ddb98cb0562d8dad499ee" }
+# Share the SIMD runtime with moli-renderer-v8's XML escaper.
+v_htmlescape = { git = "https://github.com/lexmount/v_escape", rev = "d30e780f4d498ffae80e836bc046501f6dfde47a" }
+curl = { git = "https://github.com/lexmount/curl-rust", rev = "9001bf8ca19e78e7169af36d15a67d6321b40c57" }
+curl-sys = { git = "https://github.com/lexmount/curl-rust", rev = "9001bf8ca19e78e7169af36d15a67d6321b40c57" }
+cookie = { git = "https://github.com/ldm0/cookie-rs", branch = "priority" }
+v8 = { git = "https://github.com/lexmount/moli_v8", rev = "ccb36a867f5e67965b760a6d8cd8eea90a18ab37" }
+selectors = { git = "https://github.com/lexmount/stylo", rev = "f4c0751e5ae7e5684f8afcf4c396d39f23ef74e5" }
+servo_arc = { git = "https://github.com/lexmount/stylo", rev = "f4c0751e5ae7e5684f8afcf4c396d39f23ef74e5" }
+stylo = { git = "https://github.com/lexmount/stylo", rev = "f4c0751e5ae7e5684f8afcf4c396d39f23ef74e5" }
+stylo_atoms = { git = "https://github.com/lexmount/stylo", rev = "f4c0751e5ae7e5684f8afcf4c396d39f23ef74e5" }
+stylo_dom = { git = "https://github.com/lexmount/stylo", rev = "f4c0751e5ae7e5684f8afcf4c396d39f23ef74e5" }
+stylo_static_prefs = { git = "https://github.com/lexmount/stylo", rev = "f4c0751e5ae7e5684f8afcf4c396d39f23ef74e5" }
+stylo_traits = { git = "https://github.com/lexmount/stylo", rev = "f4c0751e5ae7e5684f8afcf4c396d39f23ef74e5" }
+svgtypes = { git = "https://github.com/lexmount/svgtypes", rev = "520374d714d69f8e2dc93c81a9d6be559ecde3ff" }
+taffy = { git = "https://github.com/lexmount/taffy", rev = "a211088bdcc1558843a5f22f5138382eedff6e1b" }
+
+[patch."https://github.com/DioxusLabs/taffy"]
+taffy = { git = "https://github.com/lexmount/taffy", rev = "a211088bdcc1558843a5f22f5138382eedff6e1b" }
+
+[workspace.lints.clippy]
+disallowed_methods = "deny"
+disallowed_types = "deny"
+enum_variant_names = "allow"
+result_unit_err = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+strip = false
+# Production and release-regression binaries favor a compact code working set
+# over parallel code generation.
+codegen-units = 1
+
+[profile.test]
+debug = 1

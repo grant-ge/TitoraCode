@@ -1,0 +1,245 @@
+//! Web Audio node values, graph state and bindings for offline rendering.
+//! Context scheduling, Worklet workers and DOM ownership stay with the embedder.
+
+use crate::interfaces as web_api_interfaces;
+use moli_audio::dsp;
+use moli_v8_util::{
+    get_private_value, set_private_value, throw_range_error, throw_type_error, v8str,
+};
+use moli_webapi_declare::{WebApiFunctionTemplate, WebApiObject, WebApiObjectDeclaration};
+use moli_webidl as webidl;
+
+pub mod analyser;
+pub mod audio_param;
+pub mod biquad;
+pub mod buffer;
+pub mod channel_nodes;
+pub mod compressor;
+pub mod context;
+pub mod convolver;
+mod filter_response;
+pub mod format;
+pub mod gain;
+pub mod graph;
+pub mod iir;
+pub mod listener;
+pub mod media_element_source;
+pub mod node;
+pub mod offline_context_options;
+pub mod oscillator;
+pub mod panner;
+pub mod param_nodes;
+pub mod periodic_wave;
+pub mod source;
+pub mod wave_shaper;
+
+use audio_param::{audio_param, detune_param};
+const OFFLINE_AUDIO_LENGTH_SLOT: &str = "__moliOfflineAudioLength";
+const OFFLINE_AUDIO_SAMPLE_RATE_SLOT: &str = "__moliOfflineAudioSampleRate";
+const OFFLINE_AUDIO_CHANNEL_COUNT_SLOT: &str = "__moliOfflineAudioChannelCount";
+
+#[derive(WebApiFunctionTemplate)]
+#[webapi(interface = web_api_interfaces::BaseAudioContext, enumerable)]
+struct BaseAudioContextNodeFactoryDeclaration {
+    #[webapi(accessor_property, getter = context::render_quantum_size_getter)]
+    render_quantum_size: (),
+    #[webapi(method, length = 3, callback = buffer::create)]
+    create_buffer: (),
+    #[webapi(method, length = 0, callback = wave_shaper::create)]
+    create_wave_shaper: (),
+    #[webapi(method, length = 0, callback = convolver::create)]
+    create_convolver: (),
+    #[webapi(method = "createIIRFilter", length = 2, callback = iir::create)]
+    create_iir_filter: (),
+    #[webapi(method, length = 2, callback = periodic_wave::create)]
+    create_periodic_wave: (),
+    #[webapi(method, length = 0, callback = channel_nodes::create_channel_merger)]
+    create_channel_merger: (),
+    #[webapi(method, length = 0, callback = channel_nodes::create_channel_splitter)]
+    create_channel_splitter: (),
+    #[webapi(method, length = 0, callback = param_nodes::create_delay)]
+    create_delay: (),
+    #[webapi(method, length = 0, callback = param_nodes::create_stereo_panner)]
+    create_stereo_panner: (),
+    #[webapi(method, length = 0, callback = source::create_buffer_source)]
+    create_buffer_source: (),
+    #[webapi(method, length = 0, callback = source::create_constant_source)]
+    create_constant_source: (),
+
+    #[webapi(method = "createBiquadFilter", length = 0, callback = biquad::create_biquad_filter)]
+    create_biquad_filter: (),
+
+    #[webapi(method = "createPanner", length = 0, callback = panner::create)]
+    create_panner: (),
+
+    #[webapi(method = "createGain", length = 0, callback = gain::create)]
+    create_gain: (),
+
+    #[webapi(
+        method = "createOscillator",
+        length = 0,
+        callback = oscillator::create
+    )]
+    create_oscillator: (),
+
+    #[webapi(
+        method = "createDynamicsCompressor",
+        length = 0,
+        callback = compressor::create
+    )]
+    create_dynamics_compressor: (),
+
+    #[webapi(
+        method = "createAnalyser",
+        length = 0,
+        callback = analyser::create
+    )]
+    create_analyser: (),
+}
+
+/// Installs the native node factories shared by renderer and standalone realms.
+pub fn install_base_audio_context_node_factories<'s>(
+    scope: &mut v8::PinScope<'s, '_, ()>,
+    prototype: v8::Local<'s, v8::ObjectTemplate>,
+) {
+    BaseAudioContextNodeFactoryDeclaration::initialize_prototype_template(scope, prototype);
+}
+
+#[derive(Default, WebApiObject)]
+#[webapi(interface = web_api_interfaces::AudioDestinationNode)]
+struct AudioDestinationNodeObjectDeclaration {}
+
+fn audio_node_connect_callback<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    if let Some(destination) = graph::connect(scope, &args) {
+        rv.set(destination.into());
+    }
+}
+
+fn audio_node_disconnect_callback<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    _rv: v8::ReturnValue<'s, v8::Value>,
+) {
+    graph::disconnect(scope, &args);
+}
+
+fn audio_context_sample_rate<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    context: v8::Local<'s, v8::Object>,
+) -> f64 {
+    // Both context types retain the native rate independently of JS overrides.
+    web_audio_number_slot(scope, context, OFFLINE_AUDIO_SAMPLE_RATE_SLOT)
+        .unwrap_or(context::REALTIME_SAMPLE_RATE)
+}
+
+pub fn web_audio_number_slot<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    object: v8::Local<'s, v8::Object>,
+    slot: &'static str,
+) -> Option<f64> {
+    get_private_value(scope, object, slot).and_then(|value| value.number_value(scope))
+}
+
+pub fn web_audio_object_slot<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    object: v8::Local<'s, v8::Object>,
+    slot: &'static str,
+) -> Option<v8::Local<'s, v8::Object>> {
+    get_private_value(scope, object, slot)
+        .and_then(|value| v8::Local::<v8::Object>::try_from(value).ok())
+}
+
+pub fn web_audio_array_slot<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    object: v8::Local<'s, v8::Object>,
+    slot: &'static str,
+) -> Option<v8::Local<'s, v8::Array>> {
+    get_private_value(scope, object, slot)
+        .and_then(|value| v8::Local::<v8::Array>::try_from(value).ok())
+}
+
+pub fn set_web_audio_number_slot(
+    scope: &mut v8::PinScope<'_, '_>,
+    object: v8::Local<'_, v8::Object>,
+    slot: &'static str,
+    value: f64,
+) {
+    let value = v8::Number::new(scope, value);
+    set_private_value(scope, object, slot, value.into());
+}
+
+fn audio_destination_node<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    context: v8::Local<'s, v8::Object>,
+) -> v8::Local<'s, v8::Object> {
+    let node = AudioDestinationNodeObjectDeclaration::default()
+        .bind(scope)
+        .expect("AudioDestinationNode declaration should bind");
+    graph::initialize_node(scope, node, context);
+    graph::set_destination(scope, context, node);
+    node
+}
+
+pub fn install<'s>(
+    scope: &mut v8::PinScope<'s, '_, ()>,
+    template: v8::Local<'s, v8::FunctionTemplate>,
+    interface_name: &str,
+) {
+    node::install(scope, template, interface_name);
+    param_nodes::install(scope, template, interface_name);
+    source::install(scope, template, interface_name);
+    match interface_name {
+        "BaseAudioContext" => {
+            let prototype = template.prototype_template(scope);
+            context::BaseAudioContextMetadata::initialize_prototype_template(scope, prototype);
+        }
+        "OfflineAudioContext" => {
+            let prototype = template.prototype_template(scope);
+            context::OfflineAudioContextMetadata::initialize_prototype_template(scope, prototype);
+        }
+        "AudioBuffer" => buffer::install(scope, template),
+        "WaveShaperNode" => wave_shaper::install(scope, template),
+        "ConvolverNode" => convolver::install(scope, template),
+        "IIRFilterNode" => iir::install(scope, template),
+        "OscillatorNode" => oscillator::install(scope, template),
+        "PannerNode" => panner::install(scope, template),
+        "AudioParam" => audio_param::install(scope, template),
+        "AudioListener" => listener::install(scope, template),
+        "BiquadFilterNode" => biquad::install(scope, template),
+        "GainNode" => gain::install(scope, template),
+        "MediaElementAudioSourceNode" => media_element_source::install(scope, template),
+        "AnalyserNode" => analyser::install(scope, template.prototype_template(scope)),
+        "DynamicsCompressorNode" => compressor::install(scope, template.prototype_template(scope)),
+        _ => {}
+    }
+}
+
+/// The media backend owns uniqueness across DOM wrappers and adoption.
+/// This callback stores no host or persistent V8 handle in the shared crate.
+pub struct AudioRuntime {
+    pub initialize_media_source: for<'s, 'i> fn(
+        &mut v8::PinScope<'s, 'i>,
+        Option<v8::Local<'s, v8::Object>>,
+        v8::Local<'s, v8::Object>,
+        v8::Local<'s, v8::Object>,
+    ) -> Option<v8::Local<'s, v8::Object>>,
+}
+
+pub fn install_runtime(scope: &mut v8::PinScope<'_, '_>, runtime: AudioRuntime) {
+    scope
+        .get_current_context()
+        .set_slot(std::rc::Rc::new(runtime));
+}
+
+fn throw_dom_exception(
+    scope: &mut v8::PinScope<'_, '_>,
+    name: &'static str,
+    _code: u16,
+    message: &str,
+) {
+    crate::embedding::throw_dom_exception_value(scope, message, name);
+}

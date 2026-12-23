@@ -1,0 +1,216 @@
+use super::PageScriptHost;
+use crate::{
+    context_bootstrap::event_target_dispatch::{begin_at_target_dispatch, finish_dispatch},
+    document_runtime::{DomHandle, EventTargetHandle},
+    frame_owner_model::FrameDocumentTaskOwner,
+    host::{ChildWindowEventTarget, ListenerDispatch, ListenerTarget, create_host_event},
+    native_bridge::ACTIVE_CHILD_WINDOW_HANDLE_SLOT,
+    util::{get_private_value, set_private_value},
+};
+
+impl PageScriptHost {
+    pub(crate) fn current_child_window_event_target(
+        &self,
+        child_handle: DomHandle,
+    ) -> Option<ChildWindowEventTarget> {
+        let owner = self.frame_owner_current_child_snapshot(child_handle)?;
+        Some(ChildWindowEventTarget::new(
+            child_handle,
+            FrameDocumentTaskOwner::new(
+                owner.scheduler_lane_id,
+                owner.local_window_id,
+                owner.document_id,
+            ),
+        ))
+    }
+
+    pub(crate) fn child_window_event_target_is_current(
+        &self,
+        target: ChildWindowEventTarget,
+    ) -> bool {
+        self.frame_owner_store
+            .child_document_task_owner_is_current(target.child_handle(), target.owner())
+    }
+
+    pub(crate) fn child_window_event_target_wrapper<'s>(
+        &mut self,
+        scope: &mut v8::PinScope<'s, '_>,
+        target: ChildWindowEventTarget,
+    ) -> Option<v8::Local<'s, v8::Object>> {
+        if !self.child_window_event_target_is_current(target) {
+            return None;
+        }
+        let current_context = scope.get_current_context();
+        let current_global = current_context.global(scope);
+        if self
+            .window_execution_context_identity_for_v8_context(scope, current_context)
+            .is_some_and(|identity| {
+                identity.owner()
+                    == crate::native_bridge::WindowExecutionContextOwner::Frame(
+                        target.owner().local_window_id,
+                    )
+                    && identity.dispatch_scope()
+                        == crate::native_bridge::OwnerDispatchScope::Child(target.child_handle())
+            })
+        {
+            return Some(current_global);
+        }
+        self.child_browsing_context_window_wrapper(scope, target.child_handle())
+    }
+
+    pub(crate) fn dispatch_child_document_event_for_owner<'s>(
+        &mut self,
+        scope: &mut v8::PinScope<'s, '_>,
+        child_handle: DomHandle,
+        owner: FrameDocumentTaskOwner,
+        document: v8::Local<'s, v8::Object>,
+        event_type: &str,
+        bubbles: bool,
+        cancelable: bool,
+    ) -> bool {
+        let Some(snapshot) = self.frame_owner_current_child_snapshot(child_handle) else {
+            return false;
+        };
+        if snapshot.scheduler_lane_id != owner.scheduler_lane_id
+            || snapshot.local_window_id != owner.local_window_id
+            || snapshot.document_id != owner.document_id
+            || self.child_browsing_context_document_handle(child_handle)
+                != Some(snapshot.document_handle)
+        {
+            return false;
+        }
+        let Ok(event) = create_host_event(
+            scope,
+            event_type,
+            document.into(),
+            document.into(),
+            bubbles,
+            cancelable,
+        ) else {
+            return false;
+        };
+        let host_ptr = self as *mut PageScriptHost;
+        self.dispatch_public_event(
+            scope,
+            host_ptr,
+            EventTargetHandle::Node(snapshot.document_handle),
+            event,
+        )
+        .is_ok()
+    }
+
+    pub(crate) fn dispatch_child_window_event<'s>(
+        &mut self,
+        scope: &mut v8::PinScope<'s, '_>,
+        handle: DomHandle,
+        event_type: &str,
+        event: v8::Local<'s, v8::Object>,
+    ) {
+        let Some(dispatch_target) = self.current_child_window_event_target(handle) else {
+            return;
+        };
+        let dispatch_target = EventTargetHandle::ChildWindow(dispatch_target);
+        if !self.child_window_proxy_records.has_live_window(handle) {
+            self.ensure_inline_handlers(dispatch_target);
+            if !self.events.has_listener(dispatch_target, event_type) {
+                return;
+            }
+        }
+        let Some(window) = self.child_browsing_context_window_wrapper(scope, handle) else {
+            return;
+        };
+        let target = if event_type == "unload" {
+            self.child_browsing_context_document_wrapper(scope, handle)
+                .unwrap_or(window)
+        } else {
+            window
+        };
+        if begin_at_target_dispatch(scope, target, window, event) {
+            ListenerDispatch::new(scope, self).invoke_at_target(
+                scope,
+                dispatch_target,
+                false,
+                event_type,
+                event,
+            );
+        }
+        finish_dispatch(scope, event);
+    }
+
+    pub(crate) fn with_child_window_event_dispatch<'s, 'i, R>(
+        scope: &mut v8::PinScope<'s, 'i>,
+        host_ptr: *mut PageScriptHost,
+        handle: DomHandle,
+        invoke: impl FnOnce(&mut v8::PinScope<'s, 'i>) -> R,
+    ) -> R {
+        let previous = enter_child_window_event_dispatch(scope, handle);
+        unsafe { &mut *host_ptr }.push_child_subresource_request_scope(handle);
+        let result = invoke(scope);
+        unsafe { &mut *host_ptr }.pop_child_subresource_request_scope();
+        restore_child_window_event_dispatch(scope, previous);
+        result
+    }
+
+    pub(in crate::native_bridge::context_host) fn clear_child_window_event_listeners(
+        &mut self,
+        handle: DomHandle,
+    ) {
+        self.clear_child_window_listeners_matching(|child| child == handle);
+    }
+
+    pub(in crate::native_bridge::context_host) fn clear_child_window_listeners_matching(
+        &mut self,
+        should_clear: impl Fn(DomHandle) -> bool,
+    ) {
+        let callbacks = self.events.clear_targets_matching(
+            |target| matches!(target, ListenerTarget::ChildWindow(child, _) if should_clear(child)),
+        );
+        for callback_id in callbacks {
+            self.unregister_abort_target_listener(callback_id);
+            self.release_event_callback(callback_id);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn child_window_event_callback_identities_for_test(
+        &self,
+        handle: DomHandle,
+        event_type: &str,
+    ) -> Vec<(
+        Option<crate::native_bridge::WindowExecutionContextIdentity>,
+        Option<crate::native_bridge::WindowExecutionContextIdentity>,
+    )> {
+        let Some(target) = self.current_child_window_event_target(handle) else {
+            return Vec::new();
+        };
+        self.events
+            .callback_ids(EventTargetHandle::ChildWindow(target), event_type)
+            .filter_map(|id| self.event_callback_identities_for_test(id))
+            .collect()
+    }
+}
+
+fn enter_child_window_event_dispatch<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    handle: DomHandle,
+) -> v8::Local<'s, v8::Value> {
+    let global = scope.get_current_context().global(scope);
+    let previous = get_private_value(scope, global, ACTIVE_CHILD_WINDOW_HANDLE_SLOT)
+        .unwrap_or_else(|| v8::undefined(scope).into());
+    let handle_value = v8::BigInt::new_from_u64(scope, handle.index() as u64);
+    set_private_value(
+        scope,
+        global,
+        ACTIVE_CHILD_WINDOW_HANDLE_SLOT,
+        handle_value.into(),
+    );
+    previous
+}
+
+fn restore_child_window_event_dispatch<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    previous: v8::Local<'s, v8::Value>,
+) {
+    let global = scope.get_current_context().global(scope);
+    set_private_value(scope, global, ACTIVE_CHILD_WINDOW_HANDLE_SLOT, previous);
+}

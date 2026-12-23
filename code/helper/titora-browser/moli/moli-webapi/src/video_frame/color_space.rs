@@ -1,0 +1,194 @@
+//! VideoColorSpace and the color dictionary shared by frames and codec configurations.
+
+use crate::interfaces as web_api_interfaces;
+use moli_v8_util::{get_private_value, throw_type_error, v8str};
+use moli_video_frame::{ColorSpace, Matrix, Primaries, Transfer};
+use moli_webapi_declare::{WebApiFunctionTemplate, WebApiInstance, WebApiObject};
+use moli_webidl::{self as webidl, WebIdlDictionarySerialize};
+
+const PRIMARIES_SLOT: &str = "__moliVideoColorSpacePrimaries";
+const TRANSFER_SLOT: &str = "__moliVideoColorSpaceTransfer";
+const MATRIX_SLOT: &str = "__moliVideoColorSpaceMatrix";
+const FULL_RANGE_SLOT: &str = "__moliVideoColorSpaceFullRange";
+
+video_enum!(VideoColorPrimaries, Primaries);
+video_enum!(VideoTransferCharacteristics, Transfer);
+video_enum!(VideoMatrixCoefficients, Matrix);
+
+// WebIDL reads dictionary members in lexicographic order.
+#[derive(Clone, Copy, Default, webidl::WebIdlDictionary)]
+#[webidl(prefix = "VideoColorSpaceInit", snapshot)]
+pub(crate) struct VideoColorSpaceInit {
+    #[webidl(nullable, converter = "boolean")]
+    #[webidl(snapshot_order = 3, snapshot_slot = FULL_RANGE_SLOT)]
+    full_range: Option<bool>,
+    #[webidl(nullable, converter = "enum")]
+    #[webidl(snapshot_order = 2, snapshot_slot = MATRIX_SLOT)]
+    matrix: Option<VideoMatrixCoefficients>,
+    #[webidl(nullable, converter = "enum")]
+    #[webidl(snapshot_order = 0, snapshot_slot = PRIMARIES_SLOT)]
+    primaries: Option<VideoColorPrimaries>,
+    #[webidl(nullable, converter = "enum")]
+    #[webidl(snapshot_order = 1, snapshot_slot = TRANSFER_SLOT)]
+    transfer: Option<VideoTransferCharacteristics>,
+}
+
+#[derive(webidl::WebIdlArgs)]
+#[webidl(prefix = "VideoColorSpace")]
+struct VideoColorSpaceConstructorArgs {
+    #[webidl(dictionary)]
+    init: VideoColorSpaceInit,
+}
+
+#[derive(WebApiObject)]
+#[webapi(interface = web_api_interfaces::VideoColorSpace, require_prototype)]
+struct VideoColorSpaceObjectDeclaration {}
+
+// Keep toJSON's property order independent of codec configuration snapshots.
+#[derive(WebApiObject)]
+#[webapi(plain, data_properties, enumerable)]
+struct VideoColorSpaceJsonDeclaration<'s> {
+    full_range: v8::Local<'s, v8::Value>,
+    matrix: v8::Local<'s, v8::Value>,
+    primaries: v8::Local<'s, v8::Value>,
+    transfer: v8::Local<'s, v8::Value>,
+}
+
+#[derive(WebApiFunctionTemplate)]
+#[webapi(interface = web_api_interfaces::VideoColorSpace, enumerable)]
+struct VideoColorSpacePrototypeDeclaration {
+    #[webapi(accessor_property, resolved_getter = slot_getter, data = v8str(scope, PRIMARIES_SLOT))]
+    primaries: (),
+    #[webapi(accessor_property, resolved_getter = slot_getter, data = v8str(scope, TRANSFER_SLOT))]
+    transfer: (),
+    #[webapi(accessor_property, resolved_getter = slot_getter, data = v8str(scope, MATRIX_SLOT))]
+    matrix: (),
+    #[webapi(accessor_property, resolved_getter = slot_getter, data = v8str(scope, FULL_RANGE_SLOT))]
+    full_range: (),
+    #[webapi(method = "toJSON", length = 0, resolved_callback = to_json_callback)]
+    to_json: (),
+}
+
+pub fn install_template<'s>(
+    scope: &mut v8::PinScope<'s, '_, ()>,
+    template: v8::Local<'s, v8::FunctionTemplate>,
+) {
+    let prototype = template.prototype_template(scope);
+    VideoColorSpacePrototypeDeclaration::initialize_prototype_template(scope, prototype);
+}
+
+pub fn constructor<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    if !args.is_construct_call() {
+        throw_type_error(scope, "VideoColorSpace requires the 'new' operator.");
+        return;
+    }
+    let Some(parsed) = webidl::parse_args::<VideoColorSpaceConstructorArgs>(scope, &args) else {
+        return;
+    };
+    VideoColorSpaceObjectDeclaration::new()
+        .initialize(scope, args.this())
+        .expect("native VideoColorSpace branding");
+    parsed
+        .init
+        .initialize_snapshot(scope, args.this())
+        .expect("VideoColorSpace slots initialize");
+    moli_v8_util::apply_webidl_constructor_prototype_fallback(
+        scope,
+        args.this(),
+        args.new_target(),
+        "VideoColorSpace",
+    );
+    rv.set(args.this().into());
+}
+
+impl From<VideoColorSpaceInit> for ColorSpace {
+    fn from(init: VideoColorSpaceInit) -> Self {
+        Self {
+            full_range: init.full_range,
+            matrix: init.matrix.map(|v| v.0),
+            primaries: init.primaries.map(|v| v.0),
+            transfer: init.transfer.map(|v| v.0),
+        }
+    }
+}
+
+impl From<ColorSpace> for VideoColorSpaceInit {
+    fn from(color: ColorSpace) -> Self {
+        Self {
+            full_range: color.full_range,
+            matrix: color.matrix.map(VideoMatrixCoefficients),
+            primaries: color.primaries.map(VideoColorPrimaries),
+            transfer: color.transfer.map(VideoTransferCharacteristics),
+        }
+    }
+}
+
+impl VideoColorSpaceInit {
+    pub(super) fn from_native_object<'s>(
+        scope: &mut v8::PinScope<'s, '_>,
+        object: v8::Local<'s, v8::Object>,
+    ) -> Self {
+        fn token<'s, T: webidl::WebIdlEnum>(
+            scope: &mut v8::PinScope<'s, '_>,
+            object: v8::Local<'s, v8::Object>,
+            slot: &str,
+        ) -> Option<T> {
+            let value = get_private_value(scope, object, slot).expect("native color space slot");
+            (!value.is_null())
+                .then(|| T::parse_token(&value.to_rust_string_lossy(scope)))
+                .flatten()
+        }
+        let full_range =
+            get_private_value(scope, object, FULL_RANGE_SLOT).expect("native color range");
+        Self {
+            full_range: (!full_range.is_null()).then(|| full_range.boolean_value(scope)),
+            matrix: token(scope, object, MATRIX_SLOT),
+            primaries: token(scope, object, PRIMARIES_SLOT),
+            transfer: token(scope, object, TRANSFER_SLOT),
+        }
+    }
+    pub(super) fn build<'s>(&self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object> {
+        let object = VideoColorSpaceObjectDeclaration::new()
+            .bind(scope)
+            .expect("native VideoColorSpace");
+        self.initialize_snapshot(scope, object)
+            .expect("VideoColorSpace slots initialize");
+        object
+    }
+}
+
+fn slot_getter<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    instance: WebApiInstance<'s>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    let slot = args.data().to_rust_string_lossy(scope);
+    let target = instance.target();
+    rv.set(get_private_value(scope, target, &slot).expect("VideoColorSpace slot"));
+}
+
+fn to_json_callback<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    instance: WebApiInstance<'s>,
+    _args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    let target = instance.target();
+    // Return a fresh dictionary in the method's realm using native getter
+    // values, ignoring shadowing author properties and prototype setters.
+    let json = VideoColorSpaceJsonDeclaration::new(
+        get_private_value(scope, target, FULL_RANGE_SLOT).expect("VideoColorSpace fullRange"),
+        get_private_value(scope, target, MATRIX_SLOT).expect("VideoColorSpace matrix"),
+        get_private_value(scope, target, PRIMARIES_SLOT).expect("VideoColorSpace primaries"),
+        get_private_value(scope, target, TRANSFER_SLOT).expect("VideoColorSpace transfer"),
+    );
+    let Ok(json) = json.bind(scope) else {
+        return;
+    };
+    rv.set(json.into());
+}

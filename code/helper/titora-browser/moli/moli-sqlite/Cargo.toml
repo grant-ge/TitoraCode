@@ -1,0 +1,22 @@
+[package]
+license.workspace = true
+name = "moli-sqlite"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+test-support = []
+
+[dependencies]
+parking_lot = "0.13.0"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tracing = "0.1.41"
+
+[dev-dependencies]
+tempfile = "3.23.0"
+tokio = { version = "1.53.1", features = ["macros", "test-util"] }
+
+[lints]
+workspace = true

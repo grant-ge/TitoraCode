@@ -1,0 +1,250 @@
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+pub(crate) const IMAGE_DECODE_SLOTS: usize = 64;
+pub(crate) const MAX_QUEUED_IMAGE_BYTES: usize = 256 * 1024 * 1024;
+pub(crate) const MAX_RETAINED_IMAGE_DECODED_BYTES: usize = 256 * 1024 * 1024;
+
+#[derive(Clone)]
+pub(crate) struct SharedImageResourceBudget {
+    slots: Arc<Semaphore>,
+    state: Arc<Mutex<ImageResourceBudgetState>>,
+}
+
+impl Default for SharedImageResourceBudget {
+    fn default() -> Self {
+        Self {
+            slots: Arc::new(Semaphore::new(IMAGE_DECODE_SLOTS)),
+            state: Arc::default(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct ImageResourceBudgetState {
+    queued_bytes: usize,
+    decoded_bytes: usize,
+    peak_decoded_bytes: usize,
+    raster_decodes: u64,
+    raster_output_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ImageResourceBudgetError {
+    QueueByteLimit,
+    DecodedByteLimit,
+}
+
+impl SharedImageResourceBudget {
+    pub(crate) fn shares_domain(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.state, &other.state)
+    }
+
+    /// Never block the page thread: it needs to drain completions to free slots.
+    /// The queue covers input bytes, per-request storage, and a measured
+    /// SVG tree while it waits for the page to authorize a replacement.
+    pub(crate) fn admit_job(
+        &self,
+        waiting_bytes: usize,
+    ) -> Result<ImageDecodeJob, ImageResourceBudgetError> {
+        match self.slots.clone().try_acquire_owned() {
+            Ok(slot) => Ok(ImageDecodeJob::Active(slot)),
+            Err(_) => self
+                .reserve_queued(waiting_bytes)
+                .map(ImageDecodeJob::Waiting),
+        }
+    }
+
+    pub(crate) fn reserve_queued(
+        &self,
+        queued_bytes: usize,
+    ) -> Result<ImageQueuedBytesPermit, ImageResourceBudgetError> {
+        let mut state = self.state.lock();
+        let next_queued = state
+            .queued_bytes
+            .checked_add(queued_bytes)
+            .ok_or(ImageResourceBudgetError::QueueByteLimit)?;
+        if next_queued > MAX_QUEUED_IMAGE_BYTES {
+            return Err(ImageResourceBudgetError::QueueByteLimit);
+        }
+        state.queued_bytes = next_queued;
+        Ok(ImageQueuedBytesPermit {
+            budget: self.clone(),
+            queued_bytes,
+        })
+    }
+
+    pub(crate) fn reserve_decoded(
+        &self,
+        decoded_bytes: usize,
+    ) -> Result<ImageDecodedBytesPermit, ImageResourceBudgetError> {
+        let mut state = self.state.lock();
+        let next = state
+            .decoded_bytes
+            .checked_add(decoded_bytes)
+            .filter(|&bytes| bytes <= MAX_RETAINED_IMAGE_DECODED_BYTES)
+            .ok_or(ImageResourceBudgetError::DecodedByteLimit)?;
+        state.decoded_bytes = next;
+        state.peak_decoded_bytes = state.peak_decoded_bytes.max(next);
+        Ok(ImageDecodedBytesPermit {
+            budget: self.clone(),
+            decoded_bytes,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn raster_stats(&self) -> (u64, u64, usize) {
+        let state = self.state.lock();
+        (
+            state.raster_decodes,
+            state.raster_output_bytes,
+            state.peak_decoded_bytes,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn counters(&self) -> (usize, usize, usize) {
+        let state = self.state.lock();
+        let jobs = IMAGE_DECODE_SLOTS - self.slots.available_permits();
+        (jobs, state.queued_bytes, state.decoded_bytes)
+    }
+}
+
+pub(crate) enum ImageDecodeJob {
+    Active(OwnedSemaphorePermit),
+    Waiting(ImageQueuedBytesPermit),
+}
+
+impl ImageDecodeJob {
+    pub(crate) async fn start(self) -> (OwnedSemaphorePermit, Option<ImageQueuedBytesPermit>) {
+        match self {
+            Self::Active(slot) => (slot, None),
+            Self::Waiting(reservation) => {
+                let slot = reservation
+                    .budget
+                    .slots
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .expect("the image decoder never closes its semaphore");
+                (slot, Some(reservation))
+            }
+        }
+    }
+}
+
+pub(crate) struct ImageQueuedBytesPermit {
+    budget: SharedImageResourceBudget,
+    queued_bytes: usize,
+}
+
+impl Drop for ImageQueuedBytesPermit {
+    fn drop(&mut self) {
+        self.budget.state.lock().queued_bytes -= self.queued_bytes;
+    }
+}
+
+pub(crate) struct ImageDecodedBytesPermit {
+    pub(super) budget: SharedImageResourceBudget,
+    decoded_bytes: usize,
+}
+
+impl ImageDecodedBytesPermit {
+    /// Release the temporary decode surface after the final output is ready.
+    pub(crate) fn shrink_to(&mut self, bytes: usize) {
+        assert!(bytes <= self.decoded_bytes);
+        if self.decoded_bytes != bytes {
+            self.budget.state.lock().decoded_bytes -= self.decoded_bytes - bytes;
+            self.decoded_bytes = bytes;
+        }
+    }
+
+    pub(crate) fn record_raster(
+        &self,
+        source: moli_image::RasterImageMetadata,
+        encoded_bytes: usize,
+        image: &moli_image::RgbaImage,
+    ) {
+        let (decodes, total_bytes, peak_bytes) = {
+            let mut state = self.budget.state.lock();
+            state.raster_decodes += 1;
+            state.raster_output_bytes += u64::from(image.width) * u64::from(image.height) * 4;
+            (
+                state.raster_decodes,
+                state.raster_output_bytes,
+                state.peak_decoded_bytes,
+            )
+        };
+        tracing::trace!(
+            ?source,
+            encoded_bytes,
+            width = image.width,
+            height = image.height,
+            decodes,
+            total_bytes,
+            peak_bytes,
+            "decoded raster"
+        );
+    }
+
+    pub(crate) fn belongs_to(&self, budget: &SharedImageResourceBudget) -> bool {
+        self.budget.shares_domain(budget)
+    }
+}
+
+impl Drop for ImageDecodedBytesPermit {
+    fn drop(&mut self) {
+        if self.decoded_bytes != 0 {
+            self.budget.state.lock().decoded_bytes -= self.decoded_bytes;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queue_admission_is_bounded_and_drop_releases_every_charge() {
+        let budget = SharedImageResourceBudget::default();
+        let permits = (0..IMAGE_DECODE_SLOTS)
+            .map(|_| budget.admit_job(1).expect("job within the bound"))
+            .collect::<Vec<_>>();
+        assert_eq!(budget.counters(), (IMAGE_DECODE_SLOTS, 0, 0));
+        let waiting = budget.admit_job(MAX_QUEUED_IMAGE_BYTES).unwrap();
+        assert!(matches!(
+            budget.admit_job(1),
+            Err(ImageResourceBudgetError::QueueByteLimit)
+        ));
+        drop(waiting);
+        assert_eq!(budget.counters(), (IMAGE_DECODE_SLOTS, 0, 0));
+        drop(permits);
+
+        let encoded = budget
+            .reserve_queued(MAX_QUEUED_IMAGE_BYTES)
+            .expect("the exact encoded-byte bound is admitted");
+        assert!(matches!(
+            budget.reserve_queued(1),
+            Err(ImageResourceBudgetError::QueueByteLimit)
+        ));
+        drop(encoded);
+        assert_eq!(budget.counters(), (0, 0, 0));
+    }
+
+    #[test]
+    fn decoded_resource_charge_lives_exactly_as_long_as_its_permit() {
+        let budget = SharedImageResourceBudget::default();
+        let permit = budget
+            .reserve_decoded(MAX_RETAINED_IMAGE_DECODED_BYTES)
+            .expect("the exact decoded-byte bound is admitted");
+        assert!(matches!(
+            budget.reserve_decoded(1),
+            Err(ImageResourceBudgetError::DecodedByteLimit)
+        ));
+        assert_eq!(budget.counters(), (0, 0, MAX_RETAINED_IMAGE_DECODED_BYTES));
+        drop(permit);
+        assert_eq!(budget.counters(), (0, 0, 0));
+    }
+}

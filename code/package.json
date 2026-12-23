@@ -1,10 +1,13 @@
 {
   "name": "titora-code",
-  "version": "1.4.21",
+  "version": "1.4.22",
   "description": "Desktop workspace for Claude Code and Codex terminals",
   "author": "TitoraCode contributors",
   "scripts": {
     "dev": "node build/desktop.cjs dev",
+    "browser:build": "bash helper/titora-browser/build.sh",
+    "browser:preview": "TITORA_MOLIO_PREVIEW=1 node build/desktop.cjs dev",
+    "browser:test": "node tests/bench/titora-browser.mjs",
     "build": "node build/desktop.cjs build",
     "pack": "node build/desktop.cjs pack",
     "dist": "npm run tauri:release -- --local",

@@ -1,0 +1,139 @@
+use super::*;
+use crate::native_bridge::{
+    ComputedStyleDescriptor, ComputedStylePseudoKey, ComputedStyleTargetKey, NativeNodeReference,
+    node_runtime_and_handle_from_object,
+};
+use crate::util::{ContextHostLifecycle, install_context_host_pointer_slot};
+
+#[test]
+fn native_node_identity_requires_a_live_wrapper_or_explicit_owner_context() {
+    let mut vm = new_storage_test_vm("https://native-bridge-owner.test/");
+    vm.eval("globalThis.nativeNode = document.createElement('div')")
+        .unwrap();
+    vm.with_default_context_scope_and_checkpoint_for_test(|scope, host_ptr| {
+        let global = scope.get_current_context().global(scope);
+        let key = v8::String::new(scope, "nativeNode").unwrap();
+        let value = global.get(scope, key.into()).unwrap();
+        let native = v8::Local::<v8::Object>::try_from(value).unwrap();
+        let (owner, handle) = node_runtime_and_handle_from_object(scope, native).unwrap();
+        assert_eq!(owner, host_ptr);
+        let reflector = native.get_internal_field(scope, 0).unwrap();
+
+        // This V8-only fixture has a real, colliding reflector ID but no host.
+        // Looking up that ID in the caller's bridge would return nativeNode.
+        let context = v8::Context::new(scope, Default::default());
+        let unowned = {
+            let scope = &mut v8::ContextScope::new(scope, context);
+            let template = v8::ObjectTemplate::new(scope);
+            template.set_internal_field_count(1);
+            let object = template.new_instance(scope).unwrap();
+            assert!(object.set_internal_field(0, reflector));
+            crate::web_api_interfaces::Node::DESCRIPTOR
+                .initialize(scope, object)
+                .unwrap();
+            v8::Global::new(scope, object)
+        };
+        let unowned = v8::Local::new(scope, &unowned);
+        assert!(
+            node_runtime_and_handle_from_object(scope, unowned).is_err(),
+            "a reflector without its owning host must not borrow the caller's identity"
+        );
+        assert!(NativeNodeReference::from_object(scope, unowned).is_none());
+
+        // Give the wrapper a separate producer realm whose host can retire
+        // while the caller still has a valid bridge with the same reflector.
+        let producer = v8::Context::new(scope, Default::default());
+        let lifecycle = std::rc::Rc::new(std::cell::Cell::new(ContextHostLifecycle::Active));
+        install_context_host_pointer_slot(producer, host_ptr, lifecycle.clone());
+        let token = {
+            let scope = &mut v8::ContextScope::new(scope, producer);
+            v8::Global::new(scope, v8::Object::new(scope))
+        };
+        let token = v8::Local::new(scope, token);
+        crate::util::set_private_value(scope, unowned, "__moliNativeBridgeOwner", token.into());
+        let node = NativeNodeReference::from_object(scope, unowned)
+            .and_then(|node| node.tree_node())
+            .unwrap();
+        assert_eq!((node.runtime_ptr, node.handle), (owner, handle));
+
+        // ToNumber would convert a boxed ID back to the genuine reflector.
+        let boxed = v8::Local::<v8::Number>::try_from(reflector)
+            .unwrap()
+            .to_object(scope)
+            .unwrap();
+        assert!(unowned.set_internal_field(0, boxed.into()));
+        assert!(NativeNodeReference::from_object(scope, unowned).is_none());
+        assert!(unowned.set_internal_field(0, reflector));
+
+        for state in [
+            ContextHostLifecycle::Detached,
+            ContextHostLifecycle::Destroyed,
+        ] {
+            lifecycle.set(state);
+            assert!(NativeNodeReference::from_object(scope, unowned).is_none());
+        }
+        assert_eq!(
+            node_runtime_and_handle_from_object(scope, native).unwrap(),
+            (owner, handle),
+            "the genuine wrapper still resolves to its native identity"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn native_node_wrapper_materialization_requires_a_host_for_the_current_context() {
+    let mut vm = new_storage_test_vm("https://native-bridge-context.test/");
+    vm.eval("globalThis.nativeNode = document.createElement('div')")
+        .unwrap();
+    vm.with_default_context_scope_and_checkpoint_for_test(|scope, host_ptr| {
+        let global = scope.get_current_context().global(scope);
+        let key = v8::String::new(scope, "nativeNode").unwrap();
+        let value = global.get(scope, key.into()).unwrap();
+        let native = v8::Local::<v8::Object>::try_from(value).unwrap();
+        let (_, handle) = node_runtime_and_handle_from_object(scope, native).unwrap();
+        let descriptor = ComputedStyleDescriptor::new(
+            ComputedStylePseudoKey::Originating,
+            ComputedStyleTargetKey::Dynamic,
+        );
+
+        let context = v8::Context::new(scope, Default::default());
+        {
+            let scope = &mut v8::ContextScope::new(scope, context);
+            assert!(
+                unsafe { &mut *host_ptr }
+                    .native_bridge_mut()
+                    .wrap_handle(scope, host_ptr, handle)
+                    .is_none(),
+                "an unowned context must not receive a cached or newly created native wrapper"
+            );
+            assert!(
+                unsafe { &mut *host_ptr }
+                    .native_bridge_mut()
+                    .create_computed_style(scope, host_ptr, handle, descriptor.clone())
+                    .is_none(),
+                "NewObject declarations also require an owning host"
+            );
+        }
+        let wrapper = unsafe { &mut *host_ptr }
+            .native_bridge_mut()
+            .wrap_handle(scope, host_ptr, handle)
+            .unwrap();
+        assert_eq!(wrapper, native, "the owning context keeps wrapper identity");
+        let first = unsafe { &mut *host_ptr }
+            .native_bridge_mut()
+            .create_computed_style(scope, host_ptr, handle, descriptor.clone())
+            .unwrap();
+        let second = unsafe { &mut *host_ptr }
+            .native_bridge_mut()
+            .create_computed_style(scope, host_ptr, handle, descriptor)
+            .unwrap();
+        assert_ne!(
+            first, second,
+            "computed style declarations remain NewObject"
+        );
+        Ok(())
+    })
+    .unwrap();
+}

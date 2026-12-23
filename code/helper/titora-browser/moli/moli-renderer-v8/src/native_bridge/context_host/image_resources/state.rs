@@ -1,0 +1,1221 @@
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::{Arc, Weak},
+};
+
+use moli_layout::{LayoutImageContent, LayoutImageResource, ReplacedMetrics};
+use parking_lot::Mutex;
+
+use super::{
+    ImageResourceRequestIdentity, ImageResponseDescriptor,
+    css::CssImageResourceStore,
+    decode::{DecodeInbox, DecodeMessage, ImageDecodeCoordinator},
+    preload::{ScannedImagePreloadStore, SharedScannedImagePreloadLoad},
+};
+use crate::native_bridge::context_host::visual_resource_generation::VisualResourceGeneration;
+use crate::types::ImageRequestKey;
+use crate::{document_runtime::DomHandle, resource::ImageSource};
+
+pub(in crate::native_bridge::context_host) struct ImageResourceStore {
+    slots: HashMap<DomHandle, ImageResourceSlot>,
+    // Only accepted screen layout attaches an image. Detaching it leaves
+    // the request and its consumers (decode(), canvas, etc.) untouched.
+    bindings: RefCell<HashMap<DomHandle, ImageLayoutBinding>>,
+    // Removal ends a presentation immediately. A remove + reinsert before
+    // layout can still reuse the very same principal box.
+    removed_bindings: RefCell<HashMap<DomHandle, Vec<DomHandle>>>,
+    ready_by_request: ReadyImageResourceIndex,
+    pub(super) css: CssImageResourceStore,
+    pub(super) scanned: ScannedImagePreloadStore,
+    pub(super) decode: ImageDecodeCoordinator,
+    visual_generation: VisualResourceGeneration,
+}
+
+struct ImageResourceSlot {
+    identity: ImageResourceRequestIdentity,
+    state: ImageResourceState,
+    scanned_preload: Option<SharedScannedImagePreloadLoad>,
+}
+
+enum ImageResourceState {
+    Pending,
+    DecodeQueued(ImageResponseDescriptor, Arc<DecodeInbox>),
+    Ready(Arc<ReadyImageResource>),
+    Failed,
+}
+
+struct ImageLayoutBinding {
+    document: DomHandle,
+    // Embedded CSS is laid out separately from the outer SVG viewport.
+    svg_root: Option<DomHandle>,
+    // Temporary mark consumed by the same layout pass's retain call.
+    seen: bool,
+    // A binding owns display content, never the request (which would keep
+    // its URL in the Document's list of available images).
+    displayed: Option<LayoutImage>,
+}
+
+#[derive(Clone)]
+struct LayoutImage {
+    source: Option<Arc<ImageSource>>,
+    size: LayoutImageSize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct LayoutImageSize {
+    // Painting needs a concrete object size even when auto layout only has
+    // a ratio. Keep both with the displayed image across pending requests.
+    concrete: (f32, f32),
+    ratio_only: Option<f32>,
+}
+
+impl LayoutImageSize {
+    pub(super) fn replaced_metrics(self) -> ReplacedMetrics {
+        if let Some(ratio) = self.ratio_only {
+            return ReplacedMetrics {
+                intrinsic_ratio: Some(ratio),
+                ..ReplacedMetrics::default()
+            };
+        }
+        ReplacedMetrics {
+            intrinsic_width: Some(self.concrete.0),
+            intrinsic_height: Some(self.concrete.1),
+            ..ReplacedMetrics::default()
+        }
+    }
+}
+
+impl ImageResourceSlot {
+    fn layout_image(&self) -> Option<LayoutImage> {
+        let ImageResourceState::Ready(resource) = &self.state else {
+            return None;
+        };
+        let ratio_only = match resource.descriptor.decode_metadata {
+            super::ImageDecodeMetadata::Svg(metadata)
+                if metadata.intrinsic_width.is_none() && metadata.intrinsic_height.is_none() =>
+            {
+                metadata.intrinsic_ratio
+            }
+            _ => None,
+        };
+        Some(LayoutImage {
+            source: resource.render_source().cloned(),
+            size: LayoutImageSize {
+                concrete: intrinsic_dimensions(resource, self.identity.request_key.density()),
+                ratio_only,
+            },
+        })
+    }
+}
+
+pub(super) struct ReadyImageResource {
+    pub(super) descriptor: ImageResponseDescriptor,
+    source: ReadySource,
+}
+
+enum ReadySource {
+    MetadataOnly,
+    CanvasOnly(Arc<ImageSource>),
+    Renderable(Arc<ImageSource>),
+}
+
+impl ReadyImageResource {
+    pub(super) fn renderable(
+        descriptor: ImageResponseDescriptor,
+        source: Arc<ImageSource>,
+    ) -> Self {
+        Self {
+            descriptor,
+            source: ReadySource::Renderable(source),
+        }
+    }
+
+    pub(super) fn render_source(&self) -> Option<&Arc<ImageSource>> {
+        match &self.source {
+            ReadySource::Renderable(source) => Some(source),
+            ReadySource::MetadataOnly | ReadySource::CanvasOnly(_) => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn metadata_only(descriptor: ImageResponseDescriptor) -> Self {
+        Self {
+            descriptor,
+            source: ReadySource::MetadataOnly,
+        }
+    }
+
+    pub(super) fn for_layout(&self, density: f64) -> Option<LayoutImageResource> {
+        Some(layout_image(
+            self.render_source()?,
+            intrinsic_dimensions(self, density),
+        ))
+    }
+}
+
+fn layout_image(
+    decoded: &ImageSource,
+    (intrinsic_width, intrinsic_height): (f32, f32),
+) -> LayoutImageResource {
+    let content = match decoded {
+        ImageSource::Raster(source) => {
+            LayoutImageContent::Raster(moli_layout::PaintImageResource::Source(source.clone()))
+        }
+        ImageSource::Svg { document, .. } => LayoutImageContent::SvgSource(document.clone()),
+    };
+    LayoutImageResource {
+        intrinsic_width,
+        intrinsic_height,
+        content,
+    }
+}
+
+/// Weak per-Document exact-request index shared by HTML image slots and CSS
+/// image slots: each Document's HTML "list of available images".
+///
+/// The index owns no drawable source. It only lets independent consumers of
+/// the same URL/CORS/density tuple in one Document reuse an immutable resource
+/// while at least one slot of that Document still retains it.
+///
+/// It is keyed by Document because a hit skips the network request. The spec
+/// lets a user agent copy entries between Documents only with "ignore
+/// higher-layer caching" unset, so a copy must still honour HTTP caching
+/// (`Cache-Control: no-store`, revalidation). This index does not track
+/// cacheability, so it never crosses a Document boundary. Another Document,
+/// for example a frame asking for the same URL, issues its own request.
+/// A renderer cache hit can still share decoded content after that request
+/// has passed its own policy checks.
+#[derive(Clone, Default)]
+pub(super) struct ReadyImageResourceIndex {
+    inner: Arc<Mutex<ReadyImageResourceSnapshot>>,
+}
+
+type ReadyImageResourcesByDocument =
+    HashMap<DomHandle, HashMap<ImageRequestKey, Weak<ReadyImageResource>>>;
+
+/// Freezes the exact requests available to a paint without keeping their
+/// decoded content alive after the owning slots are retired.
+#[derive(Clone, Default)]
+pub(super) struct ReadyImageResourceSnapshot(Arc<ReadyImageResourcesByDocument>);
+
+impl ReadyImageResourceSnapshot {
+    fn get(
+        &self,
+        document: DomHandle,
+        request: &ImageRequestKey,
+    ) -> Option<Arc<ReadyImageResource>> {
+        self.0
+            .get(&document)
+            .and_then(|requests| requests.get(request))
+            .and_then(Weak::upgrade)
+    }
+
+    /// CSS paint needs a drawable source.
+    /// An HTML image slot can be metadata-ready under `Mock` layout; treating
+    /// that entry as paint-ready would suppress the CSS consumer's fetch while
+    /// providing neither pixels nor a vector tree.
+    pub(super) fn get_drawable(
+        &self,
+        document: DomHandle,
+        request: &ImageRequestKey,
+    ) -> Option<Arc<ReadyImageResource>> {
+        self.get(document, request)
+            .filter(|resource| resource.render_source().is_some())
+    }
+}
+
+impl ReadyImageResourceIndex {
+    pub(super) fn snapshot(&self) -> ReadyImageResourceSnapshot {
+        self.inner.lock().clone()
+    }
+
+    pub(super) fn get(
+        &self,
+        document: DomHandle,
+        request: &ImageRequestKey,
+    ) -> Option<Arc<ReadyImageResource>> {
+        self.inner.lock().get(document, request)
+    }
+
+    pub(super) fn get_drawable(
+        &self,
+        document: DomHandle,
+        request: &ImageRequestKey,
+    ) -> Option<Arc<ReadyImageResource>> {
+        self.inner.lock().get_drawable(document, request)
+    }
+
+    pub(super) fn insert(
+        &self,
+        document: DomHandle,
+        request: ImageRequestKey,
+        resource: &Arc<ReadyImageResource>,
+    ) {
+        Arc::make_mut(&mut self.inner.lock().0)
+            .entry(document)
+            .or_default()
+            .insert(request, Arc::downgrade(resource));
+    }
+
+    pub(super) fn contains_live(&self, document: DomHandle, request: &ImageRequestKey) -> bool {
+        self.inner
+            .lock()
+            .0
+            .get(&document)
+            .and_then(|requests| requests.get(request))
+            .is_some_and(|resource| resource.strong_count() > 0)
+    }
+
+    pub(super) fn prune_dead(&self) {
+        let mut inner = self.inner.lock();
+        let documents = Arc::make_mut(&mut inner.0);
+        documents.retain(|_, requests| {
+            requests.retain(|_, resource| resource.strong_count() > 0);
+            !requests.is_empty()
+        });
+    }
+}
+
+impl Default for ImageResourceStore {
+    fn default() -> Self {
+        Self::new(VisualResourceGeneration::default())
+    }
+}
+
+impl ImageResourceStore {
+    pub(in crate::native_bridge::context_host) fn new(
+        visual_generation: VisualResourceGeneration,
+    ) -> Self {
+        let ready_by_request = ReadyImageResourceIndex::default();
+        let decode = ImageDecodeCoordinator::default();
+        Self {
+            slots: HashMap::new(),
+            bindings: RefCell::default(),
+            removed_bindings: RefCell::default(),
+            css: CssImageResourceStore::new(ready_by_request.clone(), visual_generation.clone()),
+            scanned: ScannedImagePreloadStore::new(
+                ready_by_request.clone(),
+                decode.clone(),
+                visual_generation.clone(),
+            ),
+            ready_by_request,
+            decode,
+            visual_generation,
+        }
+    }
+
+    pub(super) fn begin(&mut self, identity: ImageResourceRequestIdentity) {
+        let state = self
+            .ready_by_request
+            .get(identity.document_handle, &identity.request_key)
+            // A scanned response still needs an exact claim and the
+            // element's own response and canvas checks.
+            .filter(|_| !self.scanned.contains(&identity))
+            .map(ImageResourceState::Ready)
+            .unwrap_or(ImageResourceState::Pending);
+        let element = identity.element;
+        self.slots.insert(
+            element,
+            ImageResourceSlot {
+                identity,
+                state,
+                scanned_preload: None,
+            },
+        );
+        self.update_binding(element);
+    }
+
+    /// The request can progress while detached. A pending request leaves a
+    /// continuous binding alone, including across multiple reselections.
+    fn update_binding(&mut self, element: DomHandle) {
+        let slot = &self.slots[&element];
+        let bindings = self.bindings.get_mut();
+        if let Some(binding) = bindings.get_mut(&element) {
+            if binding.document != slot.identity.document_handle {
+                bindings.remove(&element);
+            } else if matches!(
+                slot.state,
+                ImageResourceState::Ready(_) | ImageResourceState::Failed
+            ) {
+                binding.displayed = slot.layout_image();
+            }
+        }
+        self.visual_generation.bump();
+    }
+
+    pub(super) fn identity(&self, element: DomHandle) -> Option<&ImageResourceRequestIdentity> {
+        Some(&self.slots.get(&element)?.identity)
+    }
+
+    pub(super) fn claim_scanned_preload(
+        &mut self,
+        element: DomHandle,
+    ) -> Option<SharedScannedImagePreloadLoad> {
+        let identity = self.identity(element)?.clone();
+        let load = self.scanned.claim(&identity)?;
+        let slot = self
+            .slots
+            .get_mut(&element)
+            .expect("a claimed image preload must retain its exact element slot");
+        slot.scanned_preload = Some(load.clone());
+        Some(load)
+    }
+
+    pub(super) fn mark_decode_queued(
+        &mut self,
+        identity: &ImageResourceRequestIdentity,
+        descriptor: ImageResponseDescriptor,
+    ) -> Option<Weak<DecodeInbox>> {
+        let slot = self.slots.get_mut(&identity.element)?;
+        if slot.identity != *identity || !matches!(slot.state, ImageResourceState::Pending) {
+            return None;
+        }
+        slot.scanned_preload = None;
+        // A replaced slot drops any outstanding reservation request. The
+        // decoder can post a message, but never access a display binding.
+        let inbox = Arc::default();
+        let sender = Arc::downgrade(&inbox);
+        slot.state = ImageResourceState::DecodeQueued(descriptor, inbox);
+        Some(sender)
+    }
+
+    pub(super) fn decode_inbox(
+        &self,
+        element: DomHandle,
+        sequence: super::super::ImageLoadEventId,
+    ) -> Option<&DecodeInbox> {
+        let slot = self.slots.get(&element)?;
+        match &slot.state {
+            ImageResourceState::DecodeQueued(_, inbox) if slot.identity.sequence == sequence => {
+                Some(inbox)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn service_svg_budget_request(
+        &mut self,
+        identity: &ImageResourceRequestIdentity,
+        discard_paint: impl FnOnce(),
+    ) -> bool {
+        let Some(inbox) = self.decode_inbox(identity.element, identity.sequence) else {
+            return false;
+        };
+        let Some(DecodeMessage::ReserveSvg(request)) = inbox.lock().take() else {
+            return false;
+        };
+        request.fulfill(self.decode.cache(), || {
+            // A raster binding retains recoverable input. Its idle pixels
+            // have already been reclaimed by the cache. Only a replaced SVG
+            // tree can release more decoded bytes by dropping the binding.
+            discard_paint();
+            let bindings = self.bindings.get_mut();
+            let Some(decoded) = bindings
+                .get(&identity.element)
+                .and_then(|binding| binding.displayed.as_ref()?.source.as_ref())
+            else {
+                return;
+            };
+            if !matches!(decoded.as_ref(), ImageSource::Svg { .. }) {
+                return;
+            }
+            let matching: Vec<_> = bindings
+                .iter()
+                .filter_map(|(&element, binding)| {
+                    Arc::ptr_eq(binding.displayed.as_ref()?.source.as_ref()?, decoded)
+                        .then_some(element)
+                })
+                .collect();
+            if matching.len() == Arc::strong_count(decoded) {
+                for element in matching {
+                    if let Some(image) = bindings
+                        .get_mut(&element)
+                        .and_then(|binding| binding.displayed.as_mut())
+                    {
+                        image.source = None;
+                    }
+                }
+                self.visual_generation.bump();
+            }
+        });
+        true
+    }
+
+    pub(super) fn complete_metadata(
+        &mut self,
+        identity: &ImageResourceRequestIdentity,
+        descriptor: ImageResponseDescriptor,
+        encoded: crate::resource::EncodedImage,
+    ) -> bool {
+        // Even metadata-only pages can draw a local data image. Keep the
+        // accepted response on the normal source path. Re-parsing src at
+        // draw time could bypass the request's failure or its pixel budget.
+        let source = match descriptor.decode_metadata {
+            super::ImageDecodeMetadata::Raster(metadata)
+                if identity.request_key.url().starts_with("data:") =>
+            {
+                crate::resource::raster_cache::RasterSource::try_resident(
+                    self.decode.cache(),
+                    &encoded.payload,
+                    metadata,
+                )
+                .map_or(ReadySource::MetadataOnly, |raster| {
+                    ReadySource::CanvasOnly(Arc::new(ImageSource::Raster(raster)))
+                })
+            }
+            _ => ReadySource::MetadataOnly,
+        };
+        self.complete_ready(identity, ReadyImageResource { descriptor, source })
+    }
+
+    pub(super) fn complete_decode(
+        &mut self,
+        identity: &ImageResourceRequestIdentity,
+        ready: Arc<ImageSource>,
+    ) -> bool {
+        let descriptor = match self.slots.get(&identity.element) {
+            Some(ImageResourceSlot {
+                identity: current,
+                state: ImageResourceState::DecodeQueued(descriptor, _),
+                ..
+            }) if current == identity => descriptor.clone(),
+            _ => return false,
+        };
+        self.complete_ready(identity, ReadyImageResource::renderable(descriptor, ready))
+    }
+
+    /// Once Fetch has returned bytes, a URL hit may belong to a different
+    /// response. Only the element's own claimed preload can bypass decoding.
+    pub(super) fn complete_claimed_preload(
+        &mut self,
+        identity: &ImageResourceRequestIdentity,
+        descriptor: &ImageResponseDescriptor,
+        encoded: &crate::resource::EncodedImage,
+    ) -> bool {
+        let Some(decoded) = self
+            .slots
+            .get(&identity.element)
+            .filter(|slot| slot.identity == *identity)
+            .and_then(|slot| slot.scanned_preload.as_ref())
+            .and_then(|load| load.try_outcome())
+            .and_then(|outcome| outcome.source_for(descriptor, encoded))
+        else {
+            return false;
+        };
+        self.complete_ready(
+            identity,
+            ReadyImageResource::renderable(descriptor.clone(), decoded),
+        )
+    }
+
+    fn complete_ready(
+        &mut self,
+        identity: &ImageResourceRequestIdentity,
+        resource: ReadyImageResource,
+    ) -> bool {
+        let Some(slot) = self.slots.get_mut(&identity.element) else {
+            return false;
+        };
+        if slot.identity != *identity {
+            return false;
+        }
+        let resource = Arc::new(resource);
+        self.ready_by_request.insert(
+            identity.document_handle,
+            identity.request_key.clone(),
+            &resource,
+        );
+        slot.state = ImageResourceState::Ready(resource);
+        slot.scanned_preload = None;
+        self.update_binding(identity.element);
+        true
+    }
+
+    pub(super) fn fail(&mut self, identity: &ImageResourceRequestIdentity) -> bool {
+        let Some(slot) = self.slots.get_mut(&identity.element) else {
+            return false;
+        };
+        if slot.identity != *identity {
+            return false;
+        }
+        slot.state = ImageResourceState::Failed;
+        slot.scanned_preload = None;
+        self.update_binding(identity.element);
+        true
+    }
+
+    fn layout_image(&self, element: DomHandle) -> Option<LayoutImage> {
+        if let Some(binding) = self.bindings.borrow().get(&element) {
+            return binding.displayed.clone();
+        }
+        // A newly constructed box uses the current request on its first pass.
+        self.slots.get(&element)?.layout_image()
+    }
+
+    /// SVG caches its own paint, including images from embedded CSS. Only
+    /// compare identity here: a strong reference would pin the old decode
+    /// across the owner's budget check.
+    pub(super) fn svg_paint_source(
+        &self,
+        element: DomHandle,
+        svg_image: bool,
+    ) -> Weak<ImageSource> {
+        if !svg_image
+            && !self
+                .bindings
+                .borrow()
+                .get(&element)
+                .is_some_and(|binding| binding.svg_root.is_some())
+        {
+            return Weak::new();
+        }
+        self.layout_image(element)
+            .and_then(|image| image.source)
+            .as_ref()
+            .map(Arc::downgrade)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn ready_for_layout(&self, element: DomHandle) -> Option<LayoutImageResource> {
+        let image = self.layout_image(element)?;
+        Some(layout_image(image.source.as_deref()?, image.size.concrete))
+    }
+
+    pub(super) fn canvas_image_source(
+        &self,
+        element: DomHandle,
+        origin: &moli_url::WebOrigin,
+    ) -> Option<CanvasImageSource> {
+        let slot = self.slots.get(&element)?;
+        let ImageResourceState::Ready(resource) = &slot.state else {
+            return None;
+        };
+        let url = url::Url::parse(slot.identity.request_key.url()).ok()?;
+        let local_data = url.scheme() == "data";
+        let readable = local_data || resource.descriptor.readable_from_request_origin;
+        if !local_data && url.scheme() != "file" && (!readable || !origin.same_origin_url(&url)) {
+            return None;
+        }
+        let density = slot.identity.request_key.density();
+        let density = if density > 0.0 { density } else { 1.0 };
+        Some(CanvasImageSource {
+            source: match &resource.source {
+                ReadySource::CanvasOnly(source) | ReadySource::Renderable(source) => source.clone(),
+                ReadySource::MetadataOnly => return None,
+            },
+            metadata: resource.descriptor.decode_metadata,
+            density,
+            readable,
+        })
+    }
+
+    pub(super) fn ready(&self, element: DomHandle) -> Option<&ReadyImageResource> {
+        match &self.slots.get(&element)?.state {
+            ImageResourceState::Ready(resource) => Some(resource),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_ready(&self, element: DomHandle) -> bool {
+        self.ready(element).is_some()
+    }
+
+    pub(super) fn potential_availability(&self, element: DomHandle) -> Option<bool> {
+        self.slots
+            .get(&element)
+            .map(|slot| !matches!(slot.state, ImageResourceState::Failed))
+    }
+
+    pub(super) fn has_ready_request(
+        &self,
+        document: DomHandle,
+        request_key: &ImageRequestKey,
+    ) -> bool {
+        self.ready_by_request.contains_live(document, request_key)
+    }
+
+    pub(super) fn layout_size(&self, element: DomHandle) -> Option<LayoutImageSize> {
+        Some(self.layout_image(element)?.size)
+    }
+
+    pub(super) fn intrinsic_dimensions(&self, element: DomHandle) -> Option<(f32, f32)> {
+        Some(self.layout_size(element)?.concrete)
+    }
+
+    pub(super) fn natural_dimensions(&self, element: DomHandle) -> Option<(u32, u32)> {
+        let slot = self.slots.get(&element)?;
+        let ImageResourceState::Ready(resource) = &slot.state else {
+            return None;
+        };
+        let density = slot.identity.request_key.density();
+        let (width, height) = match resource.descriptor.decode_metadata {
+            super::ImageDecodeMetadata::Raster(_) => intrinsic_dimensions(resource, density),
+            super::ImageDecodeMetadata::Svg(metadata) => {
+                let (width, height) = metadata.density_corrected_natural_size(density);
+                (width.round(), height.round())
+            }
+        };
+        Some((width.max(0.0) as u32, height.max(0.0) as u32))
+    }
+
+    pub(super) fn retire_request(&mut self, element: DomHandle) -> bool {
+        if self.slots.remove(&element).is_none() {
+            return false;
+        }
+        self.prune_dead_ready_requests();
+        self.visual_generation.bump();
+        true
+    }
+
+    pub(super) fn retire_element(&mut self, element: DomHandle) -> bool {
+        if let Some(binding) = self.bindings.get_mut().get_mut(&element)
+            && binding.displayed.take().is_some()
+        {
+            self.visual_generation.bump();
+        }
+        self.retire_request(element)
+    }
+
+    pub(super) fn discard_removed_displays(
+        &self,
+        dom: &crate::dom::native::DomHost,
+        effects: &crate::dom::native::DomMutationEffects,
+    ) {
+        let mut bindings = self.bindings.borrow_mut();
+        if bindings.is_empty() {
+            return;
+        }
+        let before = bindings.len();
+        for node in effects
+            .style()
+            .child_list_mutations()
+            .iter()
+            .flat_map(|change| change.removed_nodes())
+            .flat_map(|&root| dom.shadow_including_subtree(root))
+        {
+            if let Some(binding) = bindings.remove(&node)
+                && binding.svg_root.is_none()
+            {
+                self.removed_bindings
+                    .borrow_mut()
+                    .entry(binding.document)
+                    .or_default()
+                    .push(node);
+            }
+            if bindings.is_empty() {
+                break;
+            }
+        }
+        if bindings.len() != before {
+            self.visual_generation.bump();
+        }
+    }
+
+    fn attach_binding(
+        &self,
+        bindings: &mut HashMap<DomHandle, ImageLayoutBinding>,
+        document: DomHandle,
+        element: DomHandle,
+        svg_root: Option<DomHandle>,
+        seen: bool,
+    ) {
+        let mut entry = bindings.entry(element);
+        if let std::collections::hash_map::Entry::Occupied(existing) = &mut entry
+            && existing.get().document == document
+        {
+            let binding = existing.get_mut();
+            binding.svg_root = svg_root;
+            binding.seen = seen;
+            return;
+        }
+        let displayed = self
+            .slots
+            .get(&element)
+            .filter(|slot| slot.identity.document_handle == document)
+            .and_then(ImageResourceSlot::layout_image);
+        entry.insert_entry(ImageLayoutBinding {
+            document,
+            svg_root,
+            seen,
+            displayed,
+        });
+    }
+
+    pub(in crate::native_bridge::context_host) fn accept_numeric_layout(
+        &self,
+        document: DomHandle,
+        measured: &moli_layout::MeasuredLayoutPass<DomHandle>,
+    ) {
+        let changes = measured.image_box_changes();
+        if changes.complete {
+            self.accept_layout(
+                document,
+                changes.attached.iter().map(|&element| (element, None)),
+                |root| measured.has_principal_box(root),
+            );
+            return;
+        }
+
+        let mut bindings = self.bindings.borrow_mut();
+        let mut removed_display = false;
+        for element in &changes.detached {
+            if bindings
+                .get(element)
+                .is_some_and(|binding| binding.document == document)
+                && let Some(binding) = bindings.remove(element)
+            {
+                removed_display |= binding.displayed.is_some();
+            }
+        }
+        let reinserted = self
+            .removed_bindings
+            .borrow_mut()
+            .remove(&document)
+            .into_iter()
+            .flatten()
+            .filter(|&element| measured.has_principal_box(element));
+        for element in changes.attached.iter().copied().chain(reinserted) {
+            self.attach_binding(&mut bindings, document, element, None, false);
+        }
+        if changes.removed_svg_viewport {
+            bindings.retain(|_, binding| {
+                if binding.document == document
+                    && binding
+                        .svg_root
+                        .is_some_and(|root| !measured.has_principal_box(root))
+                {
+                    removed_display |= binding.displayed.is_some();
+                    return false;
+                }
+                true
+            });
+        }
+        if removed_display {
+            self.visual_generation.bump();
+        }
+    }
+
+    /// Reconcile only the trees covered by this accepted screen pass. A
+    /// measured SVG viewport can still be waiting for its embedded CSS solve.
+    pub(in crate::native_bridge::context_host) fn accept_layout(
+        &self,
+        document: DomHandle,
+        sources: impl Iterator<Item = (DomHandle, Option<DomHandle>)>,
+        deferred_svg: impl Fn(DomHandle) -> bool,
+    ) {
+        self.removed_bindings.borrow_mut().remove(&document);
+        let mut bindings = self.bindings.borrow_mut();
+        for (element, svg_root) in sources {
+            self.attach_binding(&mut bindings, document, element, svg_root, true);
+        }
+        let mut removed_display = false;
+        bindings.retain(|_, binding| {
+            if binding.document != document
+                || std::mem::take(&mut binding.seen)
+                || binding.svg_root.is_some_and(&deferred_svg)
+            {
+                return true;
+            }
+            removed_display |= binding.displayed.is_some();
+            false
+        });
+        if removed_display {
+            self.visual_generation.bump();
+        }
+    }
+
+    pub(super) fn retire_document(&mut self, document: DomHandle) -> usize {
+        self.removed_bindings.get_mut().remove(&document);
+        let before = self.slots.len();
+        self.slots
+            .retain(|_, slot| slot.identity.document_handle != document);
+        self.prune_dead_ready_requests();
+        self.bindings
+            .get_mut()
+            .retain(|_, binding| binding.document != document);
+        let removed = before - self.slots.len();
+        if removed != 0 {
+            self.visual_generation.bump();
+        }
+        removed
+    }
+
+    fn prune_dead_ready_requests(&mut self) {
+        self.ready_by_request.prune_dead();
+    }
+
+    pub(super) fn visual_generation(&self) -> u64 {
+        self.visual_generation.current()
+    }
+
+    pub(in crate::native_bridge::context_host) fn bump_visual_generation(&self) {
+        self.visual_generation.bump();
+    }
+
+    #[cfg(feature = "molio")]
+    pub(super) fn set_viewport_resource_wake(&self, wake: &std::sync::Arc<tokio::sync::Notify>) {
+        self.visual_generation.set_viewport_wake(wake);
+    }
+
+    #[cfg(all(test, feature = "devtools"))]
+    pub(super) fn visual_generation_handle_for_test(&self) -> VisualResourceGeneration {
+        self.visual_generation.clone()
+    }
+}
+
+fn svg_canvas_sizes(
+    metadata: moli_image::SvgImageMetadata,
+    size: super::CanvasImageSize,
+) -> Option<((f32, f32), (f32, f32))> {
+    let concrete = (metadata.concrete_width, metadata.concrete_height);
+    match size {
+        super::CanvasImageSize::Draw { default_size } => {
+            let size = metadata.concrete_size_for((default_size.0 as f32, default_size.1 as f32));
+            Some((size, size))
+        }
+        super::CanvasImageSize::NaturalPixels => Some((concrete, concrete)),
+        super::CanvasImageSize::Bitmap {
+            resize_width,
+            resize_height,
+        } => {
+            if metadata.intrinsic_width == Some(0.0) || metadata.intrinsic_height == Some(0.0) {
+                return None;
+            }
+            let width = resize_width.map(|width| width as f32);
+            let height = resize_height.map(|height| height as f32);
+            if let Some((natural_width, natural_height)) =
+                metadata.intrinsic_width.zip(metadata.intrinsic_height)
+            {
+                let size = match (width, height) {
+                    (Some(width), Some(height)) => (width, height),
+                    (Some(width), None) => (width, (width * natural_height / natural_width).ceil()),
+                    (None, Some(height)) => {
+                        ((height * natural_width / natural_height).ceil(), height)
+                    }
+                    (None, None) => concrete,
+                };
+                Some((concrete, size))
+            } else {
+                // Without both natural axes, the resize dimensions supply
+                // the SVG viewport as well as the bitmap size.
+                let size = width.zip(height)?;
+                Some((size, size))
+            }
+        }
+    }
+}
+
+pub(super) fn intrinsic_dimensions(resource: &ReadyImageResource, density: f64) -> (f32, f32) {
+    let density = if density > 0.0 { density as f32 } else { 1.0 };
+    // `ImageResponseDescriptor::{width,height}` deliberately stores integer
+    // dimensions for the HTMLImageElement naturalWidth/naturalHeight surface.
+    // SVG layout cannot reuse those rounded values: a viewBox-only 96:12 SVG
+    // has a 300x37.5 concrete object size even though the DOM reports 300x38.
+    // Preserve the metadata's fractional concrete size until the DOM getter's
+    // explicit integer conversion boundary.
+    let (width, height) = match resource.descriptor.decode_metadata {
+        super::ImageDecodeMetadata::Raster(metadata) => {
+            let (width, height) = metadata.presentation_dimensions();
+            (width as f32, height as f32)
+        }
+
+        super::ImageDecodeMetadata::Svg(metadata) => {
+            (metadata.concrete_width, metadata.concrete_height)
+        }
+    };
+    (width / density, height / density)
+}
+
+/// A capability-checked input that can be read after releasing the host borrow.
+pub(crate) struct CanvasImageSource {
+    source: Arc<ImageSource>,
+    metadata: super::ImageDecodeMetadata,
+    density: f64,
+    readable: bool,
+}
+
+impl CanvasImageSource {
+    pub(crate) fn pixels(
+        self,
+        size: super::CanvasImageSize,
+    ) -> Result<Option<(moli_image::PixelLease, (f64, f64), bool)>, moli_layout::ImageUnavailable>
+    {
+        let Self {
+            source,
+            metadata,
+            density,
+            readable,
+        } = self;
+        let (pixels, presentation_size) = match (source.as_ref(), metadata) {
+            (ImageSource::Raster(source), super::ImageDecodeMetadata::Raster(metadata)) => {
+                let (width, height) = metadata.presentation_dimensions();
+                (
+                    moli_layout::PaintImageSource::pixels(source.as_ref())?,
+                    (f64::from(width) / density, f64::from(height) / density),
+                )
+            }
+            (ImageSource::Svg { document, .. }, super::ImageDecodeMetadata::Svg(metadata)) => {
+                let Some((viewport, bitmap)) = svg_canvas_sizes(metadata, size) else {
+                    return Ok(None);
+                };
+                let raster =
+                    moli_paint::raster_buffer_layout(bitmap.0.round(), bitmap.1.round(), 1.0)
+                        .map_err(|_| moli_layout::ImageUnavailable::Input)?;
+                let scene = document
+                    .data
+                    .layout(moli_layout::LayoutSize::new(viewport.0, viewport.1))
+                    .ok_or(moli_layout::ImageUnavailable::Input)?;
+                let image = moli_paint::raster_svg_scene(&scene, raster.width, raster.height)
+                    .map_err(|_| moli_layout::ImageUnavailable::Input)?;
+                let pixels: moli_image::PixelLease = Arc::new(
+                    moli_image::RgbaImage::try_new(image.width, image.height, image.rgba)
+                        .map_err(|_| moli_layout::ImageUnavailable::Input)?,
+                );
+                (Some(pixels), (f64::from(bitmap.0), f64::from(bitmap.1)))
+            }
+            _ => return Ok(None),
+        };
+        Ok(pixels.map(|pixels| (pixels, presentation_size, readable)))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        frame_owner_model::{
+            DocumentId, FrameDocumentTaskOwner, FrameSchedulerLaneId, LocalWindowId,
+        },
+        native_bridge::ImageLoadEventId,
+        types::ImageRequestCorsMode,
+    };
+
+    /// `owner` numbers the Document's frame lane, window and Document ids.
+    fn identity(
+        element: usize,
+        sequence: u64,
+        document: usize,
+        owner: u64,
+        url: &str,
+    ) -> ImageResourceRequestIdentity {
+        ImageResourceRequestIdentity {
+            element: DomHandle::new(element),
+            sequence: ImageLoadEventId::new(sequence),
+            document_handle: DomHandle::new(document),
+            document_owner: FrameDocumentTaskOwner::new(
+                FrameSchedulerLaneId(owner),
+                LocalWindowId(owner),
+                DocumentId(owner),
+            ),
+            request_key: ImageRequestKey::with_density(
+                url.to_owned(),
+                ImageRequestCorsMode::NoCors,
+                1.0,
+            ),
+        }
+    }
+
+    fn one_pixel_descriptor() -> ImageResponseDescriptor {
+        ImageResponseDescriptor::raster(moli_image::RasterImageMetadata {
+            format: moli_image::RasterImageFormat::Png,
+            width: 1,
+            height: 1,
+            preferred_density_corrected_dimensions: None,
+        })
+    }
+
+    #[test]
+    fn replacement_keeps_the_displayed_decode_charged_until_it_is_discarded() {
+        use super::super::decode::SvgDecodeBudgetRequest;
+        use crate::resource::image_budget::MAX_RETAINED_IMAGE_DECODED_BYTES;
+
+        let mut store = ImageResourceStore::default();
+        let budget = store.decode.budget().clone();
+        let occupied = budget
+            .reserve_decoded(MAX_RETAINED_IMAGE_DECODED_BYTES - 4)
+            .unwrap();
+        let mut first = identity(11, 1, 10, 0, "https://example.test/first.png");
+        first.request_key = ImageRequestKey::with_density(
+            first.request_key.url().to_owned(),
+            ImageRequestCorsMode::NoCors,
+            2.0,
+        );
+        let next = identity(11, 2, 10, 0, "https://example.test/next.png");
+        let pixels = moli_image::RgbaImage::try_new(1, 1, vec![255, 0, 0, 255]).unwrap();
+        store.begin(first.clone());
+        store
+            .mark_decode_queued(&first, one_pixel_descriptor())
+            .unwrap();
+        assert!(store.complete_decode(
+            &first,
+            Arc::new(ImageSource::for_test(
+                pixels,
+                budget.reserve_decoded(4).unwrap(),
+            ))
+        ));
+        let weak = {
+            let ImageSource::Raster(source) = store
+                .ready(first.element)
+                .unwrap()
+                .render_source()
+                .unwrap()
+                .as_ref()
+            else {
+                unreachable!()
+            };
+            Arc::downgrade(
+                &moli_layout::PaintImageSource::pixels(source.as_ref())
+                    .unwrap()
+                    .unwrap(),
+            )
+        };
+        let check_display = |store: &ImageResourceStore| {
+            assert!(weak.upgrade().is_some());
+            assert_eq!(store.intrinsic_dimensions(first.element), Some((0.5, 0.5)));
+            assert_eq!(budget.counters().2, MAX_RETAINED_IMAGE_DECODED_BYTES);
+        };
+        store.accept_layout(
+            first.document_handle,
+            std::iter::once((first.element, None)),
+            |_| false,
+        );
+        check_display(&store);
+        let shared = store
+            .ready_by_request
+            .get(first.document_handle, &first.request_key)
+            .unwrap()
+            .render_source()
+            .cloned()
+            .unwrap();
+        store.retire_request(first.element);
+        assert!(!store.has_ready_request(first.document_handle, &first.request_key));
+        check_display(&store);
+        store.begin(next.clone());
+        check_display(&store);
+        let route = store
+            .mark_decode_queued(&next, one_pixel_descriptor())
+            .unwrap();
+        let post = || {
+            let (reply, result) = tokio::sync::oneshot::channel();
+            *route.upgrade().unwrap().lock() =
+                Some(DecodeMessage::ReserveSvg(SvgDecodeBudgetRequest {
+                    bytes: 4,
+                    reply,
+                }));
+            result
+        };
+        let mut active = post();
+        assert!(store.service_svg_budget_request(&next, || {}));
+        assert!(
+            active.try_recv().unwrap().is_err(),
+            "a live consumer protects the decode"
+        );
+        assert!(store.ready_for_layout(next.element).is_some());
+        drop(shared);
+        check_display(&store);
+        let mut raster = post();
+        assert!(store.service_svg_budget_request(&next, || {}));
+        assert!(raster.try_recv().unwrap().is_err());
+        assert!(store.ready_for_layout(next.element).is_some());
+        check_display(&store);
+        let mut stale = post();
+        store.retire_request(next.element);
+        check_display(&store);
+        let last = identity(11, 3, 10, 0, "https://example.test/last.png");
+        store.begin(last.clone());
+        let generation = store.visual_generation();
+        assert!(!store.service_svg_budget_request(&next, || {}));
+        assert!(matches!(
+            stale.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+        assert!(store.ready_for_layout(last.element).is_some());
+        assert_eq!(store.visual_generation(), generation);
+        check_display(&store);
+        assert!(store.fail(&last));
+        assert!(weak.upgrade().is_none());
+        drop(occupied);
+        assert_eq!(budget.counters().2, 0);
+    }
+
+    /// Regression: a frame asking for the URL its parent had already loaded
+    /// got the parent's decoded image with no request at all
+    /// (`Cache-Control: no-store` included). Each Document has its own list
+    /// of available images.
+    #[test]
+    fn ready_image_is_reused_within_its_document_but_not_by_another_document() {
+        let url = "http://localhost:8000/pixel?from=shared";
+        let mut store = ImageResourceStore::default();
+        let parent_image = identity(11, 1, 10, 0, url);
+        store.begin(parent_image.clone());
+        assert!(!store.is_ready(parent_image.element));
+        assert!(store.complete_ready(
+            &parent_image,
+            ReadyImageResource::metadata_only(one_pixel_descriptor())
+        ));
+        assert!(store.is_ready(parent_image.element));
+
+        let frame_image = identity(21, 2, 20, 1, url);
+        store.begin(frame_image.clone());
+        assert!(
+            !store.is_ready(frame_image.element),
+            "another Document must fetch the URL itself"
+        );
+        assert!(!store.has_ready_request(frame_image.document_handle, &frame_image.request_key));
+        assert!(
+            store.claim_scanned_preload(frame_image.element).is_none(),
+            "a scanned-preload hand-off cannot bind another Document's resource"
+        );
+
+        let second_parent_image = identity(12, 3, 10, 0, url);
+        store.begin(second_parent_image.clone());
+        assert!(
+            store.is_ready(second_parent_image.element),
+            "the same Document reuses its list of available images"
+        );
+        assert!(store.has_ready_request(parent_image.document_handle, &parent_image.request_key));
+
+        assert!(store.complete_ready(
+            &frame_image,
+            ReadyImageResource::metadata_only(one_pixel_descriptor())
+        ));
+        assert!(store.is_ready(frame_image.element));
+        assert_eq!(store.retire_document(parent_image.document_handle), 2);
+        assert!(!store.has_ready_request(parent_image.document_handle, &parent_image.request_key));
+        assert!(store.has_ready_request(frame_image.document_handle, &frame_image.request_key));
+    }
+
+    #[test]
+    fn svg_bitmap_resize_distinguishes_zero_from_missing_natural_dimensions() {
+        use super::super::CanvasImageSize;
+
+        let resize = CanvasImageSize::Bitmap {
+            resize_width: Some(20),
+            resize_height: Some(30),
+        };
+        let sizes = |width, height| {
+            let metadata = moli_image::svg_image_metadata_from_root_attributes(
+                width,
+                height,
+                Some("0 0 16 16"),
+            );
+            svg_canvas_sizes(metadata, resize)
+        };
+        assert_eq!(sizes(None, None), Some(((20.0, 30.0), (20.0, 30.0))));
+        assert_eq!(sizes(Some("0"), None), None);
+        assert_eq!(sizes(None, Some("0")), None);
+    }
+
+    #[test]
+    fn svg_layout_dimensions_preserve_fractional_concrete_size() {
+        let metadata =
+            moli_image::svg_image_metadata_from_root_attributes(None, None, Some("0 0 96 12"));
+        let descriptor = ImageResponseDescriptor::svg(metadata).expect("valid SVG descriptor");
+        assert_eq!((descriptor.width, descriptor.height), (300, 38));
+
+        let resource = ReadyImageResource::metadata_only(descriptor);
+        assert_eq!(intrinsic_dimensions(&resource, 1.0), (300.0, 37.5));
+        assert_eq!(intrinsic_dimensions(&resource, 2.0), (150.0, 18.75));
+        assert_eq!(intrinsic_dimensions(&resource, f64::INFINITY), (0.0, 0.0));
+    }
+}

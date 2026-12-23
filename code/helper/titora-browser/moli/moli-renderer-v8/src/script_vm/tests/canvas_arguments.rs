@@ -1,0 +1,461 @@
+use super::{canvas_paths::canvas_pixels, *};
+
+fn check(script: &str, expected: &str) {
+    for constructor in [
+        "document.createElement('canvas')",
+        "new OffscreenCanvas(96,96)",
+    ] {
+        let mut vm = new_storage_test_vm("https://canvas-arguments.test/");
+        let result = vm
+            .eval(&format!(
+                r#"(() => {{
+          const canvas={constructor};canvas.width=canvas.height=96;
+          const ctx=canvas.getContext('2d');
+          const caught=f=>{{try{{f();return 'ok';}}catch(e){{return e.name;}}}};
+          {script}
+        }})()"#
+            ))
+            .unwrap();
+        assert_eq!(result, expected, "{constructor}: {script}");
+    }
+}
+
+#[test]
+fn clip_converts_fill_rules_and_rejects_bad_path_arguments_in_order() {
+    let mut vm = new_storage_html_test_vm("https://canvas-clip-overloads.test/");
+    let result = vm.eval(r##"
+        (() => {
+            for (const canvas of [document.createElement('canvas'), new OffscreenCanvas(2, 2)]) {
+                const ctx = canvas.getContext('2d');
+                const path = new Path2D();
+                let reads = 0;
+                const rule = {toString() { ++reads; return 'evenodd'; }};
+                for (const args of [[], [undefined], ['nonzero'], [rule], [path], [path, rule]])
+                    if (ctx.clip(...args) !== undefined) return 'return value';
+                if (reads !== 2) return 'rule conversion';
+                for (const args of [['wrong'], [path, 'wrong'], [{}, rule], ['evenodd', rule]]) {
+                    try { ctx.clip(...args); return 'accepted invalid input'; }
+                    catch (e) { if (!(e instanceof TypeError)) return e.name; }
+                }
+                if (reads !== 2) return 'converted rule before validating path';
+                const sentinel = {};
+                try { ctx.clip(path, {toString() { throw sentinel; }}); return 'missing exception'; }
+                catch (e) { if (e !== sentinel) return 'unexpected exception'; }
+            }
+            return 'ok';
+        })()
+    "##).unwrap();
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn canvas_line_width_and_miter_limit_ignore_nonpositive_or_nonfinite_values() {
+    check(
+        r#"
+      ctx.lineWidth=8;ctx.miterLimit=7;
+      for(const n of [0,-0,-1,NaN,Infinity,-Infinity]) {
+        ctx.lineWidth=n;ctx.miterLimit=n;
+        if(ctx.lineWidth!==8||ctx.miterLimit!==7)throw Error('invalid setter changed state');
+      }
+      ctx.lineWidth={valueOf(){return 0;}};ctx.miterLimit='0';
+      return JSON.stringify([ctx.lineWidth,ctx.miterLimit]);
+    "#,
+        "[8,7]",
+    );
+}
+
+#[test]
+fn canvas_transform_dictionary_and_dommatrix_overloads_record_the_same_geometry() {
+    for init in [
+        "{e:20}",
+        "{m41:20}",
+        "{a:1,m11:1,e:20,m41:20}",
+        "new DOMMatrix([1,0,0,1,20,0])",
+    ] {
+        canvas_pixels(
+            &format!("ctx.setTransform({init});ctx.rect(0,0,10,10);ctx.fill();"),
+            &[(5, 5), (25, 5)],
+            &[0, 255],
+        );
+    }
+}
+
+#[test]
+fn canvas_set_transform_default_dictionary_resets_to_identity() {
+    for init in ["", "undefined", "null", "{}"] {
+        canvas_pixels(
+            &format!(
+                "ctx.translate(20,0);ctx.setTransform({init});ctx.rect(0,0,10,10);ctx.fill();"
+            ),
+            &[(5, 5), (25, 5)],
+            &[255, 0],
+        );
+    }
+    check(
+        "return JSON.stringify([ctx.setTransform.length,ctx.transform.length]);",
+        "[0,6]",
+    );
+}
+
+#[test]
+fn canvas_transform_dictionary_rejects_each_inconsistent_alias_atomically() {
+    check(
+        r#"
+      ctx.translate(20,0);
+      const results=[];
+      for(const [a,b] of [['a','m11'],['b','m12'],['c','m21'],['d','m22'],['e','m41'],['f','m42']]) {
+        results.push(caught(()=>ctx.setTransform({[a]:1,[b]:2})));
+      }
+      ctx.rect(0,0,10,10);ctx.fill();
+      results.push(ctx.getImageData(25,5,1,1).data[3],ctx.getImageData(5,5,1,1).data[3]);
+      return JSON.stringify(results);
+    "#,
+        r#"["TypeError","TypeError","TypeError","TypeError","TypeError","TypeError",255,0]"#,
+    );
+}
+
+#[test]
+fn canvas_transform_dictionary_reads_members_in_webidl_order() {
+    check(
+        r#"
+      const names=['a','b','c','d','e','f','m11','m12','m21','m22','m41','m42'];
+      const order=[],init={};
+      for(const name of names)Object.defineProperty(init,name,{get(){order.push(name);return undefined;}});
+      ctx.setTransform(init);
+      return JSON.stringify(order);
+    "#,
+        r#"["a","b","c","d","e","f","m11","m12","m21","m22","m41","m42"]"#,
+    );
+}
+
+#[test]
+fn canvas_transform_dictionary_getter_exception_preserves_current_transform() {
+    check(
+        r#"
+      ctx.translate(20,0);
+      let message;
+      try{ctx.setTransform({a:2,get e(){throw Error('dictionary failed');}});}catch(e){message=e.message;}
+      ctx.rect(0,0,10,10);ctx.fill();
+      return JSON.stringify([message,ctx.getImageData(25,5,1,1).data[3],ctx.getImageData(5,5,1,1).data[3]]);
+    "#,
+        r#"["dictionary failed",255,0]"#,
+    );
+}
+
+#[test]
+fn canvas_transform_nonfinite_values_are_ignored_after_alias_validation() {
+    check(
+        r#"
+      ctx.translate(20,0);
+      const results=[caught(()=>ctx.setTransform({a:NaN,m11:NaN})),caught(()=>ctx.setTransform({b:0,m12:-0}))];
+      ctx.translate(20,0);
+      ctx.setTransform(Infinity,0,0,1,0,0);ctx.transform(1,0,0,NaN,0,0);
+      ctx.rotate(NaN);ctx.scale(Infinity,1);ctx.translate(0,Infinity);
+      ctx.rect(0,0,10,10);ctx.fill();
+      results.push(ctx.getImageData(25,5,1,1).data[3],ctx.getImageData(5,5,1,1).data[3]);
+      return JSON.stringify(results);
+    "#,
+        r#"["ok","ok",255,0]"#,
+    );
+}
+
+#[test]
+fn canvas_transform_overloads_reject_invalid_arity_and_primitives() {
+    check(
+        r#"
+      return JSON.stringify([
+        caught(()=>ctx.setTransform(1)),caught(()=>ctx.setTransform('matrix(1,0,0,1,0,0)')),
+        caught(()=>ctx.setTransform(1,0)),caught(()=>ctx.setTransform(1,0,0,1,0)),
+        caught(()=>ctx.transform()),caught(()=>ctx.setTransform(1,0,0,1,0,0))
+      ]);
+    "#,
+        r#"["TypeError","TypeError","TypeError","TypeError","TypeError","ok"]"#,
+    );
+}
+
+#[test]
+fn canvas_arc_argument_validation_ignores_nonfinite_before_negative_radius() {
+    check(
+        r#"
+      return JSON.stringify([
+        caught(()=>ctx.arc(NaN,0,-1,0,1)),caught(()=>ctx.arc(0,0,-1,0,1)),
+        caught(()=>ctx.ellipse(0,0,-1,2,Infinity,0,1)),caught(()=>ctx.ellipse(0,0,-1,2,0,0,1)),
+        caught(()=>ctx.arcTo(0,0,NaN,1,-1)),caught(()=>ctx.arcTo(0,0,1,1,-1))
+      ]);
+    "#,
+        r#"["ok","IndexSizeError","ok","IndexSizeError","ok","IndexSizeError"]"#,
+    );
+}
+
+#[test]
+fn canvas_hex_alpha_is_accepted_and_preserved_for_fill_and_stroke() {
+    for color in ["#0f08", "#00ff0088", "#0F08", "rgba(0,255,0,0.533)"] {
+        check(
+            &format!(
+                r#"
+          ctx.fillStyle='{color}';ctx.strokeStyle='{color}';
+          ctx.rect(0,0,10,10);ctx.fill();ctx.beginPath();
+          ctx.lineWidth=2;ctx.moveTo(20,20);ctx.lineTo(40,20);ctx.stroke();
+          return JSON.stringify([Array.from(ctx.getImageData(5,5,1,1).data),Array.from(ctx.getImageData(25,20,1,1).data)]);
+        "#
+            ),
+            "[[0,255,0,136],[0,255,0,136]]",
+        );
+    }
+}
+
+#[test]
+fn clear_rect_generated_bindings_validate_native_receivers_before_all_conversions() {
+    let mut vm = new_storage_html_test_vm("https://clear-rect-webidl.test/");
+    assert_eq!(vm.eval(r#"(() => {
+        document.body.innerHTML='<iframe></iframe>';
+        const other=document.querySelector('iframe').contentWindow;
+        const contexts=[document.createElement('canvas').getContext('2d'),new OffscreenCanvas(2,2).getContext('2d')];
+        const assert=(ok,label)=>{if(!ok)throw Error(label)};
+        for(const context of contexts) {
+            context.canvas.width=2;context.canvas.height=2;
+            context.fillStyle='#ff0000';context.fillRect(0,0,2,2);
+            const pixels=()=>Array.from(context.getImageData(0,0,2,2).data).join();
+            const before=pixels();
+            for(const realm of [window,other]) {
+                const P=context instanceof OffscreenCanvasRenderingContext2D?realm.OffscreenCanvasRenderingContext2D.prototype:realm.CanvasRenderingContext2D.prototype;
+                const clear=P.clearRect;
+                const revoked=Proxy.revocable(context,{});revoked.revoke();
+                let traps=0,conversions=0;
+                const proxy=new Proxy(context,{get(){traps++;throw Error('trap')},getPrototypeOf(){traps++;throw Error('trap')}});
+                const number={valueOf(){conversions++;return 0}};
+                for(const receiver of [{},Object.create(context),proxy,revoked.proxy]) {
+                    let error;try{clear.call(receiver,number,number,number,number)}catch(caught){error=caught}
+                    assert(error instanceof realm.TypeError&&traps===0&&conversions===0,'brand before conversion in callee realm');
+                }
+                for(const args of [[],[0],[0,0],[0,0,1],[Symbol(),0,1,1]]) {
+                    let error;try{Reflect.apply(clear,context,args)}catch(caught){error=caught}
+                    assert(error instanceof realm.TypeError,'required arguments and number conversion');
+                }
+                const order=[],marker={};
+                let error;try{clear.call(context,{valueOf(){order.push('x');return NaN}},
+                    {valueOf(){order.push('y');return 0}},
+                    {valueOf(){order.push('width');throw marker}},
+                    {valueOf(){order.push('height');return 1}})}catch(caught){error=caught}
+                assert(error===marker&&order.join()==='x,y,width','convert all arguments before finite-coordinate checks');
+                clear.call(context,NaN,0,1,1);clear.call(context,0,Infinity,1,1);
+                assert(pixels()===before,'rejection and nonfinite arguments leave pixels unchanged');
+            }
+            context.clearRect(0,0,1,1);
+            assert(Array.from(context.getImageData(0,0,1,1).data).every(value=>value===0),'valid clear');
+            assert(context.getImageData(1,1,1,1).data[3]===255,'unaffected pixels');
+        }
+        return true;
+    })()"#).unwrap(), "true");
+}
+
+#[test]
+fn canvas_text_validates_width_after_converting_every_argument() {
+    let mut vm = new_storage_html_test_vm("https://canvas-text-width.test/");
+    let result = vm
+        .eval(
+            r##"
+        (() => {
+            for (const canvas of [document.createElement('canvas'), new OffscreenCanvas(48, 32)]) {
+                const ctx = canvas.getContext('2d');
+                for (const op of ['fillText', 'strokeText']) {
+                    for (const maxWidth of [0, -1, NaN, Infinity, -Infinity]) {
+                        ctx[op]('M', 2, 20, maxWidth);
+                    }
+                    ctx[op]('M', NaN, 20);
+                    ctx[op]('M', 2, NaN);
+                    const pixels = () => ctx.getImageData(0, 0, 48, 32).data.some(value => value);
+                    if (pixels()) return op + ' invalid dimension';
+                    const marker = {};
+                    try {
+                        ctx[op]('M', NaN, 20, {valueOf() { throw marker; }});
+                        return 'skipped conversion';
+                    } catch (e) {
+                        if (e !== marker) return 'conversion identity';
+                    }
+                    ctx[op]('M', 2, 20);
+                    if (!pixels()) return op + ' default width';
+                    ctx.clearRect(0, 0, 48, 32);
+                }
+            }
+            return 'ok';
+        })()
+    "##,
+        )
+        .unwrap();
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn linear_gradient_rejects_nonfinite_coordinates_in_order() {
+    let mut vm = new_storage_html_test_vm("https://linear-gradient-coordinates.test/");
+    let result = vm.eval(r#"
+        (() => {
+            for (const canvas of [document.createElement('canvas'), new OffscreenCanvas(2, 2)]) {
+                const ctx = canvas.getContext('2d');
+                for (const bad of [NaN, Infinity, -Infinity]) {
+                    for (let index = 0; index < 4; index++) {
+                        const visits = [];
+                        const args = [0, 1, 2, 3].map(i => ({
+                            valueOf() { visits.push(i); return i === index ? bad : i; }
+                        }));
+                        try {
+                            ctx.createLinearGradient(...args);
+                            return 'accepted ' + bad + ' at ' + index;
+                        } catch (e) {
+                            if (!(e instanceof TypeError)) return e.name + ' at ' + index;
+                        }
+                        if (visits.join() !== [0, 1, 2, 3].slice(0, index + 1).join()) {
+                            return 'converted ' + visits + ' at ' + index;
+                        }
+                    }
+                }
+                if (!(ctx.createLinearGradient(0, 0, 1, 1) instanceof CanvasGradient)) return 'valid';
+            }
+            return 'ok';
+        })()
+    "#).unwrap();
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn draw_image_reads_resized_source_after_all_coordinate_conversions() {
+    let mut vm = new_storage_html_test_vm("https://draw-image-resize.test/");
+    let result = vm.eval(r##"
+        (() => {
+            for (const canvas of [document.createElement('canvas'), new OffscreenCanvas(2, 2)]) {
+              const ctx = canvas.getContext('2d');
+              const source = document.createElement('canvas');
+              source.width = source.height = 1;
+              const s = source.getContext('2d');
+              let calls = 0;
+              const x = {valueOf() { calls++; source.width = 2; s.fillStyle = 'blue'; s.fillRect(0, 0, 2, 1); return 0; }};
+              for (const tail of [[0], [0, 2, 1], [0, 2, 1, 0, 0, 2, 1]]) {
+                source.width = 1;
+                s.fillStyle = 'red';
+                s.fillRect(0, 0, 1, 1);
+                ctx.clearRect(0, 0, 2, 1);
+                ctx.drawImage(source, x, ...tail);
+                const bytes = ctx.getImageData(0, 0, 2, 1).data;
+                if (bytes[2] !== 255 || bytes[6] !== 255) return 'stale pixels';
+              }
+              if (calls !== 3) return 'count';
+              for (const n of [1, 2, 4, 6, 7, 8]) {
+                try { ctx.drawImage(source, ...Array(n - 1).fill(x)); return 'arity'; }
+                catch (e) { if (!(e instanceof TypeError) || calls !== 3) return 'converted'; }
+              }
+              try { ctx.drawImage({}, x, 0); return 'source'; }
+              catch (e) { if (!(e instanceof TypeError) || calls !== 3) return 'brand'; }
+              const sentinel = {};
+              try { ctx.drawImage(source, {valueOf() {throw sentinel;}}, x); return 'swallowed'; }
+              catch (e) { if (e !== sentinel || calls !== 3) return 'error'; }
+            }
+            return 'ok';
+        })()
+    "##).unwrap();
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn draw_image_negative_extents_preserve_corner_order() {
+    let mut vm = new_storage_html_test_vm("https://draw-image-negative-extents.test/");
+    let result = vm.eval(r##"
+        (() => {
+            const source = document.createElement('canvas');
+            source.width = source.height = 2;
+            const s = source.getContext('2d');
+            const pixels = new ImageData(new Uint8ClampedArray([
+                255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,0,255
+            ]),2,2);
+            s.putImageData(pixels,0,0);
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 2;
+            const ctx = canvas.getContext('2d');
+            const seen = [];
+            for (const args of [[2,2,-2,-2],[2,2,-2,-2,0,0,2,2],[0,2,2,-2,2,0,-2,2],[2,0,-2,2,0,2,2,-2]]) {
+                ctx.clearRect(0,0,2,2);
+                ctx.drawImage(source,...args);
+                seen.push(ctx.getImageData(0,0,2,2).data.join() === pixels.data.join());
+            }
+            return seen.every(Boolean) ? 'ok' : seen.join();
+        })()
+    "##).unwrap();
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn stroke_rect_validates_the_whole_rectangle_before_painting() {
+    let mut vm = new_storage_html_test_vm("https://canvas-stroke-rect-input.test/");
+    let result = vm.eval(r##"
+        (() => {
+            for (const canvas of [document.createElement('canvas'), new OffscreenCanvas(8, 8)]) {
+                const ctx = canvas.getContext('2d');
+                ctx.rect(0, 0, 1, 1);
+                const marker = {};
+                let reads = 0;
+                const value = {valueOf() { reads++; return 2; }};
+                for (const args of [[value], [value, 1], [value, 1, 3]]) {
+                    try { ctx.strokeRect(...args); return 'arity'; }
+                    catch (e) { if (!(e instanceof TypeError) || reads) return 'premature conversion'; }
+                }
+                try {
+                    ctx.strokeRect(NaN, value, value, {valueOf() { throw marker; }});
+                    return 'ignored exception';
+                } catch (e) {
+                    if (e !== marker || reads !== 2) return 'order';
+                }
+                ctx.strokeRect(1, 1, Infinity, 4);
+                if (ctx.getImageData(0, 0, 8, 8).data.some(Boolean)) return 'partial draw';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(2, 2, 4, 4);
+                ctx.fill();
+                const alpha = (x, y) => ctx.getImageData(x, y, 1, 1).data[3];
+                if (!alpha(0, 0) || !alpha(2, 2) || alpha(4, 4)) return 'path or pixels';
+            }
+            return 'ok';
+        })()
+    "##).unwrap();
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn put_image_data_checks_overload_and_image_before_coordinate_conversions() {
+    let mut vm = new_storage_html_test_vm("https://put-image-data-arguments.test/");
+    let result = vm
+        .eval(
+            r##"
+        (() => {
+            for (const canvas of [document.createElement('canvas'), new OffscreenCanvas(2, 2)]) {
+              const ctx = canvas.getContext('2d');
+              for (const length of [4, 5, 6]) {
+                const source = new ImageData(1, 1);
+                const dx = {valueOf() { throw new Error('converted'); }};
+                try {
+                  ctx.putImageData(source, dx, ...Array(length - 2).fill(0));
+                  return 'arity';
+                } catch (e) {
+                  if (!(e instanceof TypeError)) return 'early conversion';
+                }
+              }
+              for (const tail of [[], [0, 0, 1, 1]]) {
+                let calls = 0;
+                const dx = {valueOf() { calls++; return 0; }};
+                const fake = Object.create(ImageData.prototype);
+                try {
+                  ctx.putImageData(fake, dx, 0, ...tail);
+                  return 'accepted';
+                } catch (e) {
+                  if (!(e instanceof TypeError) || calls) return 'conversion';
+                }
+                const source = new ImageData(new Uint8ClampedArray([3, 5, 7, 255]), 1, 1);
+                ctx.putImageData(source, dx, 0, ...tail);
+                if (calls !== 1 || ctx.getImageData(0, 0, 1, 1).data[0] !== 3) return 'pixel';
+              }
+            }
+            return 'ok';
+        })()
+    "##,
+        )
+        .unwrap();
+    assert_eq!(result, "ok");
+}

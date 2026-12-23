@@ -20,7 +20,7 @@ npm run dev
 
 - Open a project and run `claude` or `codex` in the terminal. Check CLI settings for available versions and installation options.
 - On macOS, closing the window keeps tasks running. Closing a tab ends its shell. Quitting the app ends all managed terminals.
-- **Built-in browser** · The macOS release starts CEF on demand. Its home page shows the browser language and time zone, plus the exit IP and estimated time zone from GeoJS. Regular windows keep site data. CLI sign-ins use isolated temporary sessions. Choose a region or detect it from the proxy exit for new browser sessions and terminals.
+- **Built-in browser** · The macOS stable build starts Titora Browser (Molio) on demand. Its home page shows the browser language and time zone, plus the exit IP and estimated time zone from GeoJS. Regular windows keep site data. CLI sign-ins use isolated temporary sessions. Choose a region or detect it from the proxy exit for new browser sessions and terminals.
 - The workspace uses system networking by default. In Network settings, save named proxies and subscriptions, select a node, measure latency and verify the exit. Switch saved profiles from the status bar. Refreshing a subscription leaves the saved copy intact until you save or apply it. The app proxy covers the built-in browser and new shells that honor proxy variables. Enable Chat, CLI sign-in and downloads separately in Proxy settings.
 - **Upgrading from 1.4.18?** Turn on Other workspace tools under Settings → Proxy settings to route Chat, CLI sign-in, tool installation and app updates through your node.
 
@@ -42,7 +42,7 @@ npm run dev
 
 ## Development and verification
 
-Development builds and CI previews use WebKit by default. To test the browser used in the macOS release, run `bash helper/browser/build.sh` in `code/`, then `TITORA_CEF_PREVIEW=1 npm run dev`. See [CEF build and test instructions in Chinese](docs/tauri-preview.zh-CN.md#构建与测试-cef).
+Development and CI previews default to WebKit. To test the [Titora Browser build](code/helper/titora-browser/README.md) on Apple Silicon, run `npm run browser:build` and then `npm run browser:preview` from `code/`.
 
 | Command | Purpose |
 | --- | --- |

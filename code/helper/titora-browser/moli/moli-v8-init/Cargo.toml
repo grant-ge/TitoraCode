@@ -1,0 +1,16 @@
+[package]
+license.workspace = true
+name = "moli-v8-init"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+v8.workspace = true
+
+# Select the V8 ABI once for the renderer, mobile SDKs and standalone V8 tests.
+# The fork follows Chromium on x64 and arm64. Upstream musl archives stay uncompressed.
+[target.'cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(target_env = "musl")))'.dependencies]
+v8 = { workspace = true, features = ["v8_enable_pointer_compression"] }
+
+[lints]
+workspace = true

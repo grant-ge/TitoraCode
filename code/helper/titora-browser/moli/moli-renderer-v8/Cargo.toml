@@ -1,0 +1,176 @@
+[package]
+license.workspace = true
+name = "moli-renderer-v8"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+webgl = ["dep:moli-webgl"]
+webgpu = ["dep:moli-webgpu", "moli-webgpu/webgpu"]
+default = ["devtools"]
+devtools = ["moli-command-types/devtools", "dep:moli-protocol-cdp"]
+media-ext = ["dep:moli-video", "moli-video?/media-ext", "moli-webapi/media-ext"]
+# Desktop viewport streaming and native editing use the existing input dispatch.
+molio = ["devtools", "moli-webapi/molio"]
+# Native ACE page tasks for embedders. Public browser builds leave this disabled.
+ace-protocol = ["devtools"]
+# Diagnostic-only page-created global snapshots. Core integration tests enable
+# this through a dev-dependency; normal browser builds leave it compiled out.
+test-support = ["moli-sqlite/test-support"]
+# Test-harness only. Enables non-standard WPT WebDriver globals
+# (`window.webdriver` / `window.WebDriver`) used by imported WPT tests.
+# Keep disabled for normal browser builds so page scripts do not see this test surface.
+wpt-extensions = []
+
+[target.'cfg(all(any(target_os = "linux", target_os = "macos"), target_pointer_width = "64"))'.dependencies]
+moli-video = { path = "../multi-media/moli-video", optional = true }
+
+[dependencies]
+moli-webgl = { path = "../moli-webgl", optional = true }
+moli-webgpu = { path = "../moli-webgpu", optional = true, default-features = false }
+moli-command-types = { path = "../moli-types/moli-command-types", default-features = false }
+moli-inspector-json = { path = "../moli-inspector-json" }
+moli-fetch-types = { path = "../moli-types/moli-fetch-types" }
+anyhow = "1.0.100"
+thiserror = "2.0.17"
+app_units = "0.7.8"
+base64 = "0.23.1"
+bytes = "1"
+crossbeam-channel = "0.5.15"
+cssparser = "0.38"
+data-url = "0.3.2"
+dom = { package = "stylo_dom", version = "0.22" }
+encoding_rs = "0.8"
+euclid = "0.22"
+event-listener = "5"
+kurbo = "0.13.1"
+futures-util = "0.3.31"
+precomputed-hash = "0.1"
+read-fonts = "0.41.0"
+percent-encoding = "2.3"
+selectors = "0.41"
+stylo = "0.22"
+moli-action-window = { path = "../moli-action-window" }
+moli-input = { path = "../moli-input" }
+moli-animation = { path = "../moli-animation" }
+moli-bounded-buffer = { path = "../moli-bounded-buffer" }
+moli-broadcast-channel = { path = "../moli-broadcast-channel" }
+moli-browser-profile = { path = "../moli-browser-profile" }
+moli-content-type = { path = "../moli-content-type" }
+moli-crypto = { path = "../moli-crypto" }
+moli-csp = { path = "../moli-csp" }
+moli-css-parse = { path = "../moli-css-parse" }
+moli-dom = { path = "../moli-dom" }
+moli-disk-pool = { path = "../moli-disk-pool" }
+moli-parser = { path = "../moli-parser" }
+moli-page-types = { path = "../moli-types/moli-page-types" }
+moli-parkable-image = { path = "../multi-media/moli-parkable-image" }
+moli-protocol-cdp = { path = "../moli-protocol-cdp", optional = true }
+moli-protocol-cdp-defs = { path = "../moli-protocol-cdp-defs" }
+moli-selector = { path = "../moli-selector" }
+moli-shared-worker = { path = "../moli-shared-worker" }
+moli-storage-service = { path = "../moli-storage-service" }
+moli-cookie-jar = { path = "../moli-cookie-jar" }
+moli-canvas = { path = "../moli-canvas" }
+moli-base64 = { path = "../moli-base64" }
+moli-encoding = { path = "../moli-encoding" }
+moli-encoding-detector = { path = "../moli-encoding-detector" }
+moli-fetch = { path = "../moli-fetch" }
+moli-file-api = { path = "../moli-file-api" }
+moli-geometry = { path = "../moli-geometry" }
+moli-http-cache = { path = "../moli-http-cache" }
+moli-html2md = { path = "../moli-html2md" }
+moli-image = { path = "../multi-media/moli-image" }
+moli-import-map = { path = "../moli-import-map" }
+moli-indexeddb = { path = "../moli-indexeddb" }
+moli-local-executor = { path = "../moli-local-executor" }
+moli-layout = { path = "../moli-layout" }
+moli-message-port = { path = "../moli-message-port" }
+moli-multipart = { path = "../moli-multipart" }
+moli-module-script-tree = { path = "../moli-module-script-tree" }
+moli-module-syntax = { path = "../moli-module-syntax" }
+moli-owner-queue = { path = "../moli-owner-queue" }
+moli-paint = { path = "../moli-paint" }
+moli-script = { path = "../moli-script" }
+moli-site = { path = "../moli-site" }
+moli-session-history = { path = "../moli-session-history" }
+moli-history = { path = "../moli-history" }
+moli-stylesheet-blocking = { path = "../moli-stylesheet-blocking" }
+moli-sqlite = { path = "../moli-sqlite" }
+moli-web-storage = { path = "../moli-web-storage" }
+moli-storage-key = { path = "../moli-storage-key" }
+moli-streams = { path = "../moli-streams" }
+moli-structured-clone = { path = "../moli-structured-clone" }
+moli-svg = { path = "../moli-svg" }
+moli-svg-dom = { path = "../moli-svg-dom" }
+moli-time = { path = "../moli-time" }
+moli-trace = { path = "../moli-trace" }
+moli-url = { path = "../moli-url" }
+moli-url-policy = { path = "../moli-url-policy" }
+moli-v8-init = { path = "../moli-v8-init" }
+moli-v8-platform = { path = "../moli-v8-platform" }
+moli-v8-util = { path = "../moli-v8-util" }
+moli-web-errors = { path = "../moli-web-errors" }
+moli-web-mime = { path = "../moli-web-mime" }
+moli-webcrypto = { path = "../moli-webcrypto" }
+moli-webapi = { path = "../moli-webapi" }
+moli-webapi-declare = { path = "../moli-webapi-declare" }
+moli-webidl = { path = "../moli-webidl" }
+moli-webidl-callback = { path = "../moli-webidl-callback" }
+moli-webmcp = { path = "../moli-webmcp" }
+moli-window-features = { path = "../moli-window-features" }
+moli-websocket = { path = "../moli-websocket" }
+moli-xpath = { path = "../moli-xpath" }
+curl = { version = "0.4.51", default-features = false, features = ["brotli", "http2", "poll_7_68_0", "ssl", "static-curl"] }
+http = "1"
+httpdate = "1.0.3"
+html5ever = "0.40"
+hashlink = "0.12.2"
+indexmap = "2.14.2"
+parking_lot = "0.13.0"
+fastrand = "2.3.0"
+markup5ever = "0.40"
+serde = { version = "1.0.228", features = ["derive"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde_json = { version = "1.0.145", features = ["raw_value"] }
+serde_v8 = "=0.323.0"
+slotmap = "1.1.1"
+smallvec = "1.15.1"
+strum = { version = "0.28.0", features = ["derive"] }
+# Tokio >=1.53 releases a dropped mpsc receiver's waker even while context-wide
+# senders remain (tokio-rs/tokio#8095). Older versions retain stopped renderer
+# I/O drivers and leak an eventpoll/eventfd pair per closed target on Linux.
+tokio = { version = "1.53.1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1.41"
+unicode-segmentation = "1.13.2"
+url = "2.5.7"
+urlpattern = { git = "https://github.com/lexmount/rust-urlpattern", rev = "0cb2793ad3e6bc809fb3a2ff16075d6393dca056" }
+idna = "1.0"
+uuid = { version = "1.23.1", default-features = false }
+v8.workspace = true
+v_xmlescape = { git = "https://github.com/lexmount/v_escape", rev = "d30e780f4d498ffae80e836bc046501f6dfde47a", default-features = false, features = ["std", "string"] }
+widestring = "1.2.1"
+style_traits = { package = "stylo_traits", version = "0.22" }
+xmlparser = "0.13.6"
+typed-num = { version = "0.3.0", default-features = false, features = ["serde"] }
+wasm_dep_analyzer = { git = "https://github.com/ldm0/wasm_dep_analyzer", branch = "moli0" }
+
+[dev-dependencies]
+moli-indexeddb = { path = "../moli-indexeddb", features = ["test-support"] }
+moli-sqlite = { path = "../moli-sqlite", features = ["test-support"] }
+moli-storage-service = { path = "../moli-storage-service", features = ["test-support"] }
+moli-web-storage = { path = "../moli-web-storage", features = ["test-support"] }
+moli-dom = { path = "../moli-dom", features = ["test-support"] }
+tempfile = "3.23.0"
+lopdf = { version = "0.45.0", default-features = false }
+fastrand = "2.3.0"
+moli-fetch = { path = "../moli-fetch", features = ["test-support"] }
+moli-parser = { path = "../moli-parser", features = ["test-support"] }
+moli-page-types = { path = "../moli-types/moli-page-types", features = ["test-support"] }
+moli-v8-test-util = { path = "../moli-v8-test-util" }
+moli-websocket = { path = "../moli-websocket", features = ["test-support"] }
+png = "0.18"
+wuff = "0.2.9"
+
+[lints]
+workspace = true

@@ -1,0 +1,76 @@
+[package]
+license.workspace = true
+name = "moli-core"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+webgl = ["moli-renderer-v8/webgl"]
+webgpu = ["moli-renderer-v8/webgpu"]
+default = ["devtools"]
+devtools = ["moli-renderer-v8/devtools"]
+media-ext = ["moli-renderer-v8/media-ext"]
+molio = ["devtools", "dep:moli-paint", "moli-paint?/molio", "moli-renderer-v8/molio"]
+ace-protocol = ["devtools", "moli-renderer-v8/ace-protocol"]
+# Compile renderer-only testing and diagnostic projections. This is not part of
+# normal browser behavior and must stay disabled in production builds.
+test-support = ["moli-renderer-v8/test-support"]
+# Forward the renderer's WPT-only test harness globals. This must stay opt-in:
+# normal Moli pages should not expose `window.webdriver` / `window.WebDriver`.
+wpt-extensions = ["moli-renderer-v8/wpt-extensions"]
+
+[dependencies]
+anyhow = "1.0.100"
+bytes = "1"
+http = "1"
+moli-browser-profile = { path = "../moli-browser-profile" }
+moli-dom = { path = "../moli-dom" }
+moli-disk-pool = { path = "../moli-disk-pool" }
+moli-file-api = { path = "../moli-file-api" }
+moli-header-field = { path = "../moli-header-field" }
+moli-parser = { path = "../moli-parser" }
+moli-page-types = { path = "../moli-types/moli-page-types" }
+moli-paint = { path = "../moli-paint", optional = true }
+moli-renderer-v8 = { path = "../moli-renderer-v8", default-features = false }
+moli-selector = { path = "../moli-selector" }
+moli-sqlite = { path = "../moli-sqlite" }
+moli-storage-key = { path = "../moli-storage-key" }
+moli-storage-service = { path = "../moli-storage-service" }
+moli-url = { path = "../moli-url" }
+moli-web-mime = { path = "../moli-web-mime" }
+moli-cookie-db = { path = "../moli-cookie-db" }
+moli-web-storage = { path = "../moli-web-storage" }
+moli-cookie-jar = { path = "../moli-cookie-jar" }
+moli-fetch = { path = "../moli-fetch" }
+parking_lot = "0.13.0"
+percent-encoding = "2.3"
+sanitize-filename = "=0.6.0"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+tempfile = "3.27.0"
+tokio = { version = "1.51.0", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+thiserror = "2.0.17"
+tracing = "0.1.41"
+url = "2.5.7"
+
+[dev-dependencies]
+moli-storage-service = { path = "../moli-storage-service", features = ["test-support"] }
+moli-web-storage = { path = "../moli-web-storage", features = ["test-support"] }
+moli-indexeddb = { path = "../moli-indexeddb" }
+moli-fetch = { path = "../moli-fetch", features = ["test-support"] }
+moli-parser = { path = "../moli-parser", features = ["test-support"] }
+# Integration tests compile moli-core as a normal dependency, so `cfg(test)` in
+# moli-renderer-v8 would not apply. Enable the renderer feature through this
+# dev-dependency instead; production dependencies keep it disabled by default.
+moli-renderer-v8 = { path = "../moli-renderer-v8", features = ["test-support", "wpt-extensions"] }
+moli-test-support = { path = "../moli-test-support" }
+moli-wpt-compat = { path = "../moli-wpt-compat" }
+strip-ansi-escapes = "0.2.1"
+static_assertions = "1.1.0"
+
+[[test]]
+name = "viewport"
+required-features = ["molio"]
+
+[lints]
+workspace = true

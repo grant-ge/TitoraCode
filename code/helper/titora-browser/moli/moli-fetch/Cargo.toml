@@ -1,0 +1,63 @@
+[package]
+license.workspace = true
+name = "moli-fetch"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+tls-observation = ["dep:foreign-types", "dep:openssl"]
+test-support = ["moli-cookie-jar/test-support"]
+tls-certificate-exceptions = ["moli-curl/tls-certificate-exceptions"]
+
+[dependencies]
+foreign-types = { version = "0.3", optional = true }
+openssl = { version = "0.10", optional = true }
+moli-file-api = { path = "../moli-file-api" }
+moli-fetch-types = { path = "../moli-types/moli-fetch-types" }
+moli-header-field = { path = "../moli-header-field" }
+anyhow = "1.0.100"
+bytes = "1"
+cidr = "0.3.2"
+crossbeam-channel = "0.5.15"
+curl = { version = "0.4.51", default-features = false, features = ["brotli", "browser-response-headers", "http2", "poll_7_68_0", "ssl", "static-curl"] }
+curl-sys = { version = "0.4.91", default-features = false }
+http = "1"
+moli-browser-profile = { path = "../moli-browser-profile" }
+moli-cookie-jar = { path = "../moli-cookie-jar" }
+moli-curl = { path = "../moli-curl" }
+moli-dns-resolver = { path = "../moli-dns-resolver" }
+moli-http-cache = { path = "../moli-http-cache" }
+moli-site = { path = "../moli-site" }
+moli-trace = { path = "../moli-trace" }
+moli-url = { path = "../moli-url" }
+moli-url-policy = { path = "../moli-url-policy" }
+moli-web-bot-auth = { path = "../moli-web-bot-auth" }
+moli-web-mime = { path = "../moli-web-mime" }
+parking_lot = "0.13.0"
+percent-encoding = "2"
+serde = { version = "1.0.228", features = ["derive"] }
+strum = { version = "0.28.0", features = ["derive"] }
+thiserror = "2.0.17"
+tokio = { version = "1.51.0", features = ["fs", "io-util", "macros", "rt", "sync"] }
+tokio-util = { version = "0.7.18", features = ["rt"] }
+tracing = "0.1.41"
+url = "2.5.7"
+wildcard = "0.3.0"
+
+[dev-dependencies]
+h2 = "0.4"
+moli-cookie-jar = { path = "../moli-cookie-jar", features = ["test-support"] }
+rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "pem"] }
+tokio = { version = "1.51.0", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
+
+tokio-tungstenite = { version = "0.28.0", default-features = false, features = ["handshake"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+foreign-types = "0.3"
+openssl = { version = "0.10", features = ["aws-lc"] }
+openssl-sys = { version = "0.9", features = ["aws-lc"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,268 @@
+use crate::{
+    css_style::{
+        CssStyleDeclarationItemArgs, CssStyleDeclarationPropertyArgs,
+        CssStyleDeclarationSetPropertyArgs,
+    },
+    document_runtime::DomHandle,
+    native_bridge::PageScriptHost,
+    util::{throw_type_error, v8_string},
+    webidl,
+};
+
+use super::declaration::{
+    StyleMode, set_inline_style_property, style_property_name_at_with_context,
+    style_property_names_with_context, style_property_priority,
+    style_runtime_and_handle_from_object,
+};
+use super::public_layout::{live_style_read_context, read_live_style_property};
+use super::{style_object_forces_empty_computed, style_object_lists_empty_computed_names};
+
+pub(crate) fn style_set_property_callback<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    _rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    let Ok((runtime_ptr, handle, mode)) = style_runtime_and_handle_from_object(scope, args.this())
+    else {
+        throw_style_declaration_method_illegal_invocation(scope, "setProperty");
+        return;
+    };
+    let Some(parsed) = webidl::parse_args::<CssStyleDeclarationSetPropertyArgs>(scope, &args)
+    else {
+        return;
+    };
+    if mode == StyleMode::Computed {
+        crate::native_bridge::throw_dom_exception(
+            scope,
+            "NoModificationAllowedError",
+            7,
+            "Cannot modify a read-only CSSStyleDeclaration.",
+        );
+        return;
+    }
+    if !parsed.priority.is_empty() && !parsed.priority.eq_ignore_ascii_case("important") {
+        return;
+    }
+    set_live_inline_style_property(
+        scope,
+        runtime_ptr,
+        handle,
+        &parsed.property,
+        &parsed.value,
+        parsed.priority.eq_ignore_ascii_case("important"),
+    );
+}
+
+pub(super) fn set_live_inline_style_property(
+    scope: &mut v8::PinScope<'_, '_>,
+    runtime_ptr: *mut PageScriptHost,
+    handle: DomHandle,
+    name: &str,
+    value: &str,
+    priority: bool,
+) {
+    moli_css_parse::ensure_stylo_browser_compat_prefs();
+    if style::properties::PropertyId::parse_enabled_for_all_content(name).is_err() {
+        return;
+    }
+    if !set_inline_style_property(scope, runtime_ptr, handle, name, value, priority) {
+        crate::custom_elements::dispatch_unchanged_attribute_changed_callback(
+            scope,
+            runtime_ptr,
+            handle,
+            "style",
+        );
+    }
+}
+
+pub(crate) fn style_get_property_value_callback<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    let Ok((runtime_ptr, handle, mode)) = style_runtime_and_handle_from_object(scope, args.this())
+    else {
+        throw_style_declaration_method_illegal_invocation(scope, "getPropertyValue");
+        return;
+    };
+    let Some(parsed) = webidl::parse_args::<CssStyleDeclarationPropertyArgs>(scope, &args) else {
+        rv.set_empty_string();
+        return;
+    };
+    if style_object_forces_empty_computed(scope, args.this(), mode) {
+        rv.set_empty_string();
+        return;
+    }
+    let runtime = unsafe { &*runtime_ptr };
+    let Some(value) =
+        read_live_style_property(scope, args.this(), runtime, handle, mode, &parsed.property)
+    else {
+        return;
+    };
+    if let Some(value) = v8_string(scope, &value) {
+        rv.set(value.into());
+    } else {
+        rv.set_empty_string();
+    }
+}
+
+pub(crate) fn computed_style_property_value_from_object<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    style: v8::Local<'s, v8::Object>,
+    property: &str,
+) -> Option<String> {
+    let Ok((runtime_ptr, handle, mode)) = style_runtime_and_handle_from_object(scope, style) else {
+        return None;
+    };
+    if mode != StyleMode::Computed {
+        return None;
+    }
+    if style_object_forces_empty_computed(scope, style, mode) {
+        return Some(String::new());
+    }
+    let runtime = unsafe { &*runtime_ptr };
+    read_live_style_property(scope, style, runtime, handle, mode, property)
+}
+
+pub(crate) fn computed_style_property_names_from_object<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    style: v8::Local<'s, v8::Object>,
+) -> Option<Vec<String>> {
+    let Ok((runtime_ptr, handle, mode)) = style_runtime_and_handle_from_object(scope, style) else {
+        return None;
+    };
+    if mode != StyleMode::Computed {
+        return None;
+    }
+    if style_object_forces_empty_computed(scope, style, mode) {
+        return Some(Vec::new());
+    }
+    let runtime = unsafe { &*runtime_ptr };
+    let context = live_style_read_context(scope, style, runtime, handle, mode, None)?;
+    Some(style_property_names_with_context(
+        runtime, handle, mode, context,
+    ))
+}
+
+pub(crate) fn style_remove_property_callback<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    let Ok((runtime_ptr, handle, mode)) = style_runtime_and_handle_from_object(scope, args.this())
+    else {
+        throw_style_declaration_method_illegal_invocation(scope, "removeProperty");
+        return;
+    };
+    let Some(parsed) = webidl::parse_args::<CssStyleDeclarationPropertyArgs>(scope, &args) else {
+        rv.set_empty_string();
+        return;
+    };
+    if mode == StyleMode::Computed {
+        crate::native_bridge::throw_dom_exception(
+            scope,
+            "NoModificationAllowedError",
+            7,
+            "Cannot modify a read-only CSSStyleDeclaration.",
+        );
+        return;
+    }
+    let name = &parsed.property;
+    let previous = unsafe { &*runtime_ptr }
+        .element_inline_style_declaration_state(handle)
+        .filter(|state| state.block.property_is_declared(name))
+        .and_then(|state| state.block.property_value(name))
+        .unwrap_or_default();
+    set_live_inline_style_property(scope, runtime_ptr, handle, name, "", false);
+    rv.set(
+        v8_string(scope, &previous)
+            .unwrap_or_else(|| v8::String::empty(scope))
+            .into(),
+    );
+}
+
+pub(crate) fn style_get_property_priority_callback<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    let Ok((runtime_ptr, handle, mode)) = style_runtime_and_handle_from_object(scope, args.this())
+    else {
+        throw_style_declaration_method_illegal_invocation(scope, "getPropertyPriority");
+        return;
+    };
+    let Some(parsed) = webidl::parse_args::<CssStyleDeclarationPropertyArgs>(scope, &args) else {
+        rv.set(v8::String::empty(scope).into());
+        return;
+    };
+    if style_object_forces_empty_computed(scope, args.this(), mode) {
+        rv.set(v8::String::empty(scope).into());
+        return;
+    }
+    let priority = style_property_priority(unsafe { &*runtime_ptr }, handle, &parsed.property);
+    if let Some(priority) = v8_string(scope, &priority) {
+        rv.set(priority.into());
+    } else {
+        rv.set(v8::String::empty(scope).into());
+    }
+}
+
+pub(crate) fn style_item_callback<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    if args.length() < 1 {
+        throw_type_error(
+            scope,
+            "Failed to execute 'item' on 'CSSStyleDeclaration': 1 argument required, but only 0 present.",
+        );
+        return;
+    }
+    let Ok((runtime_ptr, handle, mode)) = style_runtime_and_handle_from_object(scope, args.this())
+    else {
+        throw_style_declaration_method_illegal_invocation(scope, "item");
+        return;
+    };
+    let Some(parsed) = webidl::parse_args::<CssStyleDeclarationItemArgs>(scope, &args) else {
+        return;
+    };
+    let runtime = unsafe { &*runtime_ptr };
+    if style_object_forces_empty_computed(scope, args.this(), mode) {
+        if style_object_lists_empty_computed_names(scope, runtime, args.this(), mode, handle)
+            && let Some(name) =
+                crate::style_engine::computed_longhand_name_at(parsed.index as usize)
+            && let Some(name) = v8_string(scope, name)
+        {
+            rv.set(name.into());
+            return;
+        }
+        rv.set_empty_string();
+        return;
+    }
+    let Some(context) = live_style_read_context(scope, args.this(), runtime, handle, mode, None)
+    else {
+        return;
+    };
+    let Some(name) =
+        style_property_name_at_with_context(runtime, handle, mode, context, parsed.index as usize)
+    else {
+        rv.set_empty_string();
+        return;
+    };
+    if let Some(name) = v8_string(scope, &name) {
+        rv.set(name.into());
+    } else {
+        rv.set_empty_string();
+    }
+}
+
+fn throw_style_declaration_method_illegal_invocation(
+    scope: &mut v8::PinScope<'_, '_>,
+    method: &str,
+) {
+    throw_type_error(
+        scope,
+        &format!("Failed to execute '{method}' on 'CSSStyleDeclaration': Illegal invocation."),
+    );
+}

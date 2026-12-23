@@ -1,0 +1,13 @@
+Titora Browser is built from a modified copy of Moli v1.1.34.
+The desktop name, home page, process control and route configuration are local changes.
+https://github.com/grant-ge/TitoraCode/tree/main/code/helper/titora-browser
+
+V8 notices are from moli-licenses at the revision in moli/Cargo.lock.
+https://github.com/lexmount/moli_v8/tree/ccb36a867f5e67965b760a6d8cd8eea90a18ab37/moli-licenses
+
+FFmpeg 8.1.3 is linked under LGPL version 2.1 or later.
+Its source archive and build recipe are pinned by moli/Cargo.lock.
+https://github.com/lexmount/rusty_ffmpeg/tree/375ec5897617ed8083afca9d57f634b62cda73fe
+To rebuild with a modified FFmpeg, check out that revision, modify the vendor
+archive, point the rusty_ffmpeg dependency at the local checkout, update the lock
+file, and run npm run browser:build from code/ in the matching TitoraCode source.

@@ -1,0 +1,26 @@
+[package]
+license.workspace = true
+name = "moli-opfs"
+version = "0.1.0"
+edition = "2024"
+description = "Renderer-neutral Origin Private File System backend for Moli"
+
+[features]
+test-support = ["moli-sqlite/test-support"]
+
+[dependencies]
+moli-crypto = { path = "../moli-crypto" }
+parking_lot = "0.13.0"
+serde = { version = "1.0.228", features = ["derive"] }
+moli-sqlite = { path = "../moli-sqlite" }
+rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }
+thiserror = "2.0.17"
+
+[dev-dependencies]
+moli-opfs = { path = ".", features = ["test-support"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true

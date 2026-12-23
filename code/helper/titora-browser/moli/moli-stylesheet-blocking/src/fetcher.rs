@@ -1,0 +1,511 @@
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use moli_dom::NodeId;
+use moli_fetch::{RequestCredentialsMode, RequestMode};
+use moli_page_types::NavigationResponse;
+use url::Url;
+
+use crate::types::{
+    StylesheetBlockingStatus, StylesheetImportGraphFetchResult, StylesheetImportNetworkResult,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StylesheetFetchOptions(Arc<StylesheetFetchOptionsData>);
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+struct StylesheetFetchOptionsData {
+    cross_origin: Option<String>,
+    referrer_policy: Option<String>,
+    integrity: Option<String>,
+    nonce: Option<String>,
+    charset: Option<String>,
+    fetch_priority: Option<String>,
+    quirks_mode_mime_compatibility: bool,
+}
+
+impl Default for StylesheetFetchOptions {
+    fn default() -> Self {
+        Self(Arc::new(StylesheetFetchOptionsData::default()))
+    }
+}
+
+impl StylesheetFetchOptions {
+    pub fn from_link_attributes(
+        cross_origin: Option<&str>,
+        referrer_policy: Option<&str>,
+        integrity: Option<&str>,
+        nonce: Option<&str>,
+        charset: Option<&str>,
+        fetch_priority: Option<&str>,
+    ) -> Self {
+        Self(Arc::new(StylesheetFetchOptionsData {
+            cross_origin: normalize_cross_origin(cross_origin),
+            referrer_policy: normalize_token(referrer_policy),
+            integrity: normalize_preserved_value(integrity),
+            nonce: normalize_preserved_value(nonce),
+            charset: normalize_token(charset),
+            fetch_priority: normalize_token(fetch_priority),
+            quirks_mode_mime_compatibility: false,
+        }))
+    }
+
+    pub fn with_quirks_mode_mime_compatibility(mut self, enabled: bool) -> Self {
+        Arc::make_mut(&mut self.0).quirks_mode_mime_compatibility = enabled;
+        self
+    }
+
+    pub fn cross_origin(&self) -> Option<&str> {
+        self.0.cross_origin.as_deref()
+    }
+
+    pub fn referrer_policy(&self) -> Option<&str> {
+        self.0.referrer_policy.as_deref()
+    }
+
+    pub fn integrity(&self) -> Option<&str> {
+        self.0.integrity.as_deref()
+    }
+
+    pub fn nonce(&self) -> Option<&str> {
+        self.0.nonce.as_deref()
+    }
+
+    pub fn charset(&self) -> Option<&str> {
+        self.0.charset.as_deref()
+    }
+
+    pub fn fetch_priority(&self) -> Option<&str> {
+        self.0.fetch_priority.as_deref()
+    }
+
+    pub fn quirks_mode_mime_compatibility(&self) -> bool {
+        self.0.quirks_mode_mime_compatibility
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub fn request_mode_and_credentials(&self) -> (RequestMode, RequestCredentialsMode) {
+        match self.cross_origin() {
+            None => (RequestMode::NoCors, RequestCredentialsMode::Include),
+            Some("use-credentials") => (RequestMode::Cors, RequestCredentialsMode::Include),
+            Some(_) => (RequestMode::Cors, RequestCredentialsMode::SameOrigin),
+        }
+    }
+
+    pub fn resource_key(&self, request_url: Url) -> StylesheetResourceKey {
+        StylesheetResourceKey::new(request_url, self)
+    }
+}
+
+fn normalize_cross_origin(value: Option<&str>) -> Option<String> {
+    let value = value?;
+    if value.trim().eq_ignore_ascii_case("use-credentials") {
+        Some("use-credentials".to_owned())
+    } else {
+        Some("anonymous".to_owned())
+    }
+}
+
+fn normalize_token(value: Option<&str>) -> Option<String> {
+    let value = value?.trim();
+    (!value.is_empty()).then(|| value.to_ascii_lowercase())
+}
+
+fn normalize_preserved_value(value: Option<&str>) -> Option<String> {
+    let value = value?.trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StylesheetResourceKey {
+    request_url_without_fragment: Url,
+    request_mode: RequestMode,
+    credentials_mode: RequestCredentialsMode,
+    referrer_policy: Option<String>,
+    integrity: Option<String>,
+    charset: Option<String>,
+    quirks_mode_mime_compatibility: bool,
+}
+
+impl StylesheetResourceKey {
+    pub fn new(mut request_url: Url, options: &StylesheetFetchOptions) -> Self {
+        request_url.set_fragment(None);
+        let (request_mode, credentials_mode) = options.request_mode_and_credentials();
+        Self {
+            request_url_without_fragment: request_url,
+            request_mode,
+            credentials_mode,
+            referrer_policy: options.referrer_policy().map(str::to_owned),
+            integrity: options.integrity().map(str::to_owned),
+            charset: options.charset().map(str::to_owned),
+            quirks_mode_mime_compatibility: options.quirks_mode_mime_compatibility(),
+        }
+    }
+
+    pub fn request_url(&self) -> &Url {
+        &self.request_url_without_fragment
+    }
+
+    pub fn request_mode(&self) -> RequestMode {
+        self.request_mode
+    }
+
+    pub fn credentials_mode(&self) -> RequestCredentialsMode {
+        self.credentials_mode
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum StylesheetPhysicalOutcome {
+    Response(Arc<NavigationResponse>),
+    NetworkError(Arc<str>),
+}
+
+impl StylesheetPhysicalOutcome {
+    pub fn as_result(&self) -> Result<NavigationResponse, String> {
+        match self {
+            Self::Response(response) => Ok(response.as_ref().clone()),
+            Self::NetworkError(error) => Err(error.to_string()),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum StylesheetUsability {
+    Ready,
+    Failed { reason: Arc<str> },
+    IntegrityFailure { reason: Arc<str> },
+}
+
+impl StylesheetUsability {
+    pub fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct StylesheetFetchTerminal {
+    physical: StylesheetPhysicalOutcome,
+    usability: StylesheetUsability,
+    origin_clean: Option<bool>,
+}
+
+impl StylesheetFetchTerminal {
+    pub fn response(
+        response: NavigationResponse,
+        usability: StylesheetUsability,
+        origin_clean: bool,
+    ) -> Self {
+        Self {
+            physical: StylesheetPhysicalOutcome::Response(Arc::new(response)),
+            usability,
+            origin_clean: Some(origin_clean),
+        }
+    }
+
+    pub fn ready(response: NavigationResponse, origin_clean: bool) -> Self {
+        Self::response(response, StylesheetUsability::Ready, origin_clean)
+    }
+
+    pub fn unusable_response(
+        response: NavigationResponse,
+        origin_clean: bool,
+        reason: impl Into<Arc<str>>,
+    ) -> Self {
+        Self::response(
+            response,
+            StylesheetUsability::Failed {
+                reason: reason.into(),
+            },
+            origin_clean,
+        )
+    }
+
+    pub fn network_error(reason: impl Into<Arc<str>>) -> Self {
+        let reason = reason.into();
+        Self {
+            physical: StylesheetPhysicalOutcome::NetworkError(Arc::clone(&reason)),
+            usability: StylesheetUsability::Failed { reason },
+            origin_clean: None,
+        }
+    }
+
+    pub fn integrity_failure(
+        response: NavigationResponse,
+        origin_clean: bool,
+        reason: impl Into<Arc<str>>,
+    ) -> Self {
+        Self::response(
+            response,
+            StylesheetUsability::IntegrityFailure {
+                reason: reason.into(),
+            },
+            origin_clean,
+        )
+    }
+
+    pub fn physical(&self) -> &StylesheetPhysicalOutcome {
+        &self.physical
+    }
+
+    pub fn usability(&self) -> &StylesheetUsability {
+        &self.usability
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.usability.is_ready()
+    }
+
+    pub fn failed_integrity(&self) -> bool {
+        matches!(self.usability, StylesheetUsability::IntegrityFailure { .. })
+    }
+
+    pub fn origin_clean(&self) -> Option<bool> {
+        self.origin_clean
+    }
+
+    pub fn ready_response(&self) -> Option<&NavigationResponse> {
+        if !self.is_ready() {
+            return None;
+        }
+        match &self.physical {
+            StylesheetPhysicalOutcome::Response(response) => Some(response),
+            StylesheetPhysicalOutcome::NetworkError(_) => None,
+        }
+    }
+}
+
+pub trait StylesheetFetcher: Clone + Send + 'static {
+    /// Distinguishes environment-specific responses when a store serves several Documents.
+    fn resource_cache_scope(&self) -> u64 {
+        0
+    }
+
+    /// Controls reuse of a completed resource by a new stylesheet consumer.
+    /// In-flight sharing and adoption of an unused preload are independent.
+    fn reuse_completed_stylesheets(&self) -> bool {
+        true
+    }
+
+    /// Let a connected link use an already-ready data response at admission.
+    fn should_poll_data_url_on_admission(&self) -> bool {
+        false
+    }
+
+    /// An owner-specific route can take the completion before it reaches the
+    /// store's default publisher.
+    fn publish_completion(
+        &self,
+        completion: crate::StylesheetCompletion,
+    ) -> Option<crate::StylesheetCompletion> {
+        Some(completion)
+    }
+
+    fn spawn_stylesheet_task(&self, task: Pin<Box<dyn Future<Output = ()> + Send + 'static>>);
+
+    fn fetch_stylesheet_resource(
+        &self,
+        document_url: Url,
+        url: Url,
+        options: StylesheetFetchOptions,
+    ) -> Pin<Box<dyn Future<Output = StylesheetFetchTerminal> + Send + 'static>>;
+
+    /// Fetches every network resource needed by one stylesheet import graph.
+    ///
+    /// The default keeps this crate parser-independent and fetches only the
+    /// URLs discovered by the caller. A browser renderer can override the
+    /// method to parse successful responses and continue through nested
+    /// imports while retaining this state machine's exact blocker identity.
+    fn fetch_stylesheet_import_graph(
+        &self,
+        document_url: Url,
+        groups: Vec<crate::StylesheetImportRequestGroup>,
+    ) -> Pin<Box<dyn Future<Output = StylesheetImportGraphFetchResult> + Send + 'static>> {
+        let pending = groups
+            .into_iter()
+            .map(|group| {
+                let requests = group.requests.unwrap_or_default();
+                let pending = group
+                    .urls
+                    .into_iter()
+                    .map(|url| {
+                        requests.get_or_start(url, |url| {
+                            let start_monotonic_millis = moli_time::monotonic_epoch_millis();
+                            let request = self.fetch_stylesheet_resource(
+                                document_url.clone(),
+                                url.clone(),
+                                StylesheetFetchOptions::default(),
+                            );
+                            Box::pin(async move {
+                                StylesheetImportNetworkResult::new(
+                                    url,
+                                    start_monotonic_millis,
+                                    request.await,
+                                )
+                            })
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                async move { (group.rule, futures_util::future::join_all(pending).await) }
+            })
+            .collect::<Vec<_>>();
+        Box::pin(async move {
+            let response_groups = futures_util::future::join_all(pending).await;
+            let successful = response_groups
+                .iter()
+                .flat_map(|(_, results)| results)
+                .all(|result| result.terminal().is_ready());
+            StylesheetImportGraphFetchResult::from_response_groups(successful, response_groups)
+        })
+    }
+}
+
+/// Identity of one shared stylesheet resource fetch.
+///
+/// Clones refer to the same fetch object. Ownership decisions must use
+/// [`StylesheetFetch::ptr_eq`] or [`StylesheetFetch::identity`], never a URL,
+/// counter, or document generation.
+#[derive(Clone)]
+pub struct StylesheetFetch(Arc<StylesheetFetchRequest>);
+
+/// Immutable lookup identity for an exact [`StylesheetFetch`].
+///
+/// The value is derived from the allocation address. A lookup table using it
+/// must retain a `StylesheetFetch` clone in the corresponding value for as long
+/// as the key remains present, preventing allocation-address reuse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct StylesheetFetchIdentity(usize);
+
+#[derive(Debug)]
+struct StylesheetFetchRequest {
+    resource_cache_scope: u64,
+    document_url: Url,
+    key: StylesheetResourceKey,
+    options: StylesheetFetchOptions,
+    start_monotonic_millis: f64,
+    transport_finished: AtomicBool,
+    terminal: OnceLock<Arc<StylesheetFetchTerminal>>,
+    physical_observation_emitted: AtomicBool,
+}
+
+impl StylesheetFetch {
+    pub(crate) fn new(
+        resource_cache_scope: u64,
+        document_url: Url,
+        request_url: Url,
+        options: StylesheetFetchOptions,
+        start_monotonic_millis: f64,
+    ) -> Self {
+        let key = options.resource_key(request_url);
+        Self(Arc::new(StylesheetFetchRequest {
+            resource_cache_scope,
+            document_url,
+            key,
+            options,
+            start_monotonic_millis,
+            transport_finished: AtomicBool::new(false),
+            terminal: OnceLock::new(),
+            physical_observation_emitted: AtomicBool::new(false),
+        }))
+    }
+
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub fn identity(&self) -> StylesheetFetchIdentity {
+        StylesheetFetchIdentity(Arc::as_ptr(&self.0) as usize)
+    }
+
+    pub fn document_url(&self) -> &Url {
+        &self.0.document_url
+    }
+
+    pub fn resource_cache_scope(&self) -> u64 {
+        self.0.resource_cache_scope
+    }
+
+    /// A link can keep its physical load shareable while its imports are
+    /// fetching, even after the root response has been published.
+    pub fn mark_transport_pending(&self) {
+        self.0.transport_finished.store(false, Ordering::Release);
+    }
+
+    pub fn mark_transport_finished(&self) {
+        self.0.transport_finished.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn transport_is_finished(&self) -> bool {
+        self.0.transport_finished.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn request_url(&self) -> &Url {
+        self.0.key.request_url()
+    }
+
+    pub fn key(&self) -> &StylesheetResourceKey {
+        &self.0.key
+    }
+
+    pub fn options(&self) -> &StylesheetFetchOptions {
+        &self.0.options
+    }
+
+    pub(crate) fn start_monotonic_millis(&self) -> f64 {
+        self.0.start_monotonic_millis
+    }
+
+    pub(crate) fn status(&self) -> StylesheetBlockingStatus {
+        match self.terminal() {
+            None => StylesheetBlockingStatus::Pending,
+            Some(terminal) if terminal.is_ready() => StylesheetBlockingStatus::Ready,
+            Some(_) => StylesheetBlockingStatus::Failed,
+        }
+    }
+
+    pub fn terminal(&self) -> Option<Arc<StylesheetFetchTerminal>> {
+        self.0.terminal.get().cloned()
+    }
+
+    pub(crate) fn finish(&self, terminal: Arc<StylesheetFetchTerminal>) -> bool {
+        self.0.terminal.set(terminal).is_ok()
+    }
+
+    pub(crate) fn claim_physical_observation(&self) -> bool {
+        !self
+            .0
+            .physical_observation_emitted
+            .swap(true, Ordering::AcqRel)
+    }
+}
+
+impl std::fmt::Debug for StylesheetFetch {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StylesheetFetch")
+            .field("document_url", &self.document_url())
+            .field("key", &self.key())
+            .field("options", &self.options())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct StylesheetFetchNetworkResult {
+    pub fetch: Option<StylesheetFetch>,
+    pub blocking_operation: Option<crate::StylesheetBlockingOperation>,
+    pub document_url: Url,
+    pub request_url: Url,
+    pub owner_node_ids: Vec<NodeId>,
+    pub start_monotonic_millis: f64,
+    pub terminal: Arc<StylesheetFetchTerminal>,
+}

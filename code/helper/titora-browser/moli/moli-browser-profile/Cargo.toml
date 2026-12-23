@@ -1,0 +1,14 @@
+[package]
+license.workspace = true
+name = "moli-browser-profile"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.100"
+icu_locale_core = { version = "2.3", default-features = false, features = ["alloc"] }
+moli-cookie-cache = { path = "../moli-cookie-cache" }
+serde = { version = "1.0.228", features = ["derive"] }
+
+[lints]
+workspace = true

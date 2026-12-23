@@ -1,7 +1,7 @@
 //! Only the trusted workspace invokes these commands. Remote pages live in
 //! isolated browsers without workspace protocols or native workspace bindings.
 #[cfg(target_os = "macos")]
-mod cef;
+mod companion;
 use crate::Network;
 use std::{ffi::CString, sync::Arc, time::Duration};
 use tauri::{AppHandle, Manager};
@@ -74,12 +74,12 @@ pub async fn browser_open(
     let url = url.as_deref().map(address).transpose()?;
     let net = app.state::<Arc<Network>>().inner().clone();
     #[cfg(target_os = "macos")]
-    if cef::enabled(&app.config().identifier) {
+    if companion::enabled(&app.config().identifier) {
         let root = app
             .path()
             .app_local_data_dir()
             .map_err(|_| "browser_unavailable")?;
-        return cef::open(&net, &root, url, chinese).await;
+        return companion::open(&net, &root, url, chinese).await;
     }
     on_main(&app, move || {
         net.with_browser_route(|route| platform::open(url, chinese, route.proxy))
@@ -90,7 +90,7 @@ pub async fn browser_open(
 #[tauri::command]
 pub fn browser_has_windows() -> bool {
     #[cfg(target_os = "macos")]
-    if cef::active() {
+    if companion::active() {
         return true;
     }
     platform::has_windows()
@@ -103,7 +103,7 @@ pub async fn browser_close_all(app: AppHandle) -> Result<(), String> {
 
 pub async fn close(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    cef::close().await?;
+    companion::close().await?;
     if !platform::has_windows() {
         return Ok(());
     }
@@ -117,7 +117,7 @@ pub async fn close(app: &AppHandle) -> Result<(), String> {
 // Tauri dispatches RunEvent::Exit on the application thread.
 pub fn shutdown() {
     #[cfg(target_os = "macos")]
-    cef::shutdown();
+    companion::shutdown();
     platform::close();
 }
 
@@ -132,6 +132,7 @@ mod platform {
     }
 
     unsafe extern "C" {
+        fn titora_browser_preferred_language(out: *mut c_char, size: usize);
         fn titora_browser_open(
             url: *const c_char,
             chinese: bool,
@@ -149,6 +150,14 @@ mod platform {
         fn titora_login_close(id: u64);
         fn titora_browser_has_windows() -> bool;
         fn titora_browser_close();
+    }
+
+    pub(super) fn preferred_language() -> String {
+        let mut buf = [0u8; 128];
+        // SAFETY: Foundation copies the preferred language into this bounded buffer.
+        unsafe { titora_browser_preferred_language(buf.as_mut_ptr().cast(), buf.len()) };
+        let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+        String::from_utf8_lossy(&buf[..end]).into_owned()
     }
 
     pub fn open_login(

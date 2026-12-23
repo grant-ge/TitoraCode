@@ -1,0 +1,4 @@
+# These are Rust modules and an HTML fixture, even when "target" is ignored globally.
+!moli/moli-protocol/src/conn/target/
+!moli/moli-protocol/src/domains/target/
+!moli/moli-wpt-compat/fixtures/wpt/upstream/html/semantics/forms/the-form-element/resources/target/

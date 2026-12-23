@@ -21,7 +21,7 @@ npm run dev
 - 打开项目后可在终端执行 `claude` 或 `codex`。可用版本和安装选项见设置中的 CLI 页面。
 - 在 macOS 上关闭工作台窗口会保留任务，重新打开可继续操作。关闭标签会结束对应 Shell，退出应用会清理受管终端。
 - 默认使用系统网络。在网络设置中可保存多条固定代理和订阅，选节点、测速并核对出口。底部状态栏可快速切换已保存的配置。更新订阅后，点击保存或应用才会替换原配置。连接后，默认代理内置浏览器和新终端中读取代理变量的程序。已有任务可继续运行，需要新环境时请新建终端。
-- **内置浏览器**　macOS 正式版按需启动 CEF。首页显示语言、时区和通过 GeoJS 检测的出口 IP 与估算时区。普通窗口会保留网站数据，CLI 登录窗口单独隔离。在订阅与代理中可让浏览器和新终端跟随出口地区，或手动选择。详见[浏览器与终端](docs/tauri-preview.zh-CN.md)。
+- **内置浏览器**　macOS 正式版构建按需启动基于 Molio 的 Titora Browser。首页显示语言、时区和通过 GeoJS 检测的出口 IP 与估算时区。普通窗口会保留网站数据，CLI 登录窗口单独隔离。在订阅与代理中可让浏览器和新终端跟随出口地区，或手动选择。详见[浏览器与终端](docs/tauri-preview.zh-CN.md)。
 - **升级提醒**　如需沿用 Chat、CLI 登录、工具安装和应用更新的代理，请在「设置 → 代理策略」打开「其他工作台功能」。
 
 ## 代理策略
@@ -42,7 +42,7 @@ npm run dev
 
 ## 开发与验证
 
-开发和 CI 预览默认使用 WebKit。验证正式版的浏览器路径时，先在 `code/` 下运行 `bash helper/browser/build.sh`，再执行 `TITORA_CEF_PREVIEW=1 npm run dev`。详见 [CEF 构建与测试](docs/tauri-preview.zh-CN.md#构建与测试-cef)。
+开发和 CI 预览默认使用 WebKit。macOS Apple Silicon 可测试自建的 [Titora Browser](code/helper/titora-browser/README.md)。在 `code/` 下执行 `npm run browser:build`，然后执行 `npm run browser:preview`。
 
 | 命令 | 用途 |
 | --- | --- |

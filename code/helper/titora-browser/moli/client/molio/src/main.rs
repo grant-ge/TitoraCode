@@ -1,0 +1,101 @@
+mod address;
+mod address_target;
+mod browser;
+mod cli;
+mod devtools;
+mod download_page;
+mod downloads;
+mod favicon;
+mod host;
+mod icons;
+mod palette;
+mod surface;
+mod text_input;
+mod titora;
+mod touch;
+mod viewport_edit_sequence;
+
+use std::{future, rc::Rc};
+
+use clap::Parser;
+use gpui::{
+    App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size,
+};
+use tokio::sync::oneshot;
+
+use crate::{browser::BrowserWindow, cli::Cli, host::BrowserHost};
+
+fn main() -> anyhow::Result<()> {
+    // Graphics helpers must not open a window or acquire the browser profile.
+    if let Some(ok) = moli_webgl::initialize_executable() {
+        anyhow::ensure!(ok, "WebGL helper initialization failed");
+        return Ok(());
+    }
+    let mut cli = Cli::parse();
+    titora::initialize(&mut cli)?;
+    let local_file_policy = cli.local_file_policy()?;
+    let (quit_on_signal, quit_requested) = oneshot::channel();
+    let (host, host_events) = BrowserHost::start_with_debugging(
+        cli.profile_dir,
+        cli.max_fps,
+        Some(quit_on_signal),
+        cli.remote_debugging_port,
+        local_file_policy,
+    )?;
+    let host = Rc::new(host);
+    gpui_platform::application().run(move |cx: &mut App| {
+        browser::bind_keys(cx);
+        let quitting_host = Rc::clone(&host);
+        cx.on_app_quit(move |_| {
+            quitting_host.shutdown();
+            future::ready(())
+        })
+        .detach();
+        cx.spawn(async move |cx| {
+            if quit_requested.await.is_ok() {
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+        cx.open_window(
+            WindowOptions {
+                titlebar: Some(TitlebarOptions {
+                    title: Some(titora::NAME.into()),
+                    appears_transparent: cfg!(target_os = "macos"),
+                    traffic_light_position: Some(point(px(12.), px(12.))),
+                }),
+                app_owns_titlebar_drag: cfg!(target_os = "macos"),
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(480.), px(300.))),
+                app_id: Some("com.titora.code.browser".into()),
+                ..Default::default()
+            },
+            move |window, cx| {
+                cx.new(|cx| {
+                    let browser = BrowserWindow::new(
+                        host,
+                        host_events,
+                        cli.url,
+                        cli.devtools_dock,
+                        window,
+                        cx,
+                    );
+                    if cli.titora_stdio {
+                        browser.listen_to_owner(window, cx);
+                    }
+                    browser
+                })
+            },
+        )
+        .expect("open browser window");
+        cx.activate(true);
+    });
+    Ok(())
+}

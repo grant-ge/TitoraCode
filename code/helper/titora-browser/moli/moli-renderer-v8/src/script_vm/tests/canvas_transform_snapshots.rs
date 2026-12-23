@@ -1,0 +1,189 @@
+use super::*;
+
+#[test]
+fn canvas_transform_snapshots_copy_native_state_with_brands_and_realms() {
+    let mut vm = new_storage_page_task_executor_test_vm("https://canvas-transform.test/");
+    vm.eval("document.body.innerHTML = '<iframe id=child></iframe>'")
+        .unwrap();
+    let source = format!(
+        r#"(() => {{
+            const probe = {};
+            const realms = [globalThis, document.getElementById('child').contentWindow];
+            const checks = [];
+            for (let owner = 0; owner < 2; owner++) for (let callee = 0; callee < 2; callee++)
+                for (const kind of ['element', 'offscreen'])
+                    checks.push(...probe(realms[owner], realms[callee], kind, 'window-' + owner + '-' + callee + '-' + kind));
+            globalThis.__canvasTransformChecks = checks;
+            return checks.length;
+        }})()"#,
+        include_str!("canvas_transform_snapshots.js"),
+    );
+    assert_eq!(vm.eval(&source).unwrap(), "600");
+    assert_eq!(
+        vm.eval("JSON.stringify(__canvasTransformChecks.filter(row => !row.passed))")
+            .unwrap(),
+        "[]"
+    );
+}
+
+#[test]
+fn canvas_transform_snapshots_accept_registered_native_proxies_and_share_paint_state() {
+    let mut vm = new_storage_page_task_executor_test_vm("https://canvas-transform-native.test/");
+    vm.eval(
+        r#"document.body.innerHTML = '<iframe id=child></iframe>';
+        globalThis.nativeCanvasContexts = [document.createElement('canvas'), new OffscreenCanvas(96,96)]
+            .map(canvas => canvas.getContext('2d'));
+        for (const ctx of nativeCanvasContexts) ctx.setTransform(1,0,0,1,20,0);"#,
+    )
+    .unwrap();
+    let context_ptr = &vm.current_main_world().unwrap().context as *const _;
+    vm.with_context_scope_by_ptr_and_checkpoint_for_test(context_ptr, |scope, _| {
+        let global = scope.get_current_context().global(scope);
+        let key = crate::util::v8str(scope, "nativeCanvasContexts");
+        let value = global.get(scope, key.into()).unwrap();
+        let contexts = v8::Local::<v8::Array>::try_from(value).unwrap();
+        let proxies = v8::Array::new(scope, 0);
+        for index in 0..contexts.length() {
+            let value = contexts.get_index(scope, index).unwrap();
+            let context = v8::Local::<v8::Object>::try_from(value).unwrap();
+            let handler = crate::util::new_null_prototype_object(scope);
+            let proxy = v8::Proxy::new(scope, context, handler).unwrap();
+            moli_webapi_declare::register_web_api_proxy(scope, proxy).unwrap();
+            assert_eq!(proxies.set_index(scope, index, proxy.into()), Some(true));
+        }
+        let key = crate::util::v8str(scope, "nativeCanvasContextProxies");
+        assert_eq!(
+            global.create_data_property(scope, key.into(), proxies.into()),
+            Some(true)
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        vm.eval(
+            r#"(() => {
+            const realms = [globalThis, document.getElementById('child').contentWindow];
+            for (let index=0;index<2;index++) {
+                const ctx=nativeCanvasContexts[index], proxy=nativeCanvasContextProxies[index];
+                const name=index===0?'CanvasRenderingContext2D':'OffscreenCanvasRenderingContext2D';
+                for (const realm of realms) {
+                    const get=realm[name].prototype.getTransform;
+                    const matrix=get.call(proxy);
+                    if(matrix.e!==20 || !(matrix instanceof realm.DOMMatrix)) throw Error('native proxy snapshot');
+                    matrix.e=80;
+                    if(get.call(ctx).e!==20) throw Error('snapshot mutated paint state');
+                    let rejected=false;
+                    try {get.call(new Proxy(proxy,{}));} catch(error) {rejected=error instanceof realm.TypeError;}
+                    if(!rejected) throw Error('author proxy accepted');
+                }
+                ctx.beginPath(); ctx.rect(0,0,10,10); ctx.fill();
+                if(ctx.getImageData(25,5,1,1).data[3]!==255 || ctx.getImageData(5,5,1,1).data[3]!==0)
+                    throw Error('snapshot transform differs from native painting');
+                ctx.__moliCanvasPathState=0;
+                Object.setPrototypeOf(ctx,null); Object.freeze(ctx);
+                if(globalThis[name].prototype.getTransform.call(ctx).e!==20) throw Error('native identity lost');
+            }
+            return true;
+        })()"#,
+        )
+        .unwrap(),
+        "true"
+    );
+}
+
+#[test]
+fn draw_image_maps_destination_after_translation_and_scale() {
+    let mut vm = new_storage_html_test_vm("https://draw-image-axis-transform.test/");
+    let result = vm
+        .eval(
+            r##"
+        (() => {
+            const source = document.createElement('canvas');
+            source.width = 2; source.height = 1;
+            const s = source.getContext('2d');
+            s.fillStyle = 'red'; s.fillRect(0,0,1,1);
+            s.fillStyle = 'blue'; s.fillRect(1,0,1,1);
+            for (const dest of [document.createElement('canvas'), new OffscreenCanvas(8,5)]) {
+                dest.width = 8; dest.height = 5;
+                const ctx = dest.getContext('2d');
+                ctx.imageSmoothingEnabled = false;
+                ctx.translate(1,1);
+                ctx.scale(2,2);
+                ctx.drawImage(source,1,0);
+                const pixel = (x,y) => ctx.getImageData(x,y,1,1).data.join();
+                if (pixel(1,0) !== '0,0,0,0' || pixel(3,1) !== '255,0,0,255' ||
+                    pixel(4,2) !== '255,0,0,255' || pixel(6,1) !== '0,0,255,255') return 'scale';
+                ctx.setTransform(1,0,0,1,-1,3);
+                ctx.drawImage(source,1,0,1,1,1,0,3,1);
+                if (pixel(0,3) !== '0,0,255,255' || pixel(3,3) !== '0,0,0,0') return 'crop';
+                ctx.setTransform(1,2,2,4,0,0);
+                ctx.drawImage(source,0,0);
+                if (pixel(0,0) !== '0,0,0,0') return 'singular';
+            }
+            return 'ok';
+        })()
+    "##,
+        )
+        .unwrap();
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn two_axis_transforms_check_arity_before_converting_and_update_atomically() {
+    let mut vm = new_storage_html_test_vm("https://canvas-transform-arity.test/");
+    let result = vm.eval(r##"
+        (() => {
+            for (const canvas of [document.createElement('canvas'), new OffscreenCanvas(8, 8)]) {
+                const ctx = canvas.getContext('2d');
+                for (const method of ['translate', 'scale']) {
+                    const marker = {};
+                    const order = [];
+                    const x = {valueOf() { order.push('x'); return 3; }};
+                    const y = {valueOf() { order.push('y'); throw marker; }};
+                    ctx.resetTransform();
+                    try { ctx[method](x); return 'arity'; }
+                    catch (e) { if (!(e instanceof TypeError) || order.length) return 'early ' + method; }
+                    try { ctx[method](x, y); return 'missing exception'; }
+                    catch (e) { if (e !== marker || order.join() !== 'x,y') return 'order'; }
+                    ctx[method](Infinity, 4);
+                    if (!ctx.getTransform().isIdentity) return 'partial update';
+                    ctx[method](3, 4);
+                    const m = ctx.getTransform();
+                    const actual = method === 'translate' ? [m.e, m.f] : [m.a, m.d];
+                    if (actual.join() !== '3,4') return method;
+                }
+            }
+            return 'ok';
+        })()
+    "##).unwrap();
+    assert_eq!(result, "ok");
+}
+
+#[test]
+fn rotate_requires_an_angle_and_preserves_state_after_failed_conversion() {
+    let mut vm = new_storage_html_test_vm("https://canvas-rotate-argument.test/");
+    let result = vm.eval(r##"
+        (() => {
+            for (const canvas of [document.createElement('canvas'), new OffscreenCanvas(2, 2)]) {
+              const ctx = canvas.getContext('2d');
+              ctx.translate(3, 5);
+              for (const args of [[], [Symbol()]]) {
+                try { ctx.rotate(...args); return 'accepted'; }
+                catch (e) { if (!(e instanceof TypeError)) return 'type'; }
+              }
+              const sentinel = {};
+              try { ctx.rotate({valueOf() {throw sentinel;}}); return 'converted'; }
+              catch (e) { if (e !== sentinel) return 'error'; }
+              ctx.rotate(undefined);
+              ctx.rotate(Infinity);
+              let calls = 0;
+              ctx.rotate({valueOf() {calls++;return Math.PI/2;}});
+              const m = ctx.getTransform();
+              if (calls !== 1 || Math.abs(m.a) > 1e-6 || Math.abs(m.b - 1) > 1e-6 ||
+                  Math.abs(m.c + 1) > 1e-6 || Math.abs(m.d) > 1e-6 || m.e !== 3 || m.f !== 5) return 'matrix';
+            }
+            return 'ok';
+        })()
+    "##).unwrap();
+    assert_eq!(result, "ok");
+}

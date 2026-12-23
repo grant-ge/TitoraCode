@@ -1,0 +1,2751 @@
+use super::*;
+use moli_layout::LayoutImageContent;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+};
+
+mod fallback;
+mod resource_cache;
+
+const FOREIGN_OBJECT_IMAGE: &str = r#"
+    document.body.innerHTML = `<svg width="100" height="100">
+        <g><foreignObject width="100" height="100">
+            <img xmlns="http://www.w3.org/1999/xhtml" id="embedded">
+        </foreignObject></g>
+    </svg>`;
+    globalThis.image = document.getElementById('embedded');
+"#;
+
+const ONE_BY_ONE_GIF: &[u8] = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff!\xf9\x04\x01\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+
+#[tokio::test]
+async fn canvas_draw_image_reads_same_origin_http_pixels() {
+    const RED_PIXEL_GIF: &[u8] =
+        b"GIF89a\x01\0\x01\0\x80\0\0\xff\0\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+    for same_origin in [true, false] {
+        let (url, _, server) =
+            spawn_image_response_server("200 OK", "image/gif", RED_PIXEL_GIF).await;
+        let document_url = if same_origin {
+            url::Url::parse(&url).unwrap().join("/page.html").unwrap()
+        } else {
+            url::Url::parse("http://canvas.test/page.html").unwrap()
+        };
+        let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+        loader.set_image_fetch_enabled(true);
+        let mut vm =
+            new_storage_page_task_executor_test_vm_with_loader(document_url.as_str(), &loader);
+        vm.set_layout_policy(moli_page_types::LayoutPolicy::Realtime);
+        vm.eval(&format!(
+            r#"
+            globalThis.__canvasImageResult = null;
+            const image = new Image();
+            image.onload = () => {{
+                const strip = new OffscreenCanvas(1, 1);
+                strip.getContext('2d').drawImage(image, 0, 0);
+                const canvas = document.createElement('canvas').getContext('2d');
+                canvas.drawImage(strip, 0, 0);
+                globalThis.__canvasImageResult = JSON.stringify([
+                    image.naturalWidth,
+                    ...canvas.getImageData(0, 0, 1, 1).data,
+                ]);
+            }};
+            image.onerror = () => {{ globalThis.__canvasImageResult = "image load failed"; }};
+            image.src = {url:?};
+            "#,
+        ))
+        .unwrap();
+        advance_page_task_executor_until_eval_equals(
+            &mut vm,
+            &loader,
+            "String(__canvasImageResult !== null)",
+            "true",
+            "network image should finish loading",
+        )
+        .await;
+        assert_eq!(
+            vm.eval("__canvasImageResult").unwrap(),
+            if same_origin {
+                "[1,255,0,0,255]"
+            } else {
+                "[1,0,0,0,0]"
+            },
+        );
+        server.await.unwrap();
+    }
+}
+
+fn one_by_one_gif_response_body() -> crate::runtime::RendererSyntheticResponseBody {
+    crate::runtime::RendererSyntheticResponseBody::from_bytes(ONE_BY_ONE_GIF.to_vec())
+}
+
+async fn spawn_image_response_server(
+    status_line: &'static str,
+    content_type: &'static str,
+    body: &'static [u8],
+) -> (
+    String,
+    tokio::sync::oneshot::Receiver<String>,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind image response server");
+    let addr = listener.local_addr().expect("image response server addr");
+    let (request_tx, request_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept image request");
+        let mut request = Vec::new();
+        let mut chunk = [0_u8; 1024];
+        loop {
+            let count = stream.read(&mut chunk).await.expect("read image request");
+            assert_ne!(count, 0, "image request ended before its header");
+            request.extend_from_slice(&chunk[..count]);
+            if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let request = String::from_utf8_lossy(&request).into_owned();
+        let _ = request_tx.send(request);
+        let head = format!(
+            "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream
+            .write_all(head.as_bytes())
+            .await
+            .expect("write image response head");
+        stream
+            .write_all(body)
+            .await
+            .expect("write image response body");
+    });
+    (format!("http://{addr}"), request_rx, server)
+}
+
+async fn wait_for_and_apply_image_completions(
+    page: &mut crate::runtime::PageVmTaskExecutorTestHarness,
+) {
+    wait_for_one_page_resource_completion_executor_test_turn(page, "image request").await;
+    while page
+        .apply_one_page_resource_terminal_owner_admission()
+        .expect("ready image resource completion should apply through its Page owner")
+    {}
+}
+
+async fn run_next_image_event_task(
+    page: &mut crate::runtime::PageVmTaskExecutorTestHarness,
+    loader: &ResourceRequestClient,
+    label: &str,
+) {
+    assert!(
+        !page.has_ready_timeout(),
+        "{label}: image terminal event must not create a synthetic Page timer"
+    );
+    wait_for_image_event_task(page, label).await;
+    assert!(
+        page.run_one_dom_manipulation_task_executor_turn(
+            PageDomManipulationTestFamily::ImageLoadEvent,
+            loader,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{label}: {error:#}")),
+        "{label}: DOM-manipulation source should retain the image event task"
+    );
+}
+
+async fn wait_for_image_event_task(
+    page: &mut crate::runtime::PageVmTaskExecutorTestHarness,
+    label: &str,
+) {
+    wait_for_image_task(page, PageDomManipulationTestFamily::ImageLoadEvent, label).await;
+}
+
+async fn wait_for_image_task(
+    page: &mut crate::runtime::PageVmTaskExecutorTestHarness,
+    family: PageDomManipulationTestFamily,
+    label: &str,
+) {
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while !page.has_ready_dom_manipulation_family_for_test(family) {
+            assert!(
+                page.wait_for_task_executor_work_arrival().await,
+                "{label}: task route closed"
+            );
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{label}: task did not arrive"));
+}
+
+// Drain only pixel completions. A second image can still be waiting on its network response.
+async fn finish_image_decodes(
+    page: &mut crate::runtime::PageVmTaskExecutorTestHarness,
+    loader: &ResourceRequestClient,
+) {
+    use PageDomManipulationTestFamily::ImageDecode;
+    while page._context_host.borrow().has_pixel_decode_in_flight() {
+        wait_for_image_task(page, ImageDecode, "pixel decode").await;
+        assert!(
+            page.run_one_dom_manipulation_task_executor_turn(ImageDecode, loader)
+                .await
+                .unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn render_image_decode_requires_both_real_layout_and_image_fetch() {
+    let cases = [
+        (moli_page_types::LayoutPolicy::Lazy, true, true),
+        (moli_page_types::LayoutPolicy::Lazy, false, false),
+        (moli_page_types::LayoutPolicy::Realtime, true, true),
+        (moli_page_types::LayoutPolicy::Realtime, false, false),
+        (moli_page_types::LayoutPolicy::Mock, true, false),
+        (moli_page_types::LayoutPolicy::Mock, false, false),
+    ];
+
+    for (index, (layout_policy, image_fetch_enabled, expect_pixels)) in
+        cases.into_iter().enumerate()
+    {
+        let loader =
+            ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+        loader.set_image_fetch_enabled(image_fetch_enabled);
+        let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+            &format!("https://image-decode-gate-{index}.test/"),
+            &loader,
+        );
+        vm.set_layout_policy(layout_policy);
+        vm.eval(
+            r#"
+            (() => {
+              const image = document.createElement("img");
+              image.id = "decode-gate-image";
+              globalThis.__decodeGateEvent = "pending";
+              image.onload = () => { globalThis.__decodeGateEvent = "load"; };
+              image.onerror = () => { globalThis.__decodeGateEvent = "error"; };
+              (document.body || document.documentElement || document).appendChild(image);
+              image.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+            })()
+            "#,
+        )
+        .expect("decode gate image should start");
+
+        run_next_image_event_task(&mut vm, &loader, "decode gate image event").await;
+        assert_eq!(
+            vm.eval("globalThis.__decodeGateEvent")
+                .expect("decode gate event should be readable"),
+            "load"
+        );
+        let image = vm
+            .document_runtime
+            .get_element_by_id("decode-gate-image")
+            .expect("decode gate image handle");
+        let host = vm._context_host.borrow();
+        assert_eq!(host.image_resource_intrinsic_size(image), Some((1.0, 1.0)));
+        assert_eq!(
+            matches!(
+                host.ready_image_for_layout(image)
+                    .map(|ready| ready.content),
+                Some(LayoutImageContent::Raster(_))
+            ),
+            expect_pixels,
+            "layout={layout_policy:?}, image_fetch_enabled={image_fetch_enabled}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn realtime_layout_image_decode_commits_dimensions_before_load_callback() {
+    use moli_page_types::LayoutPolicy;
+
+    for policy in [LayoutPolicy::Lazy, LayoutPolicy::Realtime] {
+        let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+        loader.set_image_fetch_enabled(true);
+        let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+            "https://realtime-image.test/",
+            &loader,
+        );
+        vm.set_layout_policy(policy);
+        let before = vm.eval(
+            r#"
+            globalThis.image = document.createElement('img');
+            image.style.display = 'block';
+            document.body.append(image);
+            image.onload = () => { globalThis.loadedWidth = image.offsetWidth; };
+            image.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+            String(image.offsetWidth)
+            "#,
+        ).unwrap();
+        assert_ne!(before, "1", "decode has not committed to the owner yet");
+        let builds = vm.layout_pass_observability_for_test().1;
+        let dom_version = vm._context_host.borrow().dom_host().dom_version();
+
+        run_next_image_event_task(&mut vm, &loader, "intrinsic size commit").await;
+        assert_eq!(vm.eval("String(image.naturalWidth)").unwrap(), "1");
+        assert_eq!(
+            vm._context_host.borrow().dom_host().dom_version(),
+            dom_version
+        );
+        let expected = if policy.is_realtime() { "1" } else { &before };
+        assert_eq!(vm.eval("String(loadedWidth)").unwrap(), expected);
+        assert_eq!(vm.eval("String(image.offsetWidth)").unwrap(), expected);
+        assert_eq!(
+            vm.layout_pass_observability_for_test().1,
+            builds + u64::from(policy.is_realtime())
+        );
+        assert_eq!(
+            vm.layout_pass_observability_for_test()
+                .3
+                .unwrap()
+                .paint_operation_count,
+            0
+        );
+
+        if policy.is_realtime() {
+            let image = vm
+                .document_runtime
+                .query_selector(None, "img")
+                .unwrap()
+                .unwrap();
+            assert!(
+                vm._context_host
+                    .borrow_mut()
+                    .retire_image_resource_for_element(image)
+            );
+            assert_eq!(vm.eval("String(image.offsetWidth)").unwrap(), before);
+            assert_eq!(vm.layout_pass_observability_for_test().1, builds + 2);
+        }
+    }
+}
+
+#[tokio::test]
+async fn viewbox_only_image_sizes_against_its_container_and_keeps_natural_dimensions() {
+    use moli_page_types::LayoutPolicy;
+
+    for policy in [LayoutPolicy::Lazy, LayoutPolicy::Realtime] {
+        let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+        loader.set_image_fetch_enabled(true);
+        let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+            "https://image-sizing.test/",
+            &loader,
+        );
+        vm.set_layout_policy(policy);
+        vm.eval(
+            r#"
+            const header = document.createElement('a');
+            header.style.cssText = 'position:absolute;width:200px;height:35px;overflow:hidden';
+            const image = new Image();
+            header.append(image);
+            document.body.append(header);
+            const svg = attrs => 'data:image/svg+xml,' + encodeURIComponent(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 64" ' + attrs +
+                '><rect width="384" height="64"/></svg>');
+            const dimensions = () => [image.offsetWidth, image.offsetHeight,
+                image.naturalWidth, image.naturalHeight].join('|');
+            image.src = svg('');
+            "#,
+        )
+        .unwrap();
+        run_next_image_event_task(&mut vm, &loader, "viewBox-only image").await;
+        assert_eq!(
+            vm.eval("dimensions()").unwrap(),
+            "200|33|300|50",
+            "{policy:?}"
+        );
+        if !policy.is_realtime() {
+            // Lazy retains its first geometry until an explicit refresh.
+            continue;
+        }
+        assert_eq!(
+            vm.eval("header.style.width = '480px'; dimensions()")
+                .unwrap(),
+            "480|80|300|50"
+        );
+        assert_eq!(
+            vm.eval("image.style.height = '20px'; dimensions()")
+                .unwrap(),
+            "120|20|300|50"
+        );
+
+        // Both resources have the same default object size. Only the
+        // second one supplies natural lengths for auto layout.
+        vm.eval(
+            r#"image.style.height = ''; image.src = svg('width="300" height="50"'); dimensions()"#,
+        )
+        .unwrap();
+        run_next_image_event_task(&mut vm, &loader, "sized image").await;
+        assert_eq!(vm.eval("dimensions()").unwrap(), "300|50|300|50");
+        vm.eval("image.src = svg(''); dimensions()").unwrap();
+        run_next_image_event_task(&mut vm, &loader, "viewBox-only replacement").await;
+        assert_eq!(vm.eval("dimensions()").unwrap(), "480|80|300|50");
+        assert_eq!(
+            vm.eval("header.style.cssText = 'display:flex;align-items:center;width:220px'; image.style.margin = '0 10px'; dimensions()").unwrap(),
+            "200|33|300|50"
+        );
+    }
+}
+
+#[tokio::test]
+async fn realtime_layout_stale_image_decode_does_not_invalidate_the_replacement() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://realtime-image-stale.test/",
+        &loader,
+    );
+    vm.set_layout_policy(moli_page_types::LayoutPolicy::Realtime);
+    vm.set_fetch_subresource_interception(crate::SubresourceInterceptionClasses::IMAGE);
+    vm.eval(
+        "globalThis.image=document.createElement('img');document.body.append(image);\
+         globalThis.loads=0;image.onload=()=>loads++;image.src='/old.gif'",
+    )
+    .unwrap();
+    let old_request = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(old_request.len(), 1);
+    vm.fulfill_pending_subresource_fetch(
+        old_request[0].internal_id,
+        200,
+        vec![("Content-Type".into(), b"image/gif".to_vec())],
+        one_by_one_gif_response_body(),
+    )
+    .unwrap();
+    wait_for_image_event_task(&mut vm, "stale intrinsic size completion").await;
+
+    let width = vm
+        .eval("image.src='/new.gif';String(image.offsetWidth)")
+        .unwrap();
+    let new_request = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(new_request.len(), 1);
+    let builds = vm.layout_pass_observability_for_test().1;
+    run_next_image_event_task(&mut vm, &loader, "retire stale intrinsic size completion").await;
+    assert_eq!(vm.eval("String(image.offsetWidth)").unwrap(), width);
+    assert_eq!(vm.eval("String(loads)").unwrap(), "0");
+    assert_eq!(vm.layout_pass_observability_for_test().1, builds);
+
+    vm.fulfill_pending_subresource_fetch(
+        new_request[0].internal_id,
+        200,
+        vec![("Content-Type".into(), b"image/gif".to_vec())],
+        one_by_one_gif_response_body(),
+    )
+    .unwrap();
+    run_next_image_event_task(&mut vm, &loader, "current intrinsic size completion").await;
+    assert_eq!(vm.eval("String(image.offsetWidth)").unwrap(), "1");
+    assert_eq!(vm.eval("String(loads)").unwrap(), "1");
+    assert_eq!(vm.layout_pass_observability_for_test().1, builds + 1);
+}
+
+#[tokio::test]
+async fn image_fetch_enabled_queues_empty_source_error_after_microtask_checkpoint() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://empty-image-source.test/page.html",
+        &loader,
+    );
+
+    let before_listener = vm
+        .eval(
+            r#"
+            (() => {
+              const image = document.createElement("img");
+              (document.body || document.documentElement || document).appendChild(image);
+              globalThis.__emptySourceImage = image;
+              globalThis.__emptySourceResult = "pending";
+              image.src = "";
+              return globalThis.__emptySourceResult;
+            })()
+            "#,
+        )
+        .expect("empty image source setup should evaluate");
+    assert_eq!(before_listener, "pending");
+
+    vm.eval(
+        r#"
+        (() => {
+          __emptySourceImage.addEventListener("error", () => {
+            globalThis.__emptySourceResult = ["error", __emptySourceImage.width, __emptySourceImage.height].join("|");
+          });
+        })()
+        "#,
+    )
+    .expect("empty image source listener should install");
+
+    run_next_image_event_task(&mut vm, &loader, "empty image source error").await;
+    assert_eq!(
+        vm.eval("globalThis.__emptySourceResult")
+            .expect("empty image source result should evaluate"),
+        "error|0|0"
+    );
+}
+
+#[tokio::test]
+async fn image_fetch_enabled_discards_stale_queued_terminal_event() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://stale-image-event.test/page.html",
+        &loader,
+    );
+
+    vm.eval(
+        r#"
+        (() => {
+          const image = document.createElement("img");
+          (document.body || document.documentElement || document).appendChild(image);
+          globalThis.__staleImage = image;
+          globalThis.__staleImageEvents = [];
+          image.src = "";
+        })()
+        "#,
+    )
+    .expect("empty image source should queue its update");
+
+    vm.eval(
+        r#"
+        (() => {
+          __staleImage.addEventListener("error", () => __staleImageEvents.push("error"));
+          __staleImage.addEventListener("load", () => __staleImageEvents.push("load"));
+          __staleImage.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+        })()
+        "#,
+    )
+    .expect("replacement image source should queue its update");
+
+    run_next_image_event_task(&mut vm, &loader, "stale empty-source image event").await;
+    assert_eq!(
+        vm.eval("globalThis.__staleImageEvents.join(',')")
+            .expect("stale image events should evaluate"),
+        ""
+    );
+
+    run_next_image_event_task(&mut vm, &loader, "replacement image event").await;
+    assert_eq!(
+        vm.eval("globalThis.__staleImageEvents.join(',')")
+            .expect("replacement image events should evaluate"),
+        "load"
+    );
+}
+
+#[tokio::test]
+async fn image_fetch_enabled_dispatches_http_error_after_resource_timing() {
+    let (base_url, request_rx, server) =
+        spawn_image_response_server("404 Not Found", "text/html", b"missing").await;
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        &format!("{base_url}/page.html"),
+        &loader,
+    );
+
+    let before = vm
+        .eval(
+            r#"
+            (() => {
+              const image = document.createElement("img");
+              const host = document.body || document.documentElement || document;
+              host.appendChild(image);
+              const expectedUrl = new URL("missing.png", location.href).href;
+              globalThis.__imageNetworkResult = "pending";
+              image.addEventListener("error", () => {
+                const entries = performance.getEntriesByName(expectedUrl);
+                globalThis.__imageNetworkResult = [
+                  "error",
+                  entries.length,
+                  entries[0]?.responseStatus
+                ].join(":");
+              });
+              image.src = "missing.png";
+              return globalThis.__imageNetworkResult;
+            })()
+            "#,
+        )
+        .expect("image network setup should evaluate");
+    assert_eq!(before, "pending");
+
+    wait_for_and_apply_image_completions(&mut vm).await;
+
+    assert_eq!(
+        vm.eval("globalThis.__imageNetworkResult")
+            .expect("image network terminal result should evaluate"),
+        "pending",
+        "network completion must only enqueue the element event task"
+    );
+    run_next_image_event_task(&mut vm, &loader, "HTTP image error event").await;
+
+    let after = vm
+        .eval("globalThis.__imageNetworkResult")
+        .expect("image network result should evaluate");
+    assert_eq!(after, "error:1:404");
+    let request = tokio::time::timeout(std::time::Duration::from_secs(2), request_rx)
+        .await
+        .expect("image server should receive a request")
+        .expect("image request capture should remain connected");
+    assert!(request.starts_with("GET /missing.png HTTP/1.1\r\n"));
+    server.await.expect("image response server should finish");
+}
+
+#[tokio::test]
+async fn image_fetch_enabled_dispatches_load_after_resource_timing() {
+    for (is_svg, initiator_type) in [(false, "img"), (true, "image")] {
+        let (base_url, request_rx, server) =
+            spawn_image_response_server("200 OK", "image/gif", ONE_BY_ONE_GIF).await;
+        let loader =
+            ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+        loader.set_image_fetch_enabled(true);
+        let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+            &format!("{base_url}/page.html"),
+            &loader,
+        );
+
+        vm.eval(if is_svg {
+            "globalThis.__timedImageIsSvg = true"
+        } else {
+            "globalThis.__timedImageIsSvg = false"
+        })
+        .unwrap();
+        vm.eval(
+            r#"
+            (() => {
+              const svg = "http://www.w3.org/2000/svg";
+              const host = document.body || document.documentElement || document;
+              const image = __timedImageIsSvg ? document.createElementNS(svg, "image") : document.createElement("img");
+              if (__timedImageIsSvg) {
+                const root = document.createElementNS(svg, "svg");
+                image.setAttribute("width", "1");
+                image.setAttribute("height", "1");
+                root.appendChild(image);
+                host.appendChild(root);
+              } else {
+                host.appendChild(image);
+              }
+              const expectedUrl = new URL("image.png", location.href).href;
+              globalThis.__imageNetworkResult = "pending";
+              image.addEventListener("load", () => {
+                const entries = performance.getEntriesByName(expectedUrl);
+                globalThis.__imageNetworkResult = [
+                  "load",
+                  entries.length,
+                  entries[0]?.responseStatus,
+                  entries[0]?.initiatorType
+                ].join(":");
+              });
+              if (__timedImageIsSvg) image.setAttribute("href", "image.png");
+              else image.src = "image.png";
+            })()
+            "#,
+        )
+        .expect("image load setup should evaluate");
+
+        wait_for_and_apply_image_completions(&mut vm).await;
+
+        assert_eq!(
+            vm.eval("globalThis.__imageNetworkResult")
+                .expect("image network terminal result should evaluate"),
+            "pending",
+            "network completion must only enqueue the element event task"
+        );
+        run_next_image_event_task(&mut vm, &loader, "HTTP image load event").await;
+
+        assert_eq!(
+            vm.eval("globalThis.__imageNetworkResult")
+                .expect("image load result should evaluate"),
+            format!("load:1:200:{initiator_type}")
+        );
+        let request = request_rx
+            .await
+            .expect("image request capture should remain connected");
+        assert!(request.starts_with("GET /image.png HTTP/1.1\r\n"));
+        server.await.expect("image response server should finish");
+    }
+}
+
+#[tokio::test]
+async fn image_fetch_enabled_rejects_http_success_with_corrupt_image_bytes() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://corrupt-image.test/page.html",
+        &loader,
+    );
+    vm.set_fetch_subresource_interception(
+        crate::types::SubresourceInterceptionClasses::for_resource_type(
+            crate::types::SubresourceResourceType::Image,
+        ),
+    );
+
+    vm.eval(
+        r#"
+        (() => {
+          const image = document.createElement("img");
+          globalThis.__corruptImage = image;
+          globalThis.__corruptImageEvents = [];
+          image.addEventListener("load", () => __corruptImageEvents.push("load"));
+          image.addEventListener("error", () => __corruptImageEvents.push("error"));
+          image.src = "corrupt.jpg";
+          (document.body || document.documentElement || document).appendChild(image);
+        })()
+        "#,
+    )
+    .expect("corrupt image request should start");
+    let pending = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(pending.len(), 1);
+
+    vm.fulfill_pending_subresource_fetch(
+        pending[0].internal_id,
+        200,
+        vec![("Content-Type".to_owned(), b"image/jpeg".to_vec())],
+        crate::runtime::RendererSyntheticResponseBody::from_bytes(
+            b"<html>not an image</html>".to_vec(),
+        ),
+    )
+    .expect("corrupt image response should complete");
+
+    assert_eq!(
+        vm.eval("__corruptImageEvents.join('|')")
+            .expect("corrupt image terminal trace should evaluate"),
+        "",
+        "interception completion must not inline-dispatch the error event"
+    );
+    run_next_image_event_task(&mut vm, &loader, "corrupt image error event").await;
+
+    assert_eq!(
+        vm.eval("__corruptImageEvents.join('|') + ':' + __corruptImage.complete")
+            .expect("corrupt image result should evaluate"),
+        "error:true"
+    );
+}
+
+#[tokio::test]
+async fn inserting_completed_detached_image_does_not_restart_request() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://image-insertion.test/page.html",
+        &loader,
+    );
+    vm.set_fetch_subresource_interception(
+        crate::types::SubresourceInterceptionClasses::for_resource_type(
+            crate::types::SubresourceResourceType::Image,
+        ),
+    );
+
+    vm.eval(
+        r#"
+        (() => {
+          const image = new Image();
+          globalThis.__completedDetachedImage = image;
+          globalThis.__completedDetachedImageEvents = [];
+          image.addEventListener("load", () => __completedDetachedImageEvents.push("load"));
+          image.addEventListener("error", () => __completedDetachedImageEvents.push("error"));
+          image.src = "https://image-insertion.test/image.gif";
+        })()
+        "#,
+    )
+    .expect("detached image request should start");
+    let pending = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(pending.len(), 1);
+    vm.fulfill_pending_subresource_fetch(
+        pending[0].internal_id,
+        200,
+        vec![("Content-Type".to_owned(), b"image/gif".to_vec())],
+        one_by_one_gif_response_body(),
+    )
+    .expect("detached image response should complete");
+
+    vm.eval(
+        r#"
+        (() => {
+          const root = document.documentElement ||
+            document.appendChild(document.createElement("html"));
+          const head = document.head ||
+            root.insertBefore(document.createElement("head"), root.firstChild);
+          const body = document.body || root.appendChild(document.createElement("body"));
+          const base = document.createElement("base");
+          base.href = "https://bogus-image-base.test/";
+          head.appendChild(base);
+          body.appendChild(__completedDetachedImage);
+        })()
+        "#,
+    )
+    .expect("completed detached image should insert");
+
+    assert!(
+        vm.take_pending_subresource_fetch_infos().is_empty(),
+        "ordinary insertion must not restart the completed request"
+    );
+    run_next_image_event_task(&mut vm, &loader, "detached image load event").await;
+    assert_eq!(
+        vm.eval("__completedDetachedImageEvents.join('|')")
+            .expect("detached image events should evaluate"),
+        "load"
+    );
+}
+
+#[tokio::test]
+async fn removed_lazy_image_suppresses_in_flight_terminal_event() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://removed-lazy-image.test/page.html",
+        &loader,
+    );
+    vm.set_fetch_subresource_interception(
+        crate::types::SubresourceInterceptionClasses::for_resource_type(
+            crate::types::SubresourceResourceType::Image,
+        ),
+    );
+
+    vm.eval(
+        r#"
+        (() => {
+          const image = document.createElement("img");
+          globalThis.__removedLazyImage = image;
+          globalThis.__removedLazyImageEvents = [];
+          image.loading = "lazy";
+          image.addEventListener("load", () => __removedLazyImageEvents.push("load"));
+          image.addEventListener("error", () => __removedLazyImageEvents.push("error"));
+          image.src = "image.gif";
+          (document.body || document.documentElement || document).appendChild(image);
+        })()
+        "#,
+    )
+    .expect("lazy image request should start");
+    assert!(
+        vm.refresh_layout_snapshot_for_test(moli_layout::LayoutViewport::new(800, 600, 1.0,))
+            .expect("near lazy-image layout refresh should succeed")
+    );
+    let pending = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(pending.len(), 1);
+
+    vm.eval("__removedLazyImage.remove()")
+        .expect("lazy image should be removed");
+    vm.fulfill_pending_subresource_fetch(
+        pending[0].internal_id,
+        200,
+        vec![("Content-Type".to_owned(), b"image/gif".to_vec())],
+        one_by_one_gif_response_body(),
+    )
+    .expect("removed lazy image response should complete");
+
+    run_next_image_event_task(&mut vm, &loader, "removed lazy image terminal").await;
+
+    assert_eq!(
+        vm.eval("__removedLazyImageEvents.join('|')")
+            .expect("removed lazy image events should evaluate"),
+        ""
+    );
+}
+
+#[tokio::test]
+async fn image_fetch_disabled_keeps_synthetic_event_without_network_request() {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind disabled image probe server");
+    let base_url = format!(
+        "http://{}",
+        listener
+            .local_addr()
+            .expect("disabled image probe server addr")
+    );
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        &format!("{base_url}/page.html"),
+        &loader,
+    );
+
+    vm.eval(
+        r#"
+        (() => {
+          const image = document.createElement("img");
+          (document.body || document.documentElement || document).appendChild(image);
+          globalThis.__imageDisabledResult = "pending";
+          image.addEventListener("load", () => {
+            globalThis.__imageDisabledResult = ["load", image.width, image.height].join("|");
+          });
+          image.addEventListener("error", () => {
+            globalThis.__imageDisabledResult = "error";
+          });
+          image.src = "not-fetched.png";
+        })()
+        "#,
+    )
+    .expect("disabled image setup should evaluate");
+    run_next_image_event_task(&mut vm, &loader, "disabled-fetch image event").await;
+
+    assert_eq!(
+        vm.eval("globalThis.__imageDisabledResult")
+            .expect("disabled image result should evaluate"),
+        "load|0|0"
+    );
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept())
+            .await
+            .is_err(),
+        "default image policy must not issue an HTTP request"
+    );
+}
+
+#[tokio::test]
+async fn replacing_image_source_suppresses_stale_network_completion() {
+    let (slow_base_url, slow_request_rx, slow_server) =
+        spawn_image_response_server("200 OK", "image/gif", ONE_BY_ONE_GIF).await;
+    let (fast_base_url, fast_request_rx, fast_server) =
+        spawn_image_response_server("200 OK", "image/gif", ONE_BY_ONE_GIF).await;
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        &format!("{slow_base_url}/page.html"),
+        &loader,
+    );
+
+    vm.eval(&format!(
+        r#"
+        (() => {{
+          const image = document.createElement("img");
+          (document.body || document.documentElement || document).appendChild(image);
+          globalThis.__imageReplacementEvents = [];
+          globalThis.__replacementImage = image;
+          image.addEventListener("load", () => {{
+            globalThis.__imageReplacementEvents.push("load:" + image.currentSrc);
+          }});
+          image.addEventListener("error", () => {{
+            globalThis.__imageReplacementEvents.push("error:" + image.currentSrc);
+          }});
+          image.src = {slow_url:?};
+        }})()
+        "#,
+        slow_url = format!("{slow_base_url}/slow.png"),
+    ))
+    .expect("first image source should evaluate");
+    slow_request_rx
+        .await
+        .expect("first image request should reach its server");
+    slow_server
+        .await
+        .expect("first image response server should finish");
+
+    vm.eval(&format!(
+        "globalThis.__replacementImage.src = {:?}",
+        format!("{fast_base_url}/fast.png")
+    ))
+    .expect("replacement image source should evaluate");
+    let image = vm
+        .document_runtime
+        .query_selector(None, "img")
+        .expect("replacement image selector")
+        .expect("replacement image handle");
+    fast_request_rx
+        .await
+        .expect("replacement image request should reach its server");
+    fast_server
+        .await
+        .expect("replacement image response server should finish");
+    for _ in 0..2 {
+        wait_for_and_apply_image_completions(&mut vm).await;
+        if vm
+            ._context_host
+            .borrow()
+            .pending_image_load_event(image)
+            .is_some_and(|pending| pending.network_request_id().is_none())
+        {
+            break;
+        }
+    }
+    assert!(
+        vm._context_host
+            .borrow()
+            .pending_image_load_event(image)
+            .is_some_and(|pending| pending.network_request_id().is_none()),
+        "the exact replacement request must reach a terminal state"
+    );
+    assert_eq!(
+        vm.eval("globalThis.__imageReplacementEvents.join('|')")
+            .expect("pre-event replacement trace should evaluate"),
+        "",
+        "resource completion must not inline-dispatch the replacement event"
+    );
+    run_next_image_event_task(&mut vm, &loader, "replacement network image event").await;
+    assert_eq!(
+        vm.eval("globalThis.__imageReplacementEvents.join('|')")
+            .expect("replacement events should evaluate"),
+        format!("load:{fast_base_url}/fast.png")
+    );
+    assert_eq!(
+        vm.eval(&format!(
+            "performance.getEntriesByName({:?}).length + ':' + performance.getEntriesByName({:?}).length",
+            format!("{slow_base_url}/slow.png"),
+            format!("{fast_base_url}/fast.png"),
+        ))
+        .expect("replacement resource timing counts should evaluate"),
+        "0:1"
+    );
+}
+
+#[tokio::test]
+async fn replacing_image_source_discards_queued_stale_decode_pixels() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://example.test/page.html",
+        &loader,
+    );
+    vm.set_fetch_subresource_interception(
+        crate::types::SubresourceInterceptionClasses::for_resource_type(
+            crate::types::SubresourceResourceType::Image,
+        ),
+    );
+    vm.eval(
+        r#"
+        (() => {
+          const image = document.createElement("img");
+          image.id = "stale-decode-image";
+          globalThis.__staleDecodeEvents = [];
+          image.addEventListener("load", () => {
+            globalThis.__staleDecodeEvents.push(`load:${image.currentSrc}`);
+          });
+          image.addEventListener("error", () => {
+            globalThis.__staleDecodeEvents.push(`error:${image.currentSrc}`);
+          });
+          (document.body || document.documentElement || document).appendChild(image);
+          image.src = "/images/old.png";
+        })()
+        "#,
+    )
+    .expect("old image source should evaluate");
+    let old_request = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(old_request.len(), 1);
+    let old_pixels =
+        moli_image::RgbaImage::try_new(1, 1, vec![255, 0, 0, 255]).expect("valid old image pixels");
+    let old_png = moli_image::encode_png(&old_pixels).expect("old PNG should encode");
+    vm.fulfill_pending_subresource_fetch(
+        old_request[0].internal_id,
+        200,
+        vec![("Content-Type".to_owned(), b"image/png".to_vec())],
+        crate::runtime::RendererSyntheticResponseBody::from_bytes(old_png.bytes),
+    )
+    .expect("old image response should fulfill");
+    wait_for_image_event_task(&mut vm, "old image decode completion").await;
+
+    vm.eval("document.getElementById('stale-decode-image').src = '/images/new.png'")
+        .expect("replacement image source should evaluate");
+    let new_request = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(new_request.len(), 1);
+    let image = vm
+        .document_runtime
+        .get_element_by_id("stale-decode-image")
+        .expect("stale decode image handle");
+
+    assert!(
+        vm.run_one_dom_manipulation_task_executor_turn(
+            PageDomManipulationTestFamily::ImageLoadEvent,
+            &loader,
+        )
+        .await
+        .expect("stale image decode task should retire cleanly"),
+        "the queued stale decode task must remain owned by its task source"
+    );
+    assert!(
+        vm._context_host
+            .borrow()
+            .ready_image_for_layout(image)
+            .is_none(),
+        "old decoded pixels must not commit into the replacement resource slot"
+    );
+    assert_eq!(
+        vm.eval("globalThis.__staleDecodeEvents.join('|')")
+            .expect("stale decode event trace should evaluate"),
+        "",
+        "retiring the stale decode completion must not dispatch an element event"
+    );
+
+    let new_pixels = moli_image::RgbaImage::try_new(1, 1, vec![0, 0, 255, 255])
+        .expect("valid replacement image pixels");
+    let new_png = moli_image::encode_png(&new_pixels).expect("new PNG should encode");
+    vm.fulfill_pending_subresource_fetch(
+        new_request[0].internal_id,
+        200,
+        vec![("Content-Type".to_owned(), b"image/png".to_vec())],
+        crate::runtime::RendererSyntheticResponseBody::from_bytes(new_png.bytes),
+    )
+    .expect("replacement image response should fulfill");
+    run_next_image_event_task(&mut vm, &loader, "replacement image decode completion").await;
+
+    assert_eq!(
+        vm.eval("globalThis.__staleDecodeEvents.join('|')")
+            .expect("replacement image event trace should evaluate"),
+        "load:https://example.test/images/new.png"
+    );
+    let LayoutImageContent::Raster(ready) = vm
+        ._context_host
+        .borrow()
+        .ready_image_for_layout(image)
+        .expect("replacement image should be ready")
+        .content
+    else {
+        panic!("replacement decoded raster");
+    };
+    assert_eq!(
+        ready.pixels().unwrap().unwrap().rgba.as_slice(),
+        &[0, 0, 255, 255]
+    );
+}
+
+#[tokio::test]
+async fn image_request_interception_fulfills_through_image_continuation() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://example.test/page.html",
+        &loader,
+    );
+    vm.set_extra_http_headers(
+        &vec![("X-Image-Request".to_owned(), "intercepted".to_owned())].into(),
+    );
+    vm.set_fetch_subresource_interception(
+        crate::types::SubresourceInterceptionClasses::for_resource_type(
+            crate::types::SubresourceResourceType::Image,
+        ),
+    );
+    vm.eval(
+        r#"
+        (() => {
+          const image = document.createElement("img");
+          (document.body || document.documentElement || document).appendChild(image);
+          const expectedUrl = new URL("paused.png", location.href).href;
+          globalThis.__interceptedImageResult = "pending";
+          image.addEventListener("error", () => {
+            const entries = performance.getEntriesByName(expectedUrl);
+            globalThis.__interceptedImageResult = [
+              "error",
+              entries.length,
+              entries[0]?.responseStatus
+            ].join(":");
+          });
+          image.src = expectedUrl;
+        })()
+        "#,
+    )
+    .expect("intercepted image setup should evaluate");
+    let mut pending = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(pending.len(), 1);
+    let pending = pending.remove(0);
+    assert_eq!(
+        pending.resource_type,
+        crate::types::SubresourceResourceType::Image
+    );
+    assert_eq!(pending.url.as_str(), "https://example.test/paused.png");
+    assert_eq!(
+        pending.request_headers,
+        vec![("X-Image-Request".to_owned(), "intercepted".to_owned())].into(),
+        "interception must observe the request headers frozen at request start"
+    );
+    vm.fulfill_pending_subresource_fetch(
+        pending.internal_id,
+        404,
+        vec![("Content-Type".to_owned(), b"text/plain".to_vec())],
+        crate::runtime::RendererSyntheticResponseBody::empty(),
+    )
+    .expect("intercepted image request should fulfill");
+
+    assert_eq!(
+        vm.eval("globalThis.__interceptedImageResult")
+            .expect("intercepted image terminal result should evaluate"),
+        "pending",
+        "interception completion must only enqueue the element event task"
+    );
+    run_next_image_event_task(&mut vm, &loader, "intercepted image event").await;
+
+    assert_eq!(
+        vm.eval("globalThis.__interceptedImageResult")
+            .expect("intercepted image result should evaluate"),
+        "error:1:404"
+    );
+}
+
+#[tokio::test]
+async fn image_decode_waits_for_in_flight_pixels_and_reuses_the_ready_resource() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://example.test/page.html",
+        &loader,
+    );
+    vm.set_fetch_subresource_interception(
+        crate::types::SubresourceInterceptionClasses::for_resource_type(
+            crate::types::SubresourceResourceType::Image,
+        ),
+    );
+
+    vm.eval(
+        r#"
+        (() => {
+          const picture = document.createElement("picture");
+          (document.body || document.documentElement || document).appendChild(picture);
+          const image = new Image();
+          image.id = "first-shared-decode";
+          image.src = "/images/green.png?shared-decode";
+          globalThis.__firstSharedDecode = "pending";
+          image.decode().then(
+            () => { globalThis.__firstSharedDecode = "resolve"; },
+            error => { globalThis.__firstSharedDecode = `reject:${error.name}`; }
+          );
+          picture.appendChild(image);
+        })()
+        "#,
+    )
+    .expect("first image decode should evaluate");
+    let pending = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        vm.eval("globalThis.__firstSharedDecode")
+            .expect("in-flight image decode state should evaluate"),
+        "pending"
+    );
+    vm.fulfill_pending_subresource_fetch(
+        pending[0].internal_id,
+        200,
+        vec![("Content-Type".to_owned(), b"image/gif".to_vec())],
+        one_by_one_gif_response_body(),
+    )
+    .expect("in-flight image response should fulfill");
+    run_next_image_event_task(&mut vm, &loader, "in-flight image load event").await;
+    finish_image_decodes(&mut vm, &loader).await;
+    assert_eq!(
+        vm.eval("globalThis.__firstSharedDecode")
+            .expect("first image decode result should evaluate"),
+        "resolve"
+    );
+    let first_image = vm
+        .document_runtime
+        .get_element_by_id("first-shared-decode")
+        .expect("first shared image handle");
+    let LayoutImageContent::Raster(first_pixels) = vm
+        ._context_host
+        .borrow()
+        .ready_image_for_layout(first_image)
+        .expect("first shared image")
+        .content
+    else {
+        panic!("first shared decoded raster");
+    };
+
+    vm.eval(
+        r#"
+        (() => {
+          const picture = document.createElement("picture");
+          (document.body || document.documentElement || document).appendChild(picture);
+          const image = new Image();
+          image.id = "second-shared-decode";
+          image.src = "/images/green.png?shared-decode";
+          globalThis.__secondSharedDecode = "pending";
+          image.decode().then(
+            () => { globalThis.__secondSharedDecode = "resolve"; },
+            error => { globalThis.__secondSharedDecode = `reject:${error.name}`; }
+          );
+          picture.appendChild(image);
+        })()
+        "#,
+    )
+    .expect("second image decode should evaluate");
+
+    assert_eq!(
+        vm.eval("globalThis.__secondSharedDecode")
+            .expect("second image decode result should evaluate"),
+        "resolve"
+    );
+    assert!(
+        vm.take_pending_subresource_fetch_infos().is_empty(),
+        "an active ready resource must not start another fetch or decode"
+    );
+    let second_image = vm
+        .document_runtime
+        .get_element_by_id("second-shared-decode")
+        .expect("second shared image handle");
+    let LayoutImageContent::Raster(second_pixels) = vm
+        ._context_host
+        .borrow()
+        .ready_image_for_layout(second_image)
+        .expect("second shared image")
+        .content
+    else {
+        panic!("second shared decoded raster");
+    };
+    assert!(
+        std::sync::Arc::ptr_eq(
+            &first_pixels.pixels().unwrap().unwrap(),
+            &second_pixels.pixels().unwrap().unwrap()
+        ),
+        "same exact request must share one decoded RGBA allocation"
+    );
+}
+
+#[test]
+fn image_request_keys_use_content_attributes_and_svg_href_uses_xlink_namespace() {
+    use crate::native_bridge::element::{image_selected_request_key, image_selected_source};
+    use crate::types::{ImageRequestCorsMode, ImageRequestKey};
+
+    let mut vm = new_parsed_test_vm(
+        "https://example.test/",
+        r#"<img id="photo"><svg><image id="icon"/></svg>"#,
+    );
+    vm.eval(
+        r#"
+        const photo = document.getElementById("photo");
+        photo.setAttributeNS("urn:other", "crossorigin", "anonymous");
+        photo.crossOrigin = "use-credentials";
+        photo.src = "photo.png";
+        const icon = document.getElementById("icon");
+        icon.setAttributeNS("urn:other", "href", "other.png");
+        icon.setAttributeNS("http://www.w3.org/1999/xlink", "alt:href", "legacy.png");
+    "#,
+    )
+    .unwrap();
+    let photo = vm.element_handle_by_id_for_test("photo").unwrap();
+    let icon = vm.element_handle_by_id_for_test("icon").unwrap();
+    assert_eq!(
+        image_selected_request_key(&vm._context_host.borrow(), photo),
+        Some(ImageRequestKey::with_density(
+            "https://example.test/photo.png".into(),
+            ImageRequestCorsMode::UseCredentials,
+            1.0
+        ))
+    );
+    assert_eq!(
+        image_selected_source(&vm._context_host.borrow(), icon).as_deref(),
+        Some("legacy.png")
+    );
+    vm.eval(r#"icon.setAttributeNS(null, "href", "local.png")"#)
+        .unwrap();
+    assert_eq!(
+        image_selected_source(&vm._context_host.borrow(), icon).as_deref(),
+        Some("local.png")
+    );
+}
+
+#[tokio::test]
+async fn changing_image_cross_origin_restarts_intercepted_request() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://example.test/page.html",
+        &loader,
+    );
+    vm.set_fetch_subresource_interception(
+        crate::types::SubresourceInterceptionClasses::for_resource_type(
+            crate::types::SubresourceResourceType::Image,
+        ),
+    );
+    vm.eval(
+        r#"
+        (() => {
+          const image = document.createElement("img");
+          (document.body || document.documentElement || document).appendChild(image);
+          globalThis.__crossOriginImage = image;
+          globalThis.__crossOriginImageEvents = [];
+          image.addEventListener("load", () => {
+            globalThis.__crossOriginImageEvents.push(
+              `load:${image.crossOrigin}:${performance.getEntriesByName(image.currentSrc).length}`
+            );
+          });
+          image.src = "same-origin.png";
+        })()
+        "#,
+    )
+    .expect("initial image request should evaluate");
+    let first = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(first.len(), 1);
+
+    vm.eval("globalThis.__crossOriginImage.crossOrigin = 'anonymous'")
+        .expect("crossOrigin mutation should evaluate");
+    let second = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(
+        second.len(),
+        1,
+        "crossOrigin must restart the image request"
+    );
+    assert_ne!(first[0].internal_id, second[0].internal_id);
+    assert!(
+        vm.fulfill_pending_subresource_fetch(
+            first[0].internal_id,
+            200,
+            vec![("Content-Type".to_owned(), b"image/png".to_vec())],
+            crate::runtime::RendererSyntheticResponseBody::empty(),
+        )
+        .is_err(),
+        "the replaced request must no longer be fulfillable"
+    );
+
+    vm.eval("globalThis.__crossOriginImage.crossOrigin = 'invalid-token'")
+        .expect("equivalent crossOrigin mutation should evaluate");
+    assert!(
+        vm.take_pending_subresource_fetch_infos().is_empty(),
+        "equivalent anonymous CORS states must not restart the request"
+    );
+
+    vm.fulfill_pending_subresource_fetch(
+        second[0].internal_id,
+        200,
+        vec![("Content-Type".to_owned(), b"image/gif".to_vec())],
+        one_by_one_gif_response_body(),
+    )
+    .expect("replacement image request should fulfill");
+    assert_eq!(
+        vm.eval("globalThis.__crossOriginImageEvents.join('|')")
+            .expect("pre-event replacement image trace should evaluate"),
+        ""
+    );
+    run_next_image_event_task(&mut vm, &loader, "cross-origin replacement image event").await;
+    assert_eq!(
+        vm.eval("globalThis.__crossOriginImageEvents.join('|')")
+            .expect("replacement image event should evaluate"),
+        "load:anonymous:1"
+    );
+}
+
+#[tokio::test]
+async fn changing_picture_source_restarts_intercepted_image_request() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://example.test/page.html",
+        &loader,
+    );
+    vm.set_fetch_subresource_interception(
+        crate::types::SubresourceInterceptionClasses::for_resource_type(
+            crate::types::SubresourceResourceType::Image,
+        ),
+    );
+    vm.eval(
+        r#"
+        (() => {
+          const picture = document.createElement("picture");
+          const source = document.createElement("source");
+          const image = document.createElement("img");
+          source.srcset = "first.png";
+          image.src = "fallback.png";
+          picture.append(source, image);
+          (document.body || document.documentElement || document).appendChild(picture);
+          globalThis.__pictureSource = source;
+          globalThis.__pictureImageEvents = [];
+          image.addEventListener("load", () => {
+            globalThis.__pictureImageEvents.push(
+              `load:${image.currentSrc}:${performance.getEntriesByName(image.currentSrc).length}`
+            );
+          });
+        })()
+        "#,
+    )
+    .expect("initial picture image request should evaluate");
+    let first = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].url.as_str(), "https://example.test/first.png");
+
+    vm.eval("globalThis.__pictureSource.srcset = 'second.png'")
+        .expect("picture source mutation should evaluate");
+    let second = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(
+        second.len(),
+        1,
+        "source mutation must restart its picture image request"
+    );
+    assert_ne!(first[0].internal_id, second[0].internal_id);
+    assert_eq!(second[0].url.as_str(), "https://example.test/second.png");
+
+    vm.fulfill_pending_subresource_fetch(
+        second[0].internal_id,
+        200,
+        vec![("Content-Type".to_owned(), b"image/gif".to_vec())],
+        one_by_one_gif_response_body(),
+    )
+    .expect("replacement picture image request should fulfill");
+    assert_eq!(
+        vm.eval("globalThis.__pictureImageEvents.join('|')")
+            .expect("pre-event picture image trace should evaluate"),
+        ""
+    );
+    run_next_image_event_task(&mut vm, &loader, "picture replacement image event").await;
+    assert_eq!(
+        vm.eval("globalThis.__pictureImageEvents.join('|')")
+            .expect("replacement picture image event should evaluate"),
+        "load:https://example.test/second.png:1"
+    );
+}
+
+#[tokio::test]
+async fn picture_source_and_image_tree_mutations_reselect_requests() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).expect("loader");
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://picture-source-removal.test/page.html",
+        &loader,
+    );
+    vm.set_fetch_subresource_interception(
+        crate::types::SubresourceInterceptionClasses::for_resource_type(
+            crate::types::SubresourceResourceType::Image,
+        ),
+    );
+
+    vm.eval(
+        r#"
+        (() => {
+          if (!document.documentElement) {
+            document.append(document.createElement("html"));
+          }
+          if (!document.body) {
+            document.documentElement.append(document.createElement("body"));
+          }
+          const picture = document.createElement("picture");
+          const source1 = document.createElement("source");
+          const source2 = document.createElement("source");
+          const source3 = document.createElement("source");
+          const source4 = document.createElement("source");
+          const source5 = document.createElement("source");
+          const middleSource = document.createElement("source");
+          const image1 = document.createElement("img");
+          const image2 = document.createElement("img");
+          source1.srcset = "s1.png";
+          source2.srcset = "s2.png";
+          source3.srcset = "s3.png";
+          source4.srcset = "s4.png";
+          source5.srcset = "s5.png";
+          middleSource.srcset = "middle.png";
+          image1.src = "img1.png";
+          image2.src = "img2.png";
+          picture.append(source1, source2, source3, image1, middleSource, image2, source4, source5);
+          const host = document.body;
+          host.append(picture);
+          globalThis.__pictureSourceMutation = {
+            host,
+            picture,
+            source1,
+            source2,
+            source3,
+            source4,
+            source5,
+            middleSource,
+            image1,
+            image2
+          };
+        })()
+        "#,
+    )
+    .expect("picture source mutation setup should evaluate");
+
+    let cases: &[(&str, &[&str])] = &[
+        ("", &["s1.png", "s1.png"]),
+        ("source1.remove()", &["s2.png", "s2.png"]),
+        ("source2.remove()", &["s3.png", "s3.png"]),
+        (
+            "host.append(__pictureSourceMutation.source3)",
+            &["img1.png", "middle.png"],
+        ),
+        ("middleSource.remove()", &["img2.png"]),
+        ("source4.remove()", &[]),
+        ("host.append(__pictureSourceMutation.source5)", &[]),
+        (
+            "picture.prepend(__pictureSourceMutation.source2)",
+            &["s2.png", "s2.png"],
+        ),
+        (
+            "picture.prepend(__pictureSourceMutation.source1)",
+            &["s1.png", "s1.png"],
+        ),
+        (
+            "source1.replaceWith(document.createElement('div'))",
+            &["s2.png", "s2.png"],
+        ),
+        ("image1.remove()", &["img1.png"]),
+    ];
+    for (mutation, expected_sources) in cases {
+        if !mutation.is_empty() {
+            vm.eval(&format!("__pictureSourceMutation.{mutation}"))
+                .expect("picture tree mutation should evaluate");
+        }
+        let mut requested_sources = vm
+            .take_pending_subresource_fetch_infos()
+            .into_iter()
+            .map(|request| {
+                assert_eq!(
+                    request.resource_type,
+                    crate::types::SubresourceResourceType::Image
+                );
+                request.url.to_string()
+            })
+            .collect::<Vec<_>>();
+        requested_sources.sort();
+        let mut expected_sources = expected_sources
+            .iter()
+            .map(|source| format!("https://picture-source-removal.test/{source}"))
+            .collect::<Vec<_>>();
+        expected_sources.sort();
+        assert_eq!(
+            requested_sources, expected_sources,
+            "mutation: {mutation:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn svg_image_decode_preserves_href_precedence_and_mutation_cancellation() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://svg-decode-mutations.test/page.html",
+        &loader,
+    );
+    vm.set_fetch_subresource_interception(
+        crate::types::SubresourceInterceptionClasses::for_resource_type(
+            crate::types::SubresourceResourceType::Image,
+        ),
+    );
+    vm.eval(
+        r#"
+        globalThis.__svgDecodeImage = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+        __svgDecodeImage.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '/fallback.gif');
+        __svgDecodeImage.setAttribute('href', '/preferred.gif');
+        globalThis.__svgPreferredDecode = 'pending';
+        const first = __svgDecodeImage.decode(), second = __svgDecodeImage.decode();
+        globalThis.__svgDecodePromisesDistinct = first !== second;
+        Promise.all([first, second]).then(values => {
+          __svgPreferredDecode = values.every(value => value === undefined) ? 'fulfilled' : 'invalid';
+        }, error => __svgPreferredDecode = error.name);
+        "#,
+    )
+    .unwrap();
+    let preferred = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(preferred.len(), 1);
+    assert_eq!(
+        preferred[0].url.as_str(),
+        "https://svg-decode-mutations.test/preferred.gif"
+    );
+    assert_eq!(vm.eval("__svgDecodePromisesDistinct").unwrap(), "true");
+    assert_eq!(vm.eval("__svgPreferredDecode").unwrap(), "pending");
+    vm.fulfill_pending_subresource_fetch(
+        preferred[0].internal_id,
+        200,
+        vec![("Content-Type".into(), b"image/gif".to_vec())],
+        one_by_one_gif_response_body(),
+    )
+    .unwrap();
+    run_next_image_event_task(&mut vm, &loader, "preferred SVG image decode").await;
+    finish_image_decodes(&mut vm, &loader).await;
+    assert_eq!(vm.eval("__svgPreferredDecode").unwrap(), "fulfilled");
+
+    vm.eval(
+        r#"
+        globalThis.__svgReplacedDecode = 'pending';
+        globalThis.__svgFallbackDecode = 'pending';
+        __svgDecodeImage.setAttribute('href', '/replacement.gif');
+        const replaced = __svgDecodeImage.decode();
+        replaced.then(() => __svgReplacedDecode = 'fulfilled', error => __svgReplacedDecode = error.name);
+        __svgDecodeImage.removeAttribute('href');
+        const fallback = __svgDecodeImage.decode();
+        fallback.then(() => __svgFallbackDecode = 'fulfilled', error => __svgFallbackDecode = error.name);
+        "#,
+    )
+    .unwrap();
+    let fallback = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(fallback.len(), 1);
+    assert_eq!(
+        fallback[0].url.as_str(),
+        "https://svg-decode-mutations.test/fallback.gif"
+    );
+    assert_eq!(vm.eval("__svgReplacedDecode").unwrap(), "EncodingError");
+    assert_eq!(vm.eval("__svgFallbackDecode").unwrap(), "pending");
+    vm.fulfill_pending_subresource_fetch(
+        fallback[0].internal_id,
+        200,
+        vec![("Content-Type".into(), b"image/gif".to_vec())],
+        one_by_one_gif_response_body(),
+    )
+    .unwrap();
+    run_next_image_event_task(&mut vm, &loader, "fallback SVG image decode").await;
+    finish_image_decodes(&mut vm, &loader).await;
+    assert_eq!(vm.eval("__svgFallbackDecode").unwrap(), "fulfilled");
+    assert_eq!(vm.eval("__svgReplacedDecode").unwrap(), "EncodingError");
+    assert_eq!(
+        vm.eval("__svgDecodeImage.href.baseVal").unwrap(),
+        "/fallback.gif"
+    );
+    assert!(vm.take_pending_subresource_fetch_infos().is_empty());
+}
+
+fn image_decode_receiver_test_vm() -> crate::runtime::PageVmTaskExecutorTestHarness {
+    let mut vm = new_storage_page_task_executor_test_vm("https://image-decode-receivers.test/");
+    vm.eval(
+        r#"
+        document.body.innerHTML = '<iframe id="decode-receiver-frame"></iframe>';
+        globalThis.__imageDecodeReceiverOtherWindow = document.getElementById('decode-receiver-frame').contentWindow;
+        "#,
+    )
+    .unwrap();
+    assert_eq!(
+        vm.eval_after_selected_page_tasks("typeof __imageDecodeReceiverOtherWindow.Promise")
+            .unwrap(),
+        "function"
+    );
+    vm
+}
+
+#[test]
+fn image_native_dimension_reflection() {
+    let mut vm = new_storage_test_vm("https://reflected-image-native-dimension-reflection.test/");
+    let result = vm
+        .eval(
+            r#"
+(() => {
+  const namespace = 'urn:custom';
+  for (const [tag, attribute, property, foreignValue, nativeValue, initial, expected] of [["img", "width", "width", "71", "70", 0, 70], ["img", "height", "height", "33", "32", 0, 32]]) {
+    const element = document.createElement(tag);
+    if (element[property] !== initial) return false;
+    element.setAttributeNS(namespace, attribute, foreignValue);
+    if (element[property] !== initial || element.getAttribute(attribute) !== foreignValue) {
+      throw new Error(tag + '.' + property + ' observed the foreign attribute');
+    }
+    element.setAttributeNS(null, attribute, nativeValue);
+    if (element[property] !== expected || element.getAttributeNS(namespace, attribute) !== foreignValue) {
+      throw new Error(tag + '.' + property + ' did not reflect the native attribute');
+    }
+  }
+  return true;
+})()
+"#,
+        )
+        .expect("attribute reflection should evaluate");
+    assert_eq!(result, "true");
+}
+
+#[test]
+fn image_decode_bindings_validate_receivers_and_promise_realms() {
+    let mut vm = image_decode_receiver_test_vm();
+    vm.eval(include_str!("image_decode_receivers.js")).unwrap();
+    assert_eq!(
+        vm.eval_after_selected_page_tasks("__imageDecodeReceiverResults.complete")
+            .unwrap(),
+        "true"
+    );
+    assert_eq!(
+        vm.eval("__imageDecodeReceiverResults.checks.length")
+            .unwrap(),
+        "76"
+    );
+    assert_eq!(
+        vm.eval("JSON.stringify(__imageDecodeReceiverResults.checks.filter(row => !row.passed))")
+            .unwrap(),
+        "[]"
+    );
+}
+
+#[test]
+fn image_decode_rejects_pending_request_when_its_frame_is_removed() {
+    let mut vm = image_decode_receiver_test_vm();
+    vm.eval(
+        r#"
+        (() => {
+          const owner = __imageDecodeReceiverOtherWindow;
+          const image = owner.document.createElement('img');
+          const DOMException = owner.DOMException;
+          image.src = '/images/green.png?removed-decode-owner';
+          globalThis.__removedFrameDecode = 'pending';
+          image.decode().then(
+            () => __removedFrameDecode = 'fulfilled',
+            error => __removedFrameDecode = `${error.name}:${error instanceof DOMException}`
+          );
+        })();
+        "#,
+    )
+    .expect("decode should start in the child document");
+
+    assert_eq!(vm.eval("__removedFrameDecode").unwrap(), "pending");
+    assert_eq!(
+        vm._context_host
+            .borrow()
+            .pending_image_decode_request_owners_for_test()
+            .len(),
+        1,
+    );
+    assert_eq!(
+        vm.eval("document.getElementById('decode-receiver-frame').remove(); __removedFrameDecode")
+            .unwrap(),
+        "pending",
+    );
+    assert_eq!(
+        vm.eval_after_selected_page_tasks("__removedFrameDecode")
+            .unwrap(),
+        "EncodingError:true",
+    );
+    assert!(
+        vm._context_host
+            .borrow()
+            .pending_image_decode_request_owners_for_test()
+            .is_empty()
+    );
+}
+
+#[test]
+fn image_decode_registered_native_proxies_preserve_target_realms() {
+    let mut vm = image_decode_receiver_test_vm();
+    vm.eval(
+        r#"
+        globalThis.__nativeHtmlSource = document.createElement('img');
+        globalThis.__nativeSvgSource = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+        globalThis.__foreignHtmlSource = __imageDecodeReceiverOtherWindow.document.createElement('img');
+        globalThis.__foreignSvgSource = __imageDecodeReceiverOtherWindow.document.createElementNS('http://www.w3.org/2000/svg', 'image');
+        "#,
+    )
+    .unwrap();
+    vm.with_default_context_scope_and_checkpoint_for_test(|scope, _| {
+        let global = scope.get_current_context().global(scope);
+        for (source, alias) in [
+            ("__nativeHtmlSource", "nativeHtml"),
+            ("__nativeSvgSource", "nativeSvg"),
+            ("__foreignHtmlSource", "foreignHtml"),
+            ("__foreignSvgSource", "foreignSvg"),
+        ] {
+            let key = crate::util::v8str(scope, source);
+            let object =
+                v8::Local::<v8::Object>::try_from(global.get(scope, key.into()).unwrap()).unwrap();
+            let target = moli_webapi_declare::web_api_object_target(scope, object).unwrap();
+            let handler = crate::util::new_null_prototype_object(scope);
+            let proxy = v8::Proxy::new(scope, target, handler).unwrap();
+            moli_webapi_declare::register_web_api_proxy(scope, proxy).unwrap();
+            let registered: v8::Local<v8::Object> = proxy.into();
+            assert!(
+                crate::web_api_interfaces::HTMLImageElement::is_instance(scope, registered)
+                    || crate::web_api_interfaces::SVGImageElement::is_instance(scope, registered)
+            );
+            let key = crate::util::v8str(scope, alias);
+            assert_eq!(
+                global.create_data_property(scope, key.into(), proxy.into()),
+                Some(true)
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+    vm.eval(
+        r#"
+        globalThis.__nativeImageDecodeResult = 'pending';
+        (async () => {
+          const assert = (ok, message) => { if (!ok) throw Error(message); };
+          const other = __imageDecodeReceiverOtherWindow;
+          let traps = 0;
+          const trap = () => { traps++; throw Error('author Proxy trap'); };
+          for (const [receiver, owner, name] of [
+            [nativeHtml, window, 'HTMLImageElement'], [nativeSvg, window, 'SVGImageElement'],
+            [foreignHtml, other, 'HTMLImageElement'], [foreignSvg, other, 'SVGImageElement']
+          ]) for (const callee of [window, other]) {
+            const method = callee[name].prototype.decode;
+            const promise = method.call(receiver);
+            assert(Object.getPrototypeOf(promise) === owner.Promise.prototype, 'native target Promise realm');
+            let error; try { await promise; } catch (caught) { error = caught; }
+            assert(error?.name === 'EncodingError' && Object.getPrototypeOf(error) === owner.DOMException.prototype, 'native target accepted');
+            const revoked = Proxy.revocable(receiver, {}); revoked.revoke();
+            for (const invalid of [Object.create(receiver), new Proxy(receiver, {get: trap, getPrototypeOf: trap}), revoked.proxy]) {
+              const rejected = method.call(invalid);
+              assert(Object.getPrototypeOf(rejected) === callee.Promise.prototype, 'invalid receiver Promise realm');
+              let failure; try { await rejected; } catch (caught) { failure = caught; }
+              assert(failure && Object.getPrototypeOf(failure) === callee.TypeError.prototype, 'author receiver rejection');
+            }
+          }
+          assert(traps === 0, 'receiver validation must not execute author traps');
+          __nativeImageDecodeResult = 'ok';
+        })().catch(error => __nativeImageDecodeResult = String(error));
+        "#,
+    )
+    .unwrap();
+    assert_eq!(
+        vm.eval_after_selected_page_tasks("__nativeImageDecodeResult")
+            .unwrap(),
+        "ok"
+    );
+}
+
+#[tokio::test]
+async fn image_decode_cross_realm_loads_settle_in_the_receiver_realm() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://image-decode-load-realms.test/page.html",
+        &loader,
+    );
+    vm.set_fetch_subresource_interception(
+        crate::types::SubresourceInterceptionClasses::for_resource_type(
+            crate::types::SubresourceResourceType::Image,
+        ),
+    );
+    vm.eval(
+        r#"
+        document.body.innerHTML = '<iframe id="decode-load-frame"></iframe>';
+        globalThis.__decodeLoadOther = document.getElementById('decode-load-frame').contentWindow;
+        "#,
+    )
+    .unwrap();
+    for _ in 0..32 {
+        if !vm
+            .run_one_oldest_ready_page_task_executor_turn(&loader)
+            .await
+            .unwrap()
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        vm.eval("typeof __decodeLoadOther.SVGImageElement").unwrap(),
+        "function"
+    );
+    for name in ["HTMLImageElement", "SVGImageElement"] {
+        for owner_child in [false, true] {
+            let url = format!("https://image-decode-load-realms.test/{name}-{owner_child}.gif");
+            let case = serde_json::json!({"name":name,"ownerChild":owner_child,"url":url});
+            vm.eval(&format!("globalThis.__decodeRealmCase = {case}"))
+                .unwrap();
+            vm.eval(
+                r#"
+                (() => {
+                  const spec = __decodeRealmCase;
+                  const owner = spec.ownerChild ? __decodeLoadOther : window;
+                  const callee = spec.ownerChild ? window : __decodeLoadOther;
+                  const image = spec.name === 'HTMLImageElement' ? owner.document.createElement('img') :
+                    owner.document.createElementNS('http://www.w3.org/2000/svg', 'image');
+                  image.setAttribute(spec.name === 'HTMLImageElement' ? 'src' : 'href', spec.url);
+                  const promise = callee[spec.name].prototype.decode.call(image);
+                  globalThis.__decodeLoadPromiseRealm = Object.getPrototypeOf(promise) === owner.Promise.prototype;
+                  globalThis.__decodeLoadOutcome = 'pending';
+                  promise.then(value => __decodeLoadOutcome = `fulfilled:${value === undefined}`,
+                    error => __decodeLoadOutcome = error.name);
+                  globalThis.__decodeLoadImage = image;
+                })();
+                "#,
+            )
+            .unwrap();
+            assert_eq!(vm.eval("__decodeLoadPromiseRealm").unwrap(), "true");
+            assert_eq!(vm.eval("__decodeLoadOutcome").unwrap(), "pending");
+            let requests = vm.take_pending_subresource_fetch_infos();
+            assert_eq!(requests.len(), 1, "{name}, child receiver: {owner_child}");
+            assert_eq!(requests[0].url.as_str(), url);
+            vm.fulfill_pending_subresource_fetch(
+                requests[0].internal_id,
+                200,
+                vec![("Content-Type".into(), b"image/gif".to_vec())],
+                one_by_one_gif_response_body(),
+            )
+            .unwrap();
+            run_next_image_event_task(&mut vm, &loader, "cross-realm image decode load").await;
+            finish_image_decodes(&mut vm, &loader).await;
+            assert_eq!(vm.eval("__decodeLoadOutcome").unwrap(), "fulfilled:true");
+            assert!(vm.take_pending_subresource_fetch_infos().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn available_image_reuse_does_not_start_another_fetch_or_timing_entry() {
+    for policy in [
+        moli_page_types::LayoutPolicy::Mock,
+        moli_page_types::LayoutPolicy::Lazy,
+    ] {
+        let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+        loader.set_image_fetch_enabled(true);
+        let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+            "https://image-reuse-timing.test/page.html",
+            &loader,
+        );
+        vm.set_layout_policy(policy);
+        vm.set_fetch_subresource_interception(
+            crate::types::SubresourceInterceptionClasses::for_resource_type(
+                crate::types::SubresourceResourceType::Image,
+            ),
+        );
+        vm.eval(
+            r#"
+            globalThis.__reuseLoads = [];
+            globalThis.__reuseTimeline = 'pending';
+            (async () => {
+              for (const path of ['/shared.gif', '/shared.gif', '/canary.gif']) {
+                await new Promise(resolve => {
+                  const image = document.createElement('img');
+                  image.onload = () => { __reuseLoads.push(path); resolve(); };
+                  image.onerror = () => { __reuseLoads.push('error'); resolve(); };
+                  image.src = path;
+                  document.body.appendChild(image);
+                });
+              }
+              __reuseTimeline = performance.getEntriesByType('resource')
+                .map(entry => new URL(entry.name).pathname).join('|');
+            })();
+            "#,
+        )
+        .unwrap();
+        let first = vm.take_pending_subresource_fetch_infos();
+        assert_eq!(first.len(), 1, "{policy:?}: initial fetch");
+        vm.fulfill_pending_subresource_fetch(
+            first[0].internal_id,
+            200,
+            vec![("Content-Type".into(), b"image/gif".to_vec())],
+            one_by_one_gif_response_body(),
+        )
+        .unwrap();
+        run_next_image_event_task(&mut vm, &loader, "first shared image load").await;
+        assert_eq!(vm.eval("__reuseLoads.join('|')").unwrap(), "/shared.gif");
+        assert!(
+            vm.take_pending_subresource_fetch_infos().is_empty(),
+            "{policy:?}: an available image must not start another fetch"
+        );
+        run_next_image_event_task(&mut vm, &loader, "reused shared image load").await;
+        let canary = vm.take_pending_subresource_fetch_infos();
+        assert_eq!(canary.len(), 1, "{policy:?}: distinct URL must fetch");
+        assert_eq!(canary[0].url.path(), "/canary.gif");
+        vm.fulfill_pending_subresource_fetch(
+            canary[0].internal_id,
+            200,
+            vec![("Content-Type".into(), b"image/gif".to_vec())],
+            one_by_one_gif_response_body(),
+        )
+        .unwrap();
+        run_next_image_event_task(&mut vm, &loader, "canary image load").await;
+        assert_eq!(
+            vm.eval("__reuseLoads.join('|')").unwrap(),
+            "/shared.gif|/shared.gif|/canary.gif",
+            "{policy:?}"
+        );
+        assert_eq!(
+            vm.eval("__reuseTimeline").unwrap(),
+            "/shared.gif|/canary.gif",
+            "{policy:?}"
+        );
+    }
+}
+
+/// Regression: a frame asking for a URL its parent had already loaded reused
+/// the parent's decoded image with no request (even for `no-store`). Each
+/// Document has its own list of available images, so the frame's image must
+/// reach the network (or the HTTP cache) itself.
+#[tokio::test]
+async fn available_image_in_another_document_still_starts_its_own_fetch() {
+    for policy in [
+        moli_page_types::LayoutPolicy::Mock,
+        moli_page_types::LayoutPolicy::Lazy,
+    ] {
+        let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+        loader.set_image_fetch_enabled(true);
+        let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+            "https://image-reuse-documents.test/page.html",
+            &loader,
+        );
+        vm.set_layout_policy(policy);
+        vm.set_fetch_subresource_interception(
+            crate::types::SubresourceInterceptionClasses::for_resource_type(
+                crate::types::SubresourceResourceType::Image,
+            ),
+        );
+        vm.eval(
+            r#"
+            document.body.innerHTML = '<iframe id="reuse-documents-frame"></iframe>';
+            globalThis.__reuseDocumentsFrame =
+              document.getElementById('reuse-documents-frame').contentWindow;
+            globalThis.__reuseDocumentsLoads = [];
+            globalThis.__reuseDocumentsLoad = (doc, label) => {
+              const image = doc.createElement('img');
+              image.onload = () => __reuseDocumentsLoads.push(label);
+              image.onerror = () => __reuseDocumentsLoads.push(label + '-error');
+              image.src = 'https://image-reuse-documents.test/shared.gif';
+              (doc.body || doc.documentElement).appendChild(image);
+            };
+            "#,
+        )
+        .unwrap();
+        for _ in 0..32 {
+            if !vm
+                .run_one_oldest_ready_page_task_executor_turn(&loader)
+                .await
+                .unwrap()
+            {
+                break;
+            }
+        }
+        assert_eq!(
+            vm.eval("typeof __reuseDocumentsFrame.document.createElement")
+                .unwrap(),
+            "function",
+            "{policy:?}: child Document"
+        );
+
+        vm.eval("__reuseDocumentsLoad(document, 'parent')").unwrap();
+        let parent = vm.take_pending_subresource_fetch_infos();
+        assert_eq!(parent.len(), 1, "{policy:?}: parent fetch");
+        vm.fulfill_pending_subresource_fetch(
+            parent[0].internal_id,
+            200,
+            vec![("Content-Type".into(), b"image/gif".to_vec())],
+            one_by_one_gif_response_body(),
+        )
+        .unwrap();
+        run_next_image_event_task(&mut vm, &loader, "parent image load").await;
+        assert_eq!(
+            vm.eval("__reuseDocumentsLoads.join('|')").unwrap(),
+            "parent",
+            "{policy:?}"
+        );
+
+        vm.eval("__reuseDocumentsLoad(__reuseDocumentsFrame.document, 'frame')")
+            .unwrap();
+        let frame = vm.take_pending_subresource_fetch_infos();
+        assert_eq!(
+            frame.len(),
+            1,
+            "{policy:?}: the frame's Document must request the URL itself"
+        );
+        assert_eq!(frame[0].url.path(), "/shared.gif", "{policy:?}");
+        vm.fulfill_pending_subresource_fetch(
+            frame[0].internal_id,
+            200,
+            vec![("Content-Type".into(), b"image/gif".to_vec())],
+            one_by_one_gif_response_body(),
+        )
+        .unwrap();
+        run_next_image_event_task(&mut vm, &loader, "frame image load").await;
+        assert_eq!(
+            vm.eval("__reuseDocumentsLoads.join('|')").unwrap(),
+            "parent|frame",
+            "{policy:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn implicit_image_adoption_restarts_a_pending_load_in_the_new_document() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://image-adoption.test/parent/page.html",
+        &loader,
+    );
+    vm.set_fetch_subresource_interception(
+        crate::types::SubresourceInterceptionClasses::for_resource_type(
+            crate::types::SubresourceResourceType::Image,
+        ),
+    );
+    vm.eval(
+        r#"
+        document.body.innerHTML = '<iframe></iframe>';
+        const child = document.querySelector('iframe').contentDocument;
+        const base = child.createElement('base');
+        base.href = 'https://image-adoption.test/child/';
+        child.head.appendChild(base);
+        const target = child.createElement('body');
+        const image = new Image();
+        globalThis.loads = [];
+        image.onload = () => loads.push(image.currentSrc);
+        image.onerror = () => loads.push('error');
+        image.src = 'moved.gif';
+        document.body.appendChild(image);
+        image.remove();
+        "#,
+    )
+    .unwrap();
+    let original = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(original.len(), 1);
+    assert_eq!(original[0].url.path(), "/parent/moved.gif");
+
+    vm.eval("target.appendChild(image)").unwrap();
+    let restarted = vm.take_pending_subresource_fetch_infos();
+    assert_eq!(restarted.len(), 1);
+    assert_eq!(restarted[0].url.path(), "/child/moved.gif");
+    vm.fulfill_pending_subresource_fetch(
+        restarted[0].internal_id,
+        200,
+        vec![("Content-Type".into(), b"image/gif".to_vec())],
+        one_by_one_gif_response_body(),
+    )
+    .unwrap();
+    run_next_image_event_task(&mut vm, &loader, "adopted image load").await;
+    assert_eq!(
+        vm.eval("loads.join('|')").unwrap(),
+        "https://image-adoption.test/child/moved.gif"
+    );
+}
+
+#[tokio::test]
+async fn decoded_scanned_image_publishes_its_original_resource_timing_before_load() {
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+    loader.set_image_fetch_enabled(true);
+    let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+        "https://scanned-image-timing.test/page.html",
+        &loader,
+    );
+    vm.set_layout_policy(moli_page_types::LayoutPolicy::Lazy);
+    let image_url = Url::parse("https://scanned-image-timing.test/preloaded.gif").unwrap();
+    let request = crate::types::ImageRequestKey::with_density(
+        image_url.as_str().to_owned(),
+        crate::types::ImageRequestCorsMode::NoCors,
+        1.0,
+    );
+    let crate::native_bridge::ScannedImagePreloadAdmission::Fetch(load) = vm
+        ._context_host
+        .borrow_mut()
+        .admit_scanned_image_preload(request)
+    else {
+        panic!("a scanner preload must be admitted for the current Document");
+    };
+    let response = crate::protocol_types::NavigationResponse::from_text_body(
+        image_url,
+        200,
+        vec![("Content-Type".into(), b"image/gif".to_vec())],
+        String::new(),
+    );
+    let encoded = moli_parkable_image::ParkableImageManager::default()
+        .from_frozen_bytes(ONE_BY_ONE_GIF.to_vec());
+    load.finish_network_result(
+        crate::network::RendererResourceTaskRunner::for_test(),
+        std::sync::Arc::new(Ok(response)),
+        Some(crate::resource::EncodedImage::uncached(encoded)),
+        true,
+    );
+    let _outcome = tokio::time::timeout(std::time::Duration::from_secs(2), load.wait_outcome())
+        .await
+        .expect("the scanner must finish decoding before the element is created");
+    vm.eval(
+        r#"
+        globalThis.__scannedTimingAtLoad = 'pending';
+        const image = document.createElement('img');
+        image.onload = () => {
+          __scannedTimingAtLoad = performance.getEntriesByType('resource')
+            .filter(entry => entry.name.endsWith('/preloaded.gif'))
+            .map(entry => [entry.initiatorType, entry.responseStatus].join(':')).join('|');
+        };
+        image.onerror = () => __scannedTimingAtLoad = 'error';
+        image.src = '/preloaded.gif';
+        document.body.appendChild(image);
+        "#,
+    )
+    .unwrap();
+    if vm
+        ._context_host
+        .borrow()
+        .has_pending_image_network_requests()
+    {
+        wait_for_and_apply_image_completions(&mut vm).await;
+    }
+    run_next_image_event_task(&mut vm, &loader, "decoded scanner image load").await;
+    assert_eq!(vm.eval("__scannedTimingAtLoad").unwrap(), "img:200");
+    let starts: Vec<_> = vm
+        .take_network_output()
+        .into_items()
+        .filter_map(|item| match item {
+            crate::types::ScriptNetworkOutputItem::SubresourceRequestStarted(request)
+                if request.url().path() == "/preloaded.gif" =>
+            {
+                Some(request.observed_at())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts, [load.queued_at()]);
+}
+
+#[tokio::test]
+async fn image_decode_does_not_wait_for_another_elements_request() {
+    for cross_origin in ["unset", "anonymous"] {
+        let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+        loader.set_image_fetch_enabled(true);
+        let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+            "https://image-decode-owner.test/page.html",
+            &loader,
+        );
+        vm.set_fetch_subresource_interception(
+            crate::types::SubresourceInterceptionClasses::for_resource_type(
+                crate::types::SubresourceResourceType::Image,
+            ),
+        );
+        vm.eval(&format!("globalThis.__decodeCors = '{cross_origin}'"))
+            .unwrap();
+        vm.eval(
+            r#"
+            globalThis.__pendingDecodeImage = new Image();
+            globalThis.__pendingDecode = 'pending';
+            globalThis.__pendingDecodeEvents = [];
+            if (__decodeCors === 'anonymous') __pendingDecodeImage.crossOrigin = 'anonymous';
+            __pendingDecodeImage.onload = () => __pendingDecodeEvents.push('load');
+            __pendingDecodeImage.onerror = () => __pendingDecodeEvents.push('error');
+            __pendingDecodeImage.src = '/shared.gif';
+            __pendingDecodeImage.decode().then(() => __pendingDecode = 'fulfilled',
+              error => __pendingDecode = error.name);
+            "#,
+        )
+        .unwrap();
+        let pending = vm.take_pending_subresource_fetch_infos();
+        assert_eq!(pending.len(), 1, "{cross_origin}");
+        assert_eq!(vm.eval("__pendingDecode").unwrap(), "pending");
+
+        vm.eval(
+            r#"
+            if (!document.documentElement) document.appendChild(document.createElement('html'));
+            if (!document.head) document.documentElement.prepend(document.createElement('head'));
+            const restriction = document.createElement('meta');
+            restriction.httpEquiv = 'Content-Security-Policy';
+            restriction.content = "img-src 'none'";
+            document.head.appendChild(restriction);
+            globalThis.__blockedDecodeImage = new Image();
+            globalThis.__blockedDecode = 'pending';
+            globalThis.__blockedDecodeEvents = [];
+            if (__decodeCors === 'anonymous') __blockedDecodeImage.crossOrigin = 'anonymous';
+            __blockedDecodeImage.onload = () => __blockedDecodeEvents.push('load');
+            __blockedDecodeImage.onerror = () => __blockedDecodeEvents.push('error');
+            __blockedDecodeImage.src = '/shared.gif';
+            __blockedDecodeImage.decode().then(() => __blockedDecode = 'fulfilled',
+              error => __blockedDecode = error.name);
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            vm.eval("__blockedDecode").unwrap(),
+            "EncodingError",
+            "{cross_origin}: the blocked image must reject before the other response arrives"
+        );
+        assert!(vm.take_pending_subresource_fetch_infos().is_empty());
+        run_next_image_event_task(&mut vm, &loader, "blocked image decode event").await;
+        assert_eq!(vm.eval("__blockedDecodeEvents.join('|')").unwrap(), "error");
+
+        vm.eval(
+            r#"
+            globalThis.__decodeAfterError = 'pending';
+            __blockedDecodeImage.decode().then(() => __decodeAfterError = 'fulfilled',
+              error => __decodeAfterError = error.name);
+            "#,
+        )
+        .unwrap();
+        assert_eq!(vm.eval("__decodeAfterError").unwrap(), "EncodingError");
+        assert_eq!(vm.eval("__pendingDecode").unwrap(), "pending");
+        assert_eq!(vm.eval("__pendingDecodeEvents.length").unwrap(), "0");
+
+        vm.fulfill_pending_subresource_fetch(
+            pending[0].internal_id,
+            200,
+            vec![("Content-Type".into(), b"image/gif".to_vec())],
+            one_by_one_gif_response_body(),
+        )
+        .unwrap();
+        run_next_image_event_task(&mut vm, &loader, "independent pending image decode").await;
+        finish_image_decodes(&mut vm, &loader).await;
+        assert_eq!(vm.eval("__pendingDecode").unwrap(), "fulfilled");
+        assert_eq!(vm.eval("__pendingDecodeEvents.join('|')").unwrap(), "load");
+        assert_eq!(vm.eval("__blockedDecode").unwrap(), "EncodingError");
+        assert_eq!(vm.eval("__decodeAfterError").unwrap(), "EncodingError");
+        assert_eq!(vm.eval("__blockedDecodeEvents.join('|')").unwrap(), "error");
+        assert!(vm.take_pending_subresource_fetch_infos().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn image_decode_observes_insertions_after_its_initial_microtask() {
+    for source_attribute in ["src", "srcset"] {
+        let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+        loader.set_image_fetch_enabled(true);
+        let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+            "https://image-decode-microtask.test/page.html",
+            &loader,
+        );
+        vm.set_fetch_subresource_interception(
+            crate::types::SubresourceInterceptionClasses::for_resource_type(
+                crate::types::SubresourceResourceType::Image,
+            ),
+        );
+        vm.eval(&format!(
+            "globalThis.__decodeSourceAttribute = '{source_attribute}'"
+        ))
+        .unwrap();
+        vm.eval(
+            r#"
+            if (!document.documentElement) document.appendChild(document.createElement('html'));
+            if (!document.body) document.documentElement.appendChild(document.createElement('body'));
+            globalThis.__initialDecodeImage = new Image();
+            globalThis.__initialDecode = 'pending';
+            __initialDecodeImage[__decodeSourceAttribute] = '/initial.gif';
+            __initialDecodeImage.decode().then(() => __initialDecode = 'fulfilled',
+              error => __initialDecode = error.name);
+            document.body.appendChild(__initialDecodeImage);
+            "#,
+        )
+        .unwrap();
+        let requests = vm.take_pending_subresource_fetch_infos();
+        assert_eq!(requests.len(), 1, "{source_attribute}");
+        assert_eq!(
+            vm.eval("__initialDecode").unwrap(),
+            "pending",
+            "{source_attribute}: insertion must not inspect the request before its update microtask"
+        );
+        vm.fulfill_pending_subresource_fetch(
+            requests[0].internal_id,
+            200,
+            vec![("Content-Type".into(), b"image/gif".to_vec())],
+            one_by_one_gif_response_body(),
+        )
+        .unwrap();
+        run_next_image_event_task(&mut vm, &loader, "initial image decode microtask").await;
+        finish_image_decodes(&mut vm, &loader).await;
+        assert_eq!(vm.eval("__initialDecode").unwrap(), "fulfilled");
+
+        vm.eval(
+            r#"
+            globalThis.__cachedDecodeImage = new Image();
+            globalThis.__cachedDecode = 'pending';
+            __cachedDecodeImage[__decodeSourceAttribute] = '/initial.gif';
+            __cachedDecodeImage.decode().then(() => __cachedDecode = 'fulfilled',
+              error => __cachedDecode = error.name);
+            document.body.appendChild(__cachedDecodeImage);
+            "#,
+        )
+        .unwrap();
+        run_next_image_event_task(&mut vm, &loader, "cached image decode microtask").await;
+        assert_eq!(vm.eval("__cachedDecode").unwrap(), "fulfilled");
+        assert!(vm.take_pending_subresource_fetch_infos().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn image_decode_keeps_owning_a_request_after_in_flight_picture_reuse() {
+    for cross_origin in ["unset", "anonymous"] {
+        for second_fails in [false, true] {
+            let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+            loader.set_image_fetch_enabled(true);
+            let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+                "https://image-decode-in-flight.test/page.html",
+                &loader,
+            );
+            vm.set_fetch_subresource_interception(
+                crate::types::SubresourceInterceptionClasses::for_resource_type(
+                    crate::types::SubresourceResourceType::Image,
+                ),
+            );
+            vm.eval(&format!("globalThis.__reuseCors = '{cross_origin}'"))
+                .unwrap();
+            vm.eval(
+                r#"
+                globalThis.__reuseFirst = new Image();
+                globalThis.__reuseFirstDecode = 'pending';
+                if (__reuseCors === 'anonymous') __reuseFirst.crossOrigin = 'anonymous';
+                __reuseFirst.src = '/shared.gif';
+                __reuseFirst.decode().then(() => __reuseFirstDecode = 'fulfilled',
+                  error => __reuseFirstDecode = error.name);
+                "#,
+            )
+            .unwrap();
+            let first = vm.take_pending_subresource_fetch_infos();
+            assert_eq!(first.len(), 1);
+            vm.eval(
+                r#"
+                if (!document.documentElement) document.appendChild(document.createElement('html'));
+                if (!document.body) document.documentElement.appendChild(document.createElement('body'));
+                const picture = document.createElement('picture');
+                document.body.appendChild(picture);
+                globalThis.__reuseSecond = new Image();
+                globalThis.__reuseSecondDecode = 'pending';
+                globalThis.__reuseSecondEvents = [];
+                if (__reuseCors === 'anonymous') __reuseSecond.crossOrigin = 'anonymous';
+                __reuseSecond.onload = () => __reuseSecondEvents.push('load');
+                __reuseSecond.onerror = () => __reuseSecondEvents.push('error');
+                __reuseSecond.src = '/shared.gif';
+                __reuseSecond.decode().then(() => __reuseSecondDecode = 'fulfilled',
+                  error => __reuseSecondDecode = error.name);
+                picture.appendChild(__reuseSecond);
+                "#,
+            )
+            .unwrap();
+            let second = vm.take_pending_subresource_fetch_infos();
+            assert_eq!(second.len(), 1);
+            assert_ne!(first[0].internal_id, second[0].internal_id);
+            assert_eq!(vm.eval("__reuseFirstDecode").unwrap(), "pending");
+            assert_eq!(vm.eval("__reuseSecondDecode").unwrap(), "pending");
+            let body = if second_fails {
+                crate::runtime::RendererSyntheticResponseBody::from_bytes(b"invalid image".to_vec())
+            } else {
+                one_by_one_gif_response_body()
+            };
+            vm.fulfill_pending_subresource_fetch(
+                second[0].internal_id,
+                200,
+                vec![("Content-Type".into(), b"image/gif".to_vec())],
+                body,
+            )
+            .unwrap();
+            run_next_image_event_task(&mut vm, &loader, "second image in-flight reuse").await;
+            finish_image_decodes(&mut vm, &loader).await;
+            let (decode, event) = if second_fails {
+                ("EncodingError", "error")
+            } else {
+                ("fulfilled", "load")
+            };
+            assert_eq!(vm.eval("__reuseSecondDecode").unwrap(), decode);
+            assert_eq!(vm.eval("__reuseSecondEvents.join('|')").unwrap(), event);
+            assert_eq!(vm.eval("__reuseFirstDecode").unwrap(), "pending");
+            vm.fulfill_pending_subresource_fetch(
+                first[0].internal_id,
+                200,
+                vec![("Content-Type".into(), b"image/gif".to_vec())],
+                one_by_one_gif_response_body(),
+            )
+            .unwrap();
+            run_next_image_event_task(&mut vm, &loader, "first image in-flight reuse").await;
+            finish_image_decodes(&mut vm, &loader).await;
+            assert_eq!(vm.eval("__reuseFirstDecode").unwrap(), "fulfilled");
+            assert_eq!(vm.eval("__reuseSecondDecode").unwrap(), decode);
+            assert!(vm.take_pending_subresource_fetch_infos().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn responsive_image_in_a_new_frame_uses_its_first_content_viewport() {
+    for (frame_style, sizes, expected) in [
+        ("width:256px", "", "256x256"),
+        ("width:256px", "sizes='0px'", "0x0"),
+        ("display:none", "", "0x0"),
+    ] {
+        let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+        loader.set_image_fetch_enabled(true);
+        let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+            "https://frame-image-size.test/",
+            &loader,
+        );
+        vm.set_layout_policy(moli_page_types::LayoutPolicy::Realtime);
+        vm.set_fetch_subresource_interception(crate::SubresourceInterceptionClasses::IMAGE);
+        vm.eval(&format!(r#"
+            const frame = document.createElement('iframe');
+            frame.style.cssText = "{frame_style}";
+            document.body.append(frame);
+            const doc = frame.contentDocument;
+            doc.body.innerHTML = "<img srcset='/pixel.gif 1w' {sizes}>";
+            const photo = doc.querySelector('img');
+            photo.onload = () => window.dimensions = [photo.naturalWidth, photo.naturalHeight].join('x');
+        "#)).unwrap();
+        let requests = vm.take_pending_subresource_fetch_infos();
+        assert_eq!(requests.len(), 1);
+        vm.fulfill_pending_subresource_fetch(
+            requests[0].internal_id,
+            200,
+            vec![("Content-Type".into(), b"image/gif".to_vec())],
+            one_by_one_gif_response_body(),
+        )
+        .unwrap();
+        run_next_image_event_task(&mut vm, &loader, "frame image natural size").await;
+        assert_eq!(
+            vm.eval("window.dimensions").unwrap(),
+            expected,
+            "{frame_style}, {sizes}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn responsive_image_natural_dimensions_truncate_fractional_raster_css_pixels() {
+    const BASE: &str = "https://image-natural-dimensions.test/";
+    for (density, expected) in [(1.5, 0), (2.0, 0), (0.75, 1), (0.4, 2)] {
+        let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+        loader.set_image_fetch_enabled(true);
+        let mut vm = new_storage_page_task_executor_test_vm_with_loader(BASE, &loader);
+        vm.set_layout_policy(moli_page_types::LayoutPolicy::Mock);
+        vm.set_fetch_subresource_interception(
+            crate::types::SubresourceInterceptionClasses::for_resource_type(
+                crate::types::SubresourceResourceType::Image,
+            ),
+        );
+        vm.eval(&format!(
+            r#"
+            var image = new Image();
+            var loads = 0, errors = 0, decoded = false;
+            image.onload = () => loads++; image.onerror = () => errors++;
+            image.srcset = 'pixel.gif {density}x';
+            image.decode().then(() => decoded = true);
+            "#
+        ))
+        .unwrap();
+        let requests = vm.take_pending_subresource_fetch_infos();
+        assert_eq!(requests.len(), 1, "{density}");
+        assert_eq!(requests[0].url.as_str(), format!("{BASE}pixel.gif"));
+        vm.fulfill_pending_subresource_fetch(
+            requests[0].internal_id,
+            200,
+            vec![("Content-Type".into(), b"image/gif".to_vec())],
+            one_by_one_gif_response_body(),
+        )
+        .unwrap();
+        run_next_image_event_task(&mut vm, &loader, "fractional natural dimensions").await;
+        assert_eq!(
+            vm.eval("[loads, errors, image.complete, decoded].join('|')")
+                .unwrap(),
+            "1|0|true|true",
+            "{density}"
+        );
+        assert_eq!(
+            vm.eval("[image.naturalWidth, image.naturalHeight].join('|')")
+                .unwrap(),
+            format!("{expected}|{expected}"),
+            "{density}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn picture_selects_the_first_supported_type_hint() {
+    for (hint, expected) in [
+        ("", "first"),
+        (" \t\n", "first"),
+        (" IMAGE/PNG; charset=ignored ", "first"),
+        ("image/x-png", "first"),
+        ("image/apng", "first"),
+        ("image/pjpeg", "first"),
+        ("image/svg+xml", "first"),
+        ("image/tiff", "second"),
+        ("image/*", "second"),
+        ("text/plain", "second"),
+        ("image/gif, image/png", "second"),
+    ] {
+        let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+        loader.set_image_fetch_enabled(true);
+        let mut vm =
+            new_storage_page_task_executor_test_vm_with_loader("https://picture.test/", &loader);
+        vm.set_fetch_subresource_interception(crate::SubresourceInterceptionClasses::IMAGE);
+        vm.eval(&format!(
+            r#"
+            const picture = document.createElement('picture');
+            const source = document.createElement('source');
+            source.setAttribute('type', {});
+            source.srcset = 'first.gif';
+            const second = document.createElement('source');
+            second.type = 'image/gif';
+            second.srcset = 'second.gif';
+            const img = document.createElement('img');
+            picture.append(source, second, img);
+            document.body.append(picture);
+        "#,
+            serde_json::to_string(hint).unwrap()
+        ))
+        .unwrap();
+        let requests = vm.take_pending_subresource_fetch_infos();
+        assert_eq!(requests.len(), 1, "{hint:?}");
+        assert_eq!(
+            requests[0].url.as_str(),
+            format!("https://picture.test/{expected}.gif"),
+            "{hint:?}"
+        );
+    }
+}
+
+#[test]
+fn image_loading_reflection() {
+    let mut vm = new_storage_test_vm("https://reflected-image-loading-reflection.test/");
+    let result = vm
+        .eval(
+            r#"
+(() => {
+  const namespace = 'urn:custom';
+  for (const [tag, attribute, property, foreignValue, nativeValue, initial, expected] of [["img", "loading", "loading", "lazy", "lazy", "eager", "lazy"]]) {
+    const element = document.createElement(tag);
+    if (element[property] !== initial) return false;
+    element.setAttributeNS(namespace, attribute, foreignValue);
+    if (element[property] !== initial || element.getAttribute(attribute) !== foreignValue) {
+      throw new Error(tag + '.' + property + ' observed the foreign attribute');
+    }
+    element.setAttributeNS(null, attribute, nativeValue);
+    if (element[property] !== expected || element.getAttributeNS(namespace, attribute) !== foreignValue) {
+      throw new Error(tag + '.' + property + ' did not reflect the native attribute');
+    }
+  }
+  return true;
+})()
+"#,
+        )
+        .expect("attribute reflection should evaluate");
+    assert_eq!(result, "true");
+}
+
+#[tokio::test]
+async fn image_attribute_updates_preserve_an_in_flight_selected_request() {
+    for (attribute, assignment) in [
+        (
+            "src",
+            "__pendingImage.src = __pendingImage.getAttribute('src')",
+        ),
+        ("src", "__pendingImage.src += ' '"),
+        ("srcset", "__pendingImage.srcset = __pendingImage.srcset"),
+        ("sizes", "__pendingImage.sizes = __pendingImage.sizes"),
+        ("sizes", "__pendingImage.sizes = '200vw'"),
+    ] {
+        let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+        loader.set_image_fetch_enabled(true);
+        let mut vm = new_storage_page_task_executor_test_vm_with_loader(
+            "https://pending-image-attribute.test/page.html",
+            &loader,
+        );
+        vm.set_layout_policy(moli_page_types::LayoutPolicy::Mock);
+        vm.set_fetch_subresource_interception(
+            crate::types::SubresourceInterceptionClasses::for_resource_type(
+                crate::types::SubresourceResourceType::Image,
+            ),
+        );
+        vm.eval(&format!(
+            r#"
+            globalThis.__pendingImage = new Image();
+            globalThis.__pendingEvents = [];
+            globalThis.__pendingDecodes = [];
+            __pendingImage.onload = () => __pendingEvents.push('load');
+            __pendingImage.onerror = () => __pendingEvents.push('error');
+            __pendingImage.src = '/pending.gif';
+            if ({attribute:?} !== 'src') __pendingImage.srcset = '/pending.gif 1x';
+            if ({attribute:?} === 'sizes') __pendingImage.sizes = '100vw';
+            __pendingImage.decode().then(() => __pendingDecodes.push('before'),
+              error => __pendingDecodes.push(error.name));
+            "#
+        ))
+        .unwrap();
+        let pending = vm.take_pending_subresource_fetch_infos();
+        assert_eq!(pending.len(), 1, "{assignment}");
+        assert_eq!(
+            vm.eval(&format!(
+                r#"
+                {assignment};
+                __pendingImage.decode().then(() => __pendingDecodes.push('after'),
+                  error => __pendingDecodes.push(error.name));
+                [__pendingImage.complete, __pendingEvents.length, __pendingDecodes.length].join(':')
+                "#
+            ))
+            .unwrap(),
+            "false:0:0",
+            "{assignment}"
+        );
+        assert!(
+            vm.take_pending_subresource_fetch_infos().is_empty(),
+            "{assignment}: keep the accepted network request"
+        );
+        vm.fulfill_pending_subresource_fetch(
+            pending[0].internal_id,
+            200,
+            vec![("Content-Type".into(), b"image/gif".to_vec())],
+            one_by_one_gif_response_body(),
+        )
+        .unwrap();
+        run_next_image_event_task(&mut vm, &loader, assignment).await;
+        assert_eq!(
+            vm.eval("__pendingEvents.join('|')").unwrap(),
+            "load",
+            "{assignment}"
+        );
+        assert_eq!(
+            vm.eval("__pendingDecodes.sort().join('|')").unwrap(),
+            "after|before",
+            "{assignment}"
+        );
+        assert_eq!(
+            vm.eval("__pendingImage.complete").unwrap(),
+            "true",
+            "{assignment}"
+        );
+        assert!(
+            vm.take_pending_subresource_fetch_infos().is_empty(),
+            "{assignment}: no duplicate request after completion"
+        );
+    }
+}

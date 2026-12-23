@@ -1,0 +1,498 @@
+//! A style update is committed only after every affected box, text run and
+//! (when needed) the replacement projection have been validated.
+use super::*;
+use crate::{
+    LayoutBoxKind, LayoutElementCategory, LayoutNamespace, LayoutPseudo, LayoutStyleResolver,
+    ResolvedLayoutElementStyles, ResolvedLayoutStyle,
+};
+use anyhow::{Context as _, bail, ensure};
+use style::{
+    invalidation::element::restyle_hints::RestyleHint, matching::StyleDifference,
+    properties::ComputedValues, servo::restyle_damage::ServoRestyleDamage as Damage,
+    servo_arc::Arc,
+};
+
+type SvgStyleChanges<N> = Vec<crate::LayoutSourceChange<N>>;
+
+/// One element update for the current synchronous refresh. Animation
+/// sampling computes the primary damage while resolving inheritance.
+pub struct ScreenStyleUpdate<N> {
+    source: N,
+    styles: ResolvedLayoutElementStyles,
+    sampled_damage: Option<Damage>,
+    svg_changes: SvgStyleChanges<N>,
+}
+
+impl<N: Copy> ScreenStyleUpdate<N> {
+    pub fn new(source: N, styles: ResolvedLayoutElementStyles) -> Self {
+        Self {
+            source,
+            styles,
+            sampled_damage: None,
+            svg_changes: Vec::new(),
+        }
+    }
+
+    /// Mark a branch inside this viewport for a fresh style sample.
+    pub fn add_svg_change(&mut self, node: N) {
+        self.svg_changes
+            .push(crate::LayoutSourceChange::ElementStyle(node));
+    }
+
+    pub fn source(&self) -> N {
+        self.source
+    }
+}
+
+fn primary_styles<N: Copy>(
+    styles: Vec<(N, Arc<ComputedValues>)>,
+) -> impl Iterator<Item = ScreenStyleUpdate<N>> {
+    styles.into_iter().map(|(node, style)| {
+        ScreenStyleUpdate::new(
+            node,
+            ResolvedLayoutElementStyles::from_primary(ResolvedLayoutStyle::from_stylo(style)),
+        )
+    })
+}
+
+impl<N: Copy + Debug + Eq + Hash> RetainedLayoutWorld<N> {
+    /// The last sampled style, which can differ from the after-change cascade.
+    pub fn published_style(&self, source: N) -> Option<&ComputedValues> {
+        let id = *self.world.source_mapping.get(&source)?;
+        self.world.boxes[id]
+            .style
+            .stylo_computed_values()
+            .map(AsRef::as_ref)
+    }
+
+    /// An SVG without a CSS viewport can still supply paint to other SVGs.
+    pub fn has_svg_consumers(&self, root: N) -> bool {
+        self.world.inline_svg_layouts.borrow().has_consumers(root)
+    }
+
+    /// Use the same comparison to find inheriting children now and to
+    /// validate the principal box when committing the batch.
+    pub fn sample_primary(
+        &self,
+        update: &mut ScreenStyleUpdate<N>,
+        compare: impl FnOnce(&ComputedValues, &ComputedValues) -> StyleDifference,
+    ) -> anyhow::Result<RestyleHint> {
+        if update.styles.primary().display() == crate::LayoutDisplay::None {
+            return Ok(RestyleHint::empty());
+        }
+        let old = self
+            .published_style(update.source)
+            .context("unmapped_sample")?;
+        let new = update
+            .styles
+            .primary()
+            .stylo_computed_values()
+            .context("missing_style")?;
+        let diff = compare(old, new);
+        update.sampled_damage = Some(diff.damage);
+        Ok(diff.child_restyle_hint(old, new, false))
+    }
+
+    /// Apply canonical repaint damage to principal boxes.
+    pub fn update_repaint_styles(&mut self, styles: Vec<(N, Arc<ComputedValues>)>) -> bool {
+        self.update_published_styles(
+            primary_styles(styles),
+            None,
+            None,
+            |_, _| Damage::REPAINT,
+            |_, _, _| Ok(()),
+        )
+        .is_ok()
+    }
+
+    pub fn update_repaint_styles_with_resolver(
+        &mut self,
+        styles: Vec<(N, Arc<ComputedValues>)>,
+        resolver: &mut dyn LayoutStyleResolver<N>,
+    ) -> bool {
+        self.update_published_styles(
+            primary_styles(styles),
+            Some(resolver),
+            None,
+            |_, _| Damage::REPAINT,
+            |_, _, _| Ok(()),
+        )
+        .is_ok()
+    }
+
+    /// Refresh a paired publication from principal styles with known placement damage.
+    pub fn refresh_screen_styles(
+        &mut self,
+        tree: &mut FrozenLayoutTree<N>,
+        styles: Vec<(N, Arc<ComputedValues>)>,
+        offset: impl Fn(N) -> LayoutPoint,
+    ) -> bool {
+        self.refresh_styles(
+            tree,
+            primary_styles(styles),
+            None,
+            |_, _| Damage::RECALCULATE_OVERFLOW,
+            offset,
+        )
+        .is_ok()
+    }
+
+    pub fn project_screen_styles(
+        &mut self,
+        old: &FrozenLayoutTree<N>,
+        styles: Vec<(N, Arc<ComputedValues>)>,
+        scroll_offset: impl Fn(N) -> LayoutPoint,
+    ) -> Option<FrozenLayoutTree<N>> {
+        self.update_published_styles(
+            primary_styles(styles),
+            None,
+            None,
+            |_, _| Damage::RECALCULATE_OVERFLOW,
+            |work, _, _| work.rebuild_projection(old, scroll_offset),
+        )
+        .ok()
+    }
+
+    /// Compare sampled values to the last publication. Return true when the
+    /// update also changed coordinates, clips or paint order.
+    pub fn refresh_styles(
+        &mut self,
+        tree: &mut FrozenLayoutTree<N>,
+        styles: impl IntoIterator<Item = ScreenStyleUpdate<N>>,
+        resolver: Option<&mut dyn LayoutStyleResolver<N>>,
+        compare: impl Fn(&ComputedValues, &ComputedValues) -> Damage,
+        scroll_offset: impl Fn(N) -> LayoutPoint,
+    ) -> anyhow::Result<bool> {
+        let mut svg = Vec::new();
+        let projected = self.update_published_styles(
+            styles,
+            resolver,
+            Some(&mut svg),
+            compare,
+            |work, owners, same_order| {
+                if owners.is_empty() {
+                    return Ok(false);
+                }
+                if !same_order
+                    || work
+                        .try_update_placement(tree, owners, &scroll_offset)
+                        .is_none()
+                {
+                    *tree = work.rebuild_projection(tree, scroll_offset)?;
+                }
+                Ok(true)
+            },
+        )?;
+        // A successful batch keeps the measured CSS viewports. Paint, DOM
+        // geometry and hit testing must all observe the same new SVG scene.
+        let invalidated =
+            tree.invalidate_svg_layouts(svg.iter().map(|(id, _)| self.world.output_id(*id)));
+        for (id, changes) in svg {
+            self.world
+                .inline_svg_layouts
+                .get_mut()
+                .invalidate_nodes(id, changes.into());
+        }
+        Ok(projected || invalidated)
+    }
+
+    fn rebuild_projection(
+        &mut self,
+        old: &FrozenLayoutTree<N>,
+        scroll_offset: impl Fn(N) -> LayoutPoint,
+    ) -> anyhow::Result<FrozenLayoutTree<N>> {
+        let world = &self.world;
+        let viewport = self.viewport;
+        ensure!(
+            old.viewport == viewport
+                && old.boxes.len() == world.boxes.len()
+                && old.embedded_frames().next().is_none(),
+            "projection"
+        );
+        let overflow = LayoutResults::new(world, viewport);
+        let mut projection = OutputProjection::new(world, viewport);
+        projection.build_boxes(&overflow, scroll_offset);
+        let mut scroll = projection
+            .build_coordinate_spaces(false, true)
+            .context("projection")?;
+        if self.output.is_some()
+            && let Some(scroll) = &mut scroll
+        {
+            projection.index_screen_output(scroll);
+        }
+        projection.build_fragments();
+        projection.assign_clip_and_paint_order();
+        let size = projection.document_content_size();
+        let output = self.output.is_some().then(|| {
+            (
+                std::mem::take(&mut projection.paint_metadata),
+                projection.diagnostics.clone(),
+            )
+        });
+        let mut tree = projection.into_frozen_tree(old.source_root(), size, Vec::new(), scroll);
+        let mut svg = old.published_svg_layouts.clone();
+        for layout in svg.iter_mut().flat_map(|svg| &mut svg.layouts) {
+            let viewport = &mut layout.viewport;
+            viewport.geometry_projected = false;
+            viewport.clips_overflow = !world.boxes[viewport.owner.index()]
+                .style
+                .overflow_is_visible_along_both_axes();
+        }
+        tree.install_svg_layouts(svg);
+        tree.validate_retention_budget().context("projection")?;
+        if let Some(results) = &mut self.world.layout_results {
+            **results = overflow;
+        }
+        if let (Some(paint), Some((metadata, diagnostics))) = (&mut self.output, output) {
+            paint.diagnostics = diagnostics;
+            paint.paint_metadata = metadata;
+        }
+        Ok(tree)
+    }
+
+    fn update_published_styles<T>(
+        &mut self,
+        styles: impl IntoIterator<Item = ScreenStyleUpdate<N>>,
+        mut resolver: Option<&mut dyn LayoutStyleResolver<N>>,
+        mut svg: Option<&mut Vec<(LayoutBoxId, SvgStyleChanges<N>)>>,
+        compare: impl Fn(&ComputedValues, &ComputedValues) -> Damage,
+        project: impl FnOnce(&mut Self, &[LayoutBoxId], bool) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        let world = &mut self.world;
+        let mut replacements = HashMap::new();
+        let mut pseudos = HashMap::new();
+        let mut reproject = false;
+        let mut check_damage = |id: LayoutBoxId, next: &ResolvedLayoutStyle, sampled: Option<_>| {
+            let damage = match sampled {
+                Some(damage) => damage,
+                None => compare(
+                    world.boxes[id]
+                        .style
+                        .stylo_computed_values()
+                        .context("missing_previous_style")?,
+                    next.stylo_computed_values()
+                        .context("missing_current_style")?,
+                ),
+            };
+            ensure!(
+                Damage::RECALCULATE_OVERFLOW.contains(damage),
+                "layout_style"
+            );
+            reproject |= !Damage::REPAINT.contains(damage);
+            Ok(())
+        };
+        for update in styles {
+            let source = update.source;
+            let Some(&id) = world.source_mapping.get(&source) else {
+                // A hidden sibling can share a selector or an inherited
+                // animation with a visible element. It had and still has no
+                // boxes. A flattened display:contents subtree is different.
+                if update.styles.primary().display() == crate::LayoutDisplay::None
+                    && !world.display_contents_mapping.contains_key(&source)
+                {
+                    continue;
+                }
+                bail!("unmapped_source");
+            };
+            let old = &world.boxes[id];
+            let element = old
+                .element_semantics
+                .as_ref()
+                .context("missing_semantics")?;
+            if old.source != Some(source) {
+                bail!("non_principal_box");
+            }
+            if element.replaced == Some(crate::LayoutReplacedKind::Svg) {
+                ensure!(
+                    world.inline_svg_layouts.borrow().can_refresh(id, source),
+                    "svg_dependencies"
+                );
+                let mut changes = update.svg_changes;
+                if changes.is_empty() {
+                    changes.push(crate::LayoutSourceChange::ElementStyle(source));
+                }
+                svg.as_mut()
+                    .context("missing_svg_publication")?
+                    .push((id, changes));
+            } else if element.namespace != LayoutNamespace::Html {
+                bail!("non_principal_box");
+            }
+            let (mut next, before, after) = update.styles.into_parts();
+            // The same used-display and intrinsic sizing adjustments are applied
+            // when the principal box is built (including buttons and inputs).
+            next.apply_principal_box_semantics(element);
+            if matches!(element.category, LayoutElementCategory::Table(_)) {
+                next.retain_table_geometry(&old.style);
+            }
+            check_damage(id, &next, update.sampled_damage)?;
+            replacements.insert(id, next);
+            for (pseudo, style) in [(LayoutPseudo::Before, before), (LayoutPseudo::After, after)] {
+                if let Some(style) = style {
+                    let style = style.into_style();
+                    if style.display() != crate::LayoutDisplay::None
+                        && style.has_explicit_generated_content()
+                    {
+                        pseudos.insert((source, pseudo), style);
+                    }
+                }
+            }
+        }
+
+        if replacements.is_empty() {
+            return project(self, &[], true);
+        }
+
+        let dependencies = self
+            .repaint_dependencies
+            .get_or_insert_with(|| RepaintDependencies::new(world));
+        // Pair generated boxes through the same owner index used by text
+        // and anonymous boxes, even when storage order changes after edits.
+        if !pseudos.is_empty() {
+            let mut generated = Vec::with_capacity(pseudos.len());
+            for &id in replacements.keys() {
+                for child in dependencies.dependents(id) {
+                    let item = &world.boxes[child];
+                    if matches!(
+                        item.kind,
+                        LayoutBoxKind::PseudoBefore | LayoutBoxKind::PseudoAfter
+                    ) && let (Some(owner), Some(pseudo)) = (item.owner, item.pseudo)
+                        && let Some(next) = pseudos.remove(&(owner, pseudo))
+                    {
+                        check_damage(child, &next, None)?;
+                        generated.push((child, next));
+                    }
+                }
+            }
+            ensure!(pseudos.is_empty(), "new_pseudo_box");
+            replacements.extend(generated);
+        }
+
+        let mut anonymous = Vec::new();
+        for (&id, next) in &replacements {
+            let old = &world.boxes[id];
+            for &child in &old.children {
+                let item = &world.boxes[child];
+                if matches!(
+                    item.kind,
+                    LayoutBoxKind::AnonymousFlexItem | LayoutBoxKind::AnonymousGridItem
+                ) || item.anonymous_reason == Some(LayoutAnonymousReason::FormControlContent)
+                {
+                    let owner = old.source.or(old.owner).context("anonymous_owner")?;
+                    let style = resolver
+                        .as_deref_mut()
+                        .context("anonymous_resolver")?
+                        .anonymous_style(
+                            crate::LayoutAnonymousStyleContext::new(owner, next),
+                            crate::LayoutDisplay::Block,
+                        )
+                        .context("anonymous_style")?;
+                    check_damage(child, &style, None)?;
+                    anonymous.push((child, style));
+                }
+            }
+        }
+        replacements.extend(anonymous);
+        let role = |world: &LayoutWorld<N>, id: LayoutBoxId| {
+            (
+                crate::stacking::role(world, id),
+                world.boxes[id].style.order(),
+            )
+        };
+        for (&id, next) in &replacements {
+            let old = &world.boxes[id];
+            ensure!(old.style.can_repaint_with(next), "box_inputs");
+            // The winning border colors live in the collapsed table grid.
+            if old.collapsed_table_border_part
+                && (old.style.border_colors() != next.border_colors()
+                    || old.style.border_styles() != next.border_styles())
+            {
+                bail!("collapsed_border");
+            }
+            let containing_role = |style: &crate::ResolvedLayoutStyle| {
+                let root = world.is_document_element(id);
+                let css_box = old.is_css_box();
+                let eligible = old.is_eligible_for_paint_or_layout_containment();
+                (
+                    style.establishes_positioned_containing_block(root, css_box, eligible),
+                    style.establishes_fixed_containing_block(root, css_box, eligible),
+                )
+            };
+            if containing_role(&old.style) != containing_role(next) {
+                bail!("containing_block");
+            }
+        }
+        let mut brush_updates = Vec::new();
+        let mut text_styles = Vec::new();
+        for id in dependencies.affected(replacements.keys().copied()) {
+            let layout_box = &world.boxes[id];
+            if layout_box.kind == LayoutBoxKind::Text
+                && let Some(parent) = layout_box.structural_parent
+                && let Some(style) = replacements.get(&parent)
+            {
+                text_styles.push((id, ResolvedLayoutStyle::text_leaf_from(style)));
+            }
+            if layout_box.source.is_none()
+                && layout_box.kind != LayoutBoxKind::Text
+                && !replacements.contains_key(&id)
+                && layout_box
+                    .owner
+                    .and_then(|node| world.source_mapping.get(&node))
+                    .is_some_and(|owner| replacements.contains_key(owner))
+            {
+                bail!("derived_box");
+            }
+            if let Some(inline) = &layout_box.inline_layout
+                && let Some(update) = inline.prepare_repaint(&replacements, &layout_box.style)?
+            {
+                brush_updates.push((id, update));
+            }
+        }
+        // Preserve the local placement path for mixed paint and geometry
+        // updates. Check all changed owners together, including pseudos.
+        let owners: Vec<_> = if reproject {
+            replacements.keys().copied().collect()
+        } else {
+            Vec::new()
+        };
+        let before: Vec<_> = owners.iter().map(|&id| role(world, id)).collect();
+        for (&id, replacement) in &mut replacements {
+            std::mem::swap(&mut world.boxes[id].style, replacement);
+        }
+        let same_order = owners
+            .iter()
+            .zip(before)
+            .all(|(&id, old)| role(world, id) == old);
+        let result = match project(self, &owners, same_order) {
+            Ok(result) => result,
+            Err(error) => {
+                for (id, original) in replacements {
+                    self.world.boxes[id].style = original;
+                }
+                return Err(error);
+            }
+        };
+        let world = &mut self.world;
+        for (id, _previous) in replacements {
+            if reproject {
+                // Both local and full projection refreshed these overflow results.
+                world.invalidate_layout_output(id);
+            } else {
+                world.clear_layout_caches(id);
+            }
+            if let Some(numeric) = &mut world.inline_numeric_reuse {
+                numeric.discard_owner(id);
+            }
+        }
+        for (id, replacement) in text_styles {
+            world.boxes[id].style = replacement;
+        }
+        for (id, update) in brush_updates {
+            let item = &mut world.boxes[id];
+            item.inline_layout
+                .as_mut()
+                .expect("validated inline context")
+                .apply_repaint(update, &item.style);
+        }
+        Ok(result)
+    }
+}

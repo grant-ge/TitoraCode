@@ -1,0 +1,254 @@
+use super::*;
+use crate::{validate_index_options, validate_object_store_options};
+
+mod rename;
+
+pub(super) fn read_metadata(
+    connection: &Connection,
+) -> Result<Arc<DatabaseMetadata>, IndexedDbError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT name, version, state FROM database_metadata WHERE singleton=1 AND key_format=1 AND key_path_format=1 AND value_format=1",
+    )?;
+    let mut rows = statement.query([])?;
+    let row = rows
+        .next()?
+        .ok_or_else(|| corruption("missing IndexedDB database metadata"))?;
+    let version: i64 = row.get(1)?;
+    let state = text(row, 2)?;
+    if version < 0 || !matches!((state, version), ("creating", 0) | ("live", 1..)) {
+        return Err(corruption("invalid IndexedDB database metadata"));
+    }
+    let name = names::read_name(row, 0)?;
+    drop(rows);
+    drop(statement);
+    let mut stores = BTreeMap::new();
+    let mut statement = connection.prepare_cached(
+        "SELECT store_id, name, key_path, auto_increment FROM object_stores ORDER BY name",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        if id <= 0 {
+            return Err(corruption("invalid object store ID"));
+        }
+        let key_path = match row.get_ref(2)? {
+            rusqlite::types::ValueRef::Null => None,
+            rusqlite::types::ValueRef::Blob(bytes) => Some(crate::KeyPath::decode_value(bytes)?),
+            _ => return Err(corruption("invalid object store key path column")),
+        };
+        let options = ObjectStoreOptions {
+            key_path,
+            auto_increment: row.get(3)?,
+        };
+        validate_object_store_options(options.key_path.as_ref(), options.auto_increment)
+            .map_err(|_| corruption("invalid object store options"))?;
+        stores.insert(
+            names::read_name(row, 1)?,
+            StoreMetadata {
+                id: StoreId::from_raw(id),
+                options,
+                indexes: BTreeMap::new(),
+            },
+        );
+    }
+    // Join the store name instead of building a second map containing cloned
+    // names. LEFT JOIN retains corrupt dangling indexes for explicit rejection.
+    let mut statement = connection.prepare_cached(
+        "SELECT i.index_id, s.name, i.name, i.key_path, i.is_unique, i.multi_entry FROM indexes i LEFT JOIN object_stores s ON s.store_id=i.store_id ORDER BY i.store_id, i.name",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        let store = stores
+            .get_mut(&names::read_name(row, 1)?)
+            .ok_or_else(|| corruption("index refers to an unknown object store"))?;
+        if id <= 0 {
+            return Err(corruption("invalid index ID"));
+        }
+        let bytes = row
+            .get_ref(3)?
+            .as_blob()
+            .map_err(|_| corruption("invalid index key path column"))?;
+        let options = IndexOptions {
+            key_path: crate::KeyPath::decode_value(bytes)?,
+            unique: row.get(4)?,
+            multi_entry: row.get(5)?,
+        };
+        validate_index_options(&options.key_path, options.multi_entry)
+            .map_err(|_| corruption("invalid index options"))?;
+        store.indexes.insert(
+            names::read_name(row, 2)?,
+            IndexMetadata {
+                id: IndexId::from_raw(id),
+                options,
+            },
+        );
+    }
+    if version == 0 && !stores.is_empty() {
+        return Err(corruption("unpublished IndexedDB contains object stores"));
+    }
+    Ok(Arc::new(DatabaseMetadata {
+        name,
+        version: version as u64,
+        stores: Arc::new(stores),
+    }))
+}
+
+fn text<'a>(row: &'a rusqlite::Row<'_>, column: usize) -> Result<&'a str, IndexedDbError> {
+    row.get_ref(column)?
+        .as_str()
+        .map_err(|_| corruption("invalid schema text column"))
+}
+
+impl Database {
+    pub(super) fn versionchange(
+        &self,
+        transaction: TransactionHandle,
+    ) -> Result<(), IndexedDbError> {
+        if self.ready(transaction)?.mode != TransactionMode::VersionChange {
+            return Err(IndexedDbError::InvalidState(
+                "schema changes require a versionchange transaction".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn create_object_store(
+        &mut self,
+        transaction: TransactionHandle,
+        id: StoreId,
+        name: impl Into<crate::IndexedDbName>,
+        options: ObjectStoreOptions,
+    ) -> Result<(), IndexedDbError> {
+        let name = name.into();
+
+        self.versionchange(transaction)?;
+        if options
+            .key_path
+            .as_ref()
+            .is_some_and(|path| !path.is_valid())
+        {
+            return Err(IndexedDbError::Syntax("The key path is not valid.".into()));
+        }
+        let exists: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM object_stores WHERE name=?1)",
+            [names::encode(&name)?],
+            |row| row.get(0),
+        )?;
+        if exists {
+            return Err(IndexedDbError::Constraint(format!(
+                "object store `{name}` already exists"
+            )));
+        }
+        validate_object_store_options(options.key_path.as_ref(), options.auto_increment).map_err(
+            |_| {
+                IndexedDbError::InvalidAccess(
+                    "autoIncrement cannot use an empty or sequence key path".into(),
+                )
+            },
+        )?;
+        self.request(transaction, |owner| {
+            owner.persist_schema_id("next_store_id", id.into_raw())?;
+            let key_path = options
+                .key_path
+                .as_ref()
+                .map(crate::KeyPath::encode_value)
+                .transpose()?;
+            owner.connection.execute(
+                "INSERT INTO object_stores VALUES(?1, ?2, ?3, ?4, 0)",
+                rusqlite::params![id, names::encode(&name)?, key_path, options.auto_increment],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn delete_object_store(
+        &mut self,
+        transaction: TransactionHandle,
+        store: StoreId,
+    ) -> Result<(), IndexedDbError> {
+        self.versionchange(transaction)?;
+        self.validate_store(transaction, store)?;
+        self.request(transaction, |owner| {
+            owner.remove_store_records(store)?;
+            owner.connection.execute("DELETE FROM index_entries WHERE index_id IN (SELECT index_id FROM indexes WHERE store_id=?1)", [store])?;
+            owner.connection.execute("DELETE FROM indexes WHERE store_id=?1", [store])?;
+            owner.connection.execute("DELETE FROM object_stores WHERE store_id=?1", [store])?;
+            Ok(())
+        })
+    }
+
+    /// Backfill is subsequent ordered internal work in the same versionchange
+    /// transaction. No committed metadata is published until that work ends.
+    pub fn create_index(
+        &mut self,
+        transaction: TransactionHandle,
+        store: StoreId,
+        id: IndexId,
+        name: impl Into<crate::IndexedDbName>,
+        options: IndexOptions,
+    ) -> Result<IndexMetadata, IndexedDbError> {
+        let name = name.into();
+
+        self.versionchange(transaction)?;
+        self.validate_store(transaction, store)?;
+        let exists: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM indexes WHERE store_id=?1 AND name=?2)",
+            rusqlite::params![store, names::encode(&name)?],
+            |row| row.get(0),
+        )?;
+        if exists {
+            return Err(IndexedDbError::Constraint(format!(
+                "index `{name}` already exists"
+            )));
+        }
+        if !options.key_path.is_valid() {
+            return Err(IndexedDbError::Syntax("The key path is not valid.".into()));
+        }
+        validate_index_options(&options.key_path, options.multi_entry).map_err(|_| {
+            IndexedDbError::InvalidAccess(
+                "multiEntry indexes cannot use a sequence key path".into(),
+            )
+        })?;
+        self.request(transaction, |owner| {
+            owner.persist_schema_id("next_index_id", id.into_raw())?;
+            owner.connection.execute(
+                "INSERT INTO indexes VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![
+                    id,
+                    store,
+                    names::encode(&name)?,
+                    options.key_path.encode_value()?,
+                    options.unique,
+                    options.multi_entry
+                ],
+            )?;
+            Ok(IndexMetadata { id, options })
+        })
+    }
+
+    pub fn delete_index(
+        &mut self,
+        transaction: TransactionHandle,
+        store: StoreId,
+        index: IndexId,
+    ) -> Result<(), IndexedDbError> {
+        self.versionchange(transaction)?;
+        self.validate_store(transaction, store)?;
+        self.request(transaction, |owner| {
+            owner
+                .connection
+                .execute("DELETE FROM index_entries WHERE index_id=?1", [index])?;
+            if owner.connection.execute(
+                "DELETE FROM indexes WHERE store_id=?1 AND index_id=?2",
+                rusqlite::params![store, index],
+            )? == 0
+            {
+                return Err(IndexedDbError::NotFound(format!(
+                    "index {index} was not found"
+                )));
+            }
+            Ok(())
+        })
+    }
+}

@@ -6,6 +6,13 @@
 #import <stdatomic.h>
 
 extern const char *titora_browser_home(void);
+void titora_browser_preferred_language(char *out, size_t size) {
+    @autoreleasepool {
+        NSString *language = NSLocale.preferredLanguages.firstObject;
+        if (![language getCString:out maxLength:size encoding:NSUTF8StringEncoding]) out[0] = 0;
+    }
+}
+
 static const NSUInteger MaxPages = 6;
 @class TTBrowserPage;
 static NSMutableArray<TTBrowserPage *> *pages;

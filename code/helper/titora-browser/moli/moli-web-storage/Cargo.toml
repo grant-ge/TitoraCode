@@ -1,0 +1,23 @@
+[package]
+license.workspace = true
+name = "moli-web-storage"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+test-support = ["moli-sqlite/test-support"]
+
+[dependencies]
+anyhow = "1.0.100"
+moli-sqlite = { path = "../moli-sqlite" }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+moli-storage-key = { path = "../moli-storage-key" }
+parking_lot = "0.13.0"
+tracing = "0.1.41"
+
+[dev-dependencies]
+moli-sqlite = { path = "../moli-sqlite", features = ["test-support"] }
+tempfile = "3.23.0"
+
+[lints]
+workspace = true

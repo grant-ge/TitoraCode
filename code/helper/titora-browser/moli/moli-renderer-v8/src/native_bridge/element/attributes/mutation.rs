@@ -1,0 +1,252 @@
+use crate::custom_elements;
+use crate::document_runtime::DomHandle;
+use crate::webidl;
+
+use super::super::super::{
+    PageScriptHost, document, throw_dom_exception, validate_attribute_name,
+    validate_qualified_name_and_namespace,
+};
+use super::super::{
+    remove_live_element_attribute_appending_to_current_reaction_queue,
+    remove_live_element_attribute_ns_appending_to_current_reaction_queue,
+    set_live_element_attribute_appending_to_current_reaction_queue,
+    set_live_element_attribute_ns_appending_to_current_reaction_queue,
+    update_iframe_snapshot_navigation,
+};
+use super::{
+    AttributeNameArgs, AttributeNamespaceNameArgs, SetAttributeArgs, SetAttributeNsArgs,
+    ToggleAttributeArgs,
+};
+
+fn throw_invalid_attribute_name(scope: &mut v8::PinScope<'_, '_>) {
+    throw_dom_exception(
+        scope,
+        "InvalidCharacterError",
+        5,
+        "The attribute name is not valid.",
+    );
+}
+
+use super::getters::element_method_receiver;
+
+pub(super) fn attribute_target_for_remove_name(
+    runtime: &PageScriptHost,
+    handle: DomHandle,
+    name: &str,
+) -> Option<(Option<String>, String)> {
+    runtime
+        .dom_host()
+        .dom()
+        .find_attribute_by_qualified_name(handle, name)
+        .map(|attribute| {
+            (
+                (!attribute.namespace().is_empty()).then(|| attribute.namespace().to_owned()),
+                attribute.local_name().to_owned(),
+            )
+        })
+}
+
+pub(in crate::native_bridge) fn node_set_attribute_callback<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    let Some((runtime_ptr, handle)) = element_method_receiver(scope, &args, "setAttribute") else {
+        rv.set_undefined();
+        return;
+    };
+    if document::detached_native_handle_for_runtime(scope, runtime_ptr, args.this()).is_some() {
+        document::detached_set_attribute_method_callback(scope, args, rv);
+        return;
+    }
+    let Some(parsed) = webidl::parse_args::<SetAttributeArgs>(scope, &args) else {
+        rv.set_undefined();
+        return;
+    };
+    if !validate_attribute_name(&parsed.name) {
+        throw_invalid_attribute_name(scope);
+        return;
+    }
+    if parsed.name.eq_ignore_ascii_case("src")
+        && unsafe { &*runtime_ptr }
+            .dom_host()
+            .is_html_element_named(handle, "iframe")
+    {
+        update_iframe_snapshot_navigation(scope, runtime_ptr, handle, &parsed.value);
+        rv.set_undefined();
+        return;
+    }
+    custom_elements::with_custom_element_reaction_scope(scope, runtime_ptr, |scope| {
+        let _ = set_live_element_attribute_appending_to_current_reaction_queue(
+            scope,
+            runtime_ptr,
+            handle,
+            &parsed.name,
+            &parsed.value,
+        );
+    });
+    rv.set_undefined();
+}
+
+pub(in crate::native_bridge) fn node_set_attribute_ns_callback<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    let Some((runtime_ptr, handle)) = element_method_receiver(scope, &args, "setAttributeNS")
+    else {
+        rv.set_undefined();
+        return;
+    };
+    if document::detached_native_handle_for_runtime(scope, runtime_ptr, args.this()).is_some() {
+        document::detached_set_attribute_ns_method_callback(scope, args, rv);
+        return;
+    }
+    let Some(parsed) = webidl::parse_args::<SetAttributeNsArgs>(scope, &args) else {
+        rv.set_undefined();
+        return;
+    };
+    let namespace = parsed.namespace.filter(|namespace| !namespace.is_empty());
+    let (prefix, local_name) =
+        match validate_qualified_name_and_namespace(namespace.as_deref(), &parsed.qualified_name) {
+            Ok(parts) => parts,
+            Err((name, code, message)) => {
+                throw_dom_exception(scope, name, code, message);
+                return;
+            }
+        };
+    custom_elements::with_custom_element_reaction_scope(scope, runtime_ptr, |scope| {
+        let _ = set_live_element_attribute_ns_appending_to_current_reaction_queue(
+            scope,
+            runtime_ptr,
+            handle,
+            namespace.as_deref(),
+            prefix.as_deref(),
+            &local_name,
+            &parsed.qualified_name,
+            &parsed.value,
+        );
+    });
+    rv.set_undefined();
+}
+
+pub(in crate::native_bridge) fn node_remove_attribute_callback<'a>(
+    scope: &mut v8::PinScope<'a, '_>,
+    args: v8::FunctionCallbackArguments<'a>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    let Some((runtime_ptr, handle)) = element_method_receiver(scope, &args, "removeAttribute")
+    else {
+        rv.set_undefined();
+        return;
+    };
+    if document::detached_native_handle_for_runtime(scope, runtime_ptr, args.this()).is_some() {
+        document::detached_remove_attribute_method_callback(scope, args, rv);
+        return;
+    }
+    let Some(parsed) = webidl::parse_args::<AttributeNameArgs>(scope, &args) else {
+        rv.set_undefined();
+        return;
+    };
+    if let Some((namespace, local_name)) =
+        attribute_target_for_remove_name(unsafe { &*runtime_ptr }, handle, &parsed.name)
+    {
+        super::super::super::document::clear_live_attr_cache_entry_ns(
+            scope,
+            args.this(),
+            namespace.as_deref(),
+            &local_name,
+        );
+    }
+    custom_elements::with_custom_element_reaction_scope(scope, runtime_ptr, |scope| {
+        let _ = remove_live_element_attribute_appending_to_current_reaction_queue(
+            scope,
+            runtime_ptr,
+            handle,
+            &parsed.name,
+        );
+    });
+    rv.set_undefined();
+}
+
+pub(in crate::native_bridge) fn node_remove_attribute_ns_callback<'a>(
+    scope: &mut v8::PinScope<'a, '_>,
+    args: v8::FunctionCallbackArguments<'a>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    let Some((runtime_ptr, handle)) = element_method_receiver(scope, &args, "removeAttributeNS")
+    else {
+        rv.set_undefined();
+        return;
+    };
+    if document::detached_native_handle_for_runtime(scope, runtime_ptr, args.this()).is_some() {
+        document::detached_remove_attribute_ns_method_callback(scope, args, rv);
+        return;
+    }
+    let Some(parsed) = webidl::parse_args::<AttributeNamespaceNameArgs>(scope, &args) else {
+        rv.set_undefined();
+        return;
+    };
+    let namespace = parsed.namespace.filter(|namespace| !namespace.is_empty());
+    super::super::super::document::clear_live_attr_cache_entry_ns(
+        scope,
+        args.this(),
+        namespace.as_deref(),
+        &parsed.local_name,
+    );
+    custom_elements::with_custom_element_reaction_scope(scope, runtime_ptr, |scope| {
+        let _ = remove_live_element_attribute_ns_appending_to_current_reaction_queue(
+            scope,
+            runtime_ptr,
+            handle,
+            namespace.as_deref(),
+            &parsed.local_name,
+        );
+    });
+    rv.set_undefined();
+}
+
+pub(in crate::native_bridge) fn node_toggle_attribute_callback<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    mut rv: v8::ReturnValue<'_, v8::Value>,
+) {
+    let Some((runtime_ptr, handle)) = element_method_receiver(scope, &args, "toggleAttribute")
+    else {
+        rv.set_bool(false);
+        return;
+    };
+    let Some(parsed) = webidl::parse_args::<ToggleAttributeArgs>(scope, &args) else {
+        rv.set_bool(false);
+        return;
+    };
+    if !validate_attribute_name(&parsed.name) {
+        throw_invalid_attribute_name(scope);
+        return;
+    }
+    let has_attribute = unsafe { &*runtime_ptr }
+        .dom_host()
+        .has_attribute_by_qualified_name(handle, &parsed.name);
+    let next_value = parsed.force.unwrap_or(!has_attribute);
+    if has_attribute != next_value {
+        custom_elements::with_custom_element_reaction_scope(scope, runtime_ptr, |scope| {
+            if next_value {
+                let _ = set_live_element_attribute_appending_to_current_reaction_queue(
+                    scope,
+                    runtime_ptr,
+                    handle,
+                    &parsed.name,
+                    "",
+                );
+            } else {
+                let _ = remove_live_element_attribute_appending_to_current_reaction_queue(
+                    scope,
+                    runtime_ptr,
+                    handle,
+                    &parsed.name,
+                );
+            }
+        });
+    }
+    rv.set_bool(next_value);
+}

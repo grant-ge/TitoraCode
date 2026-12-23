@@ -1,0 +1,74 @@
+name: Linux ARMv7
+
+on:
+  pull_request:
+    paths: &armv7_paths
+      - .cargo/**
+      - .github/actions/setup-linux-armv7/**
+      - .github/workflows/linux-armv7.yml
+      - .github/workflows/release.yml
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain
+      - moli/Cargo.toml
+      - moli-crypto/**
+      - moli-renderer-v8/**
+      - moli-v8-*/**
+  push:
+    branches: [main]
+    paths: *armv7_paths
+  workflow_dispatch:
+
+concurrency:
+  group: linux-armv7-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  ARMV7_TARGET: armv7-unknown-linux-gnueabihf
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: safe.directory
+  GIT_CONFIG_VALUE_0: ${{ github.workspace }}
+
+jobs:
+  check:
+    name: ARMv7 build and runtime
+    runs-on: ubuntu-latest
+    container: public.ecr.aws/docker/library/rust:1.100.0-bookworm
+    timeout-minutes: 180
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Linux ARMv7
+        uses: ./.github/actions/setup-linux-armv7
+
+      # Build scripts and proc macros run on the host. Fetch both dependency
+      # sets before running the build and tests offline, without retrying either.
+      - name: Fetch locked ARMv7 dependencies
+        shell: bash
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        run: |
+          for delay in 0 5 10; do
+            if (( delay )); then
+              echo "::warning::Cargo fetch failed. Retrying in ${delay}s."
+              sleep "$delay"
+            fi
+            cargo fetch --locked --target host-tuple --target "$ARMV7_TARGET" && exit 0
+          done
+          exit 1
+
+      - name: Check the Moli ARMv7 build
+        run: cargo check --frozen --target "$ARMV7_TARGET" --package moli
+
+      - name: Run V8 and certificate tests on Cortex-A7
+        run: >-
+          cargo test --frozen --release --target "$ARMV7_TARGET"
+          --package moli-v8-test-util --package moli-crypto
