@@ -13,6 +13,9 @@ use url::Url;
 
 use crate::cli::Cli;
 
+#[cfg(target_os = "macos")]
+mod system_proxy;
+
 pub const NAME: &str = "Titora Browser";
 const TEMPLATE: &str = include_str!("../../../../../../src-tauri/src/browser/home.html");
 static HOME: OnceLock<Url> = OnceLock::new();
@@ -73,11 +76,11 @@ fn destination(value: &str) -> Result<Option<Url>> {
     Ok(Some(url))
 }
 
-fn home(chinese: bool, proxy: bool, persistent: bool, fixture: bool) -> Result<Url> {
+fn home(chinese: bool, route: &str, persistent: bool, fixture: bool) -> Result<Url> {
     let mut html = TEMPLATE
         .replace("TitoraCode", NAME)
         .replace("__LANG__", if chinese { "zh-CN" } else { "en" })
-        .replace("__ROUTE__", if proxy { "proxy" } else { "system" })
+        .replace("__ROUTE__", route)
         .replace(
             "__STORAGE__",
             if persistent { "profile" } else { "ephemeral" },
@@ -140,7 +143,21 @@ pub fn initialize(cli: &mut Cli) -> Result<()> {
     } else {
         (true, false, false)
     };
-    HOME.set(home(chinese, proxy, cli.profile_dir.is_some(), fixture)?)
+    let route = if proxy { "proxy" } else { "system" };
+    #[cfg(target_os = "macos")]
+    let route = if cli.titora_stdio && !proxy {
+        moli_curl::install_system_proxy_resolver(system_proxy::resolve)?;
+        // This is only a startup hint for the diagnostic endpoint. Each
+        // subsequent request makes a fresh decision, including after a change.
+        match system_proxy::resolve(&Url::parse("https://get.geojs.io/")?) {
+            Ok(moli_curl::ProxyRoute::Direct) => "mac-default",
+            Ok(_) => "mac-proxy",
+            Err(_) => "mac-unavailable",
+        }
+    } else {
+        route
+    };
+    HOME.set(home(chinese, route, cli.profile_dir.is_some(), fixture)?)
         .map_err(|_| anyhow::anyhow!("home already configured"))
 }
 

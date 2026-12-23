@@ -17,7 +17,8 @@ pub use http::{CurlHttpSender, CurlMultiCompletion, CurlMultiJob, CurlOriginKey,
 pub use network_policy::NetworkAddressPolicy;
 pub use proxy::{
     ConnectionDnsEndpoint, ConnectionEndpointRole, ConnectionResolution, ProxyRoute, ProxyScheme,
-    ProxyTargetResolution, SelectedProxy, select_proxy_route, select_proxy_route_with_env,
+    ProxyTargetResolution, SelectedProxy, install_system_proxy_resolver, select_proxy_route,
+    select_proxy_route_with_env,
 };
 pub use runtime::{CurlMultiRuntime, CurlMultiRuntimeConfig, CurlTransferId};
 #[cfg(feature = "tls-certificate-exceptions")]

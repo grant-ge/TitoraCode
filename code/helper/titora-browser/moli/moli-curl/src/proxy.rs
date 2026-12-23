@@ -350,11 +350,28 @@ impl ProxyRoute {
     }
 }
 
+// An embedding desktop browser may opt in before starting network workers.
+// Both fetch and WebSocket use this entry point. A resolver failure must never
+// fall through to the environment or a direct connection.
+type SystemResolver = fn(&Url) -> Result<ProxyRoute>;
+static SYSTEM_RESOLVER: std::sync::OnceLock<SystemResolver> = std::sync::OnceLock::new();
+
+pub fn install_system_proxy_resolver(resolve: SystemResolver) -> Result<()> {
+    SYSTEM_RESOLVER
+        .set(resolve)
+        .map_err(|_| anyhow::anyhow!("system proxy resolver already installed"))
+}
+
 pub fn select_proxy_route(
     target: &Url,
     configured_proxy: Option<&str>,
     configured_no_proxy: Option<&str>,
 ) -> Result<ProxyRoute> {
+    if configured_proxy.is_none()
+        && let Some(resolve) = SYSTEM_RESOLVER.get()
+    {
+        return resolve(target);
+    }
     select_proxy_route_with_env(target, configured_proxy, configured_no_proxy, |name| {
         std::env::var(name).ok()
     })

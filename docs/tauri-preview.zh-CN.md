@@ -1,10 +1,10 @@
 # TitoraCode 桌面版
 
-## macOS 正式版 1.4.22
+## macOS 正式版 1.4.23
 
-[下载 Apple Silicon 安装包](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.22/TitoraCode-stable-1.4.22-arm64.dmg) · [发布说明和校验文件](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.22) · [发布源码](https://github.com/grant-ge/TitoraCode/tree/macos-v1.4.22)
+[下载 Apple Silicon 安装包](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.23/TitoraCode-stable-1.4.23-arm64.dmg) · [发布说明和校验文件](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.23) · [发布源码](https://github.com/grant-ge/TitoraCode/tree/macos-v1.4.23)
 
-支持 macOS 13 及以上的 Apple Silicon Mac。正式版使用 `com.titora.code`，拖入「应用程序」即可安装。1.4.22 内置 Titora Browser、Mihomo 和按需启动的[网络服务](reviews/smappservice.zh-CN.md)。安装不会注册服务或修改系统网络。Electron 版和 Tauri 预览版的工作区和订阅不自动迁移。
+支持 macOS 13 及以上的 Apple Silicon Mac。正式版使用 `com.titora.code`，拖入「应用程序」即可安装。1.4.23 内置 Titora Browser、Mihomo 和按需启动的[网络服务](reviews/smappservice.zh-CN.md)。安装不会注册服务或修改系统网络。Electron 版和 Tauri 预览版的工作区和订阅不自动迁移。
 
 | 使用场景 | 内核和数据 | 代理要求 |
 | --- | --- | --- |
@@ -28,11 +28,21 @@
 
 Titora Browser 和新 Shell 启动时读取已验证线路的地区设置。已运行的进程保留启动时的环境。复测后地区有变化时，请关闭全部浏览窗口再打开，并按需新建终端。Shell 通过 `TZ`、`LANG`、`LC_ALL` 和 `LC_CTYPE` 传递环境，程序可能自行指定语言和时区。设置不改变系统时钟。
 
+### 和 Clash Verge 或 VPN 一起使用
+
+1. 想让浏览器跟随 Clash Verge 时，保持 Clash 系统代理开启，在 TitoraCode 网络菜单断开应用代理。无需手填 Clash 的端口，也无需开启「整台 Mac」。
+2. 想单独选节点时，在 TitoraCode 连接应用代理。普通浏览器请求交给内置 Mihomo 按策略分流，电脑的系统代理仍留给其他应用。VPN 的 TUN 仍可能路由节点连接。
+3. 在首页点「重新检测」。标题标注浏览器启动时访问 GeoJS 的选路，IP 来自本次请求。若要核对 Clash 出口，请在另一浏览器打开[同一检测地址](https://get.geojs.io/v1/ip/geo.json)并比较 `ip`。不同网站可能命中不同分流规则。
+
+未连接应用代理时，HTTP、HTTPS 和 WebSocket 新请求跟随 macOS 的手动代理与例外规则。无适用代理时走系统默认路由，包括系统 VPN。切换系统代理不会断开已有的长连接，切换后需要立即统一出口时，请保存网页内容，关闭所有浏览器窗口后再打开。
+
+代理已选中但无法连接时，请求失败，不自动尝试直连。系统代理配置损坏、查询失败、使用自动代理脚本（PAC）或自动发现（WPAD）时，请检查系统设置或使用 TitoraCode 固定代理。此修复只涉及正式版普通浏览，不修改系统设置、终端代理变量、CLI 登录方式或时区策略。
+
 ### 核对首页结果
 
 首页读取网页实际可见的语言和时区。打开首页或点「重新检测」时，浏览器请求 [GeoJS](https://www.geojs.io/docs/v1/endpoints/geo/)，对方会看到这次请求的出口 IP。两个时钟按同一时刻分别显示当地日期和时间。出口时区是估算值。规则分流时，其他网站可能使用不同出口。
 
-![Titora Browser 首页，已隐藏出口 IP](reviews/titora-browser-1.4.22.png)
+![1.4.22 浏览器首页示例，已隐藏出口 IP，1.4.23 更新了网络标题](reviews/titora-browser-1.4.22.png)
 
 首页查询失败时清除上次的出口结果。仅时区无效时仍保留有效 IP。首页「重新检测」只更新页面，网络菜单「立即测试」才会复测当前线路。
 
@@ -71,6 +81,7 @@ Titora Browser 和新 Shell 启动时读取已验证线路的地区设置。已�
 | `npm run browser:build` | 从仓库内的 Molio 源码构建 `release/titora-browser/Titora Browser.app` |
 | `npm run browser:preview` | 在开发工作台启用已构建的浏览器 |
 | `npm run browser:test` | 用本地代理和全新资料检查首页、语言、时区与标签页首个请求 |
+| `npm run browser:test -- --system-check` | 本机 HTTPS 系统代理为 127.0.0.1 时，用浏览器与指定该代理的 curl 分别访问 GeoJS，只比较 IP 是否相同 |
 | `npm run browser:test -- --measure` | 额外采集首页、双标签下浏览器进程组的内存和 CPU。可在末尾追加带引号的浏览器可执行文件路径，复测签名版本 |
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml titora_browser_window_lifecycle -- --ignored` | 在可见桌面验证宿主打开、聚焦、关闭和重启 |
 | `npm run tauri:test:browser` | 检查 WebKit 窗口、首页和授权隔离 |
@@ -82,6 +93,17 @@ Titora Browser 和新 Shell 启动时读取已验证线路的地区设置。已�
 在 `code/` 配置 `APPLE_SIGNING_IDENTITY`，执行 `npm run tauri:release -- --prepare-stable`。脚本检查版本、测试和资源，以 Developer ID Application 签署 Mihomo、浏览器组件、网络服务、应用和 DMG。仅浏览器子应用申请 JIT 权限。脚本会复测包内签名组件，不自动提交公证或上传 GitHub。
 
 向 Apple 提交 DMG，获批后装订票据，执行 `npm run tauri:release -- --verify-stable "$image"`。发布以装订后的摘要为准。应用内更新从最近 20 条 GitHub Release 中筛选正式标签 `macos-v<版本号>`，校验文件名、大小、摘要、签名和系统策略。预览版使用独立的 `tauri-preview` 通道。
+
+### 1.4.23 代码审查与本机验证
+
+- **问题定位**　1.4.22 启动浏览器时清空继承的环境变量。没有应用代理时，Molio 只查代理环境变量，可能绕过 Clash Verge 设置的 macOS 系统代理。此次保留进程环境隔离，在浏览器内调用 CFNetwork。
+- **优先级与异常处理**　显式应用代理优先。未连接应用代理时，仅托管的 Titora Browser 注册系统选路函数。HTTP、HTTPS、WS 和 WSS 共用该入口，在 DNS 解析前按目标选择代理。测试发现 macOS 在启用代理却缺少主机地址时可能给出直连结果，已增加校验。无法读取设置、代理参数无效或自动代理不受支持时阻止请求。
+- **资源与稳定性**　每次选路读取系统配置，会增加一次本地查询。使用系统 API 处理例外规则，按所有权释放查询结果，不增加常驻服务、监听端口或轮询任务。已建立的连接不强制迁移。未做长时间能耗测试、真实 TUN 切换或所有企业网络配置验证。
+- **回归范围**　格式和全工作区 Clippy 检查通过。Nextest 的 148 项桌面、视口和代理测试全部通过，覆盖显式代理优先、系统配置变更、禁用、例外、IPv6 SOCKS 地址和失效处理。通过 142 项前端测试、93 项默认宿主测试、服务探测和 13 项网络服务测试。工作区 UI、网络模拟、窗口生命周期、两次 WebContent 退出后的终端恢复、更新通道与 CLI 回滚均通过。
+- **实际出口**　在本机 Clash Verge 系统代理开启的条件下，未配置应用代理的浏览器与显式指定该代理的 curl 访问同一 GeoJS 地址，返回的 IP 一致。应用代理测试使用本地认证代理，验证东京和洛杉矶两个地区的语言、时区及新标签首个请求。未改动电脑网络设置。
+
+- **发布包**　Developer ID 签名、Apple 公证、票据装订、镜像完整性和挂载后 Gatekeeper 检查通过。直接从镜像运行浏览器，两组应用代理和真实系统出口对照均通过。DMG 为 102,269,916 字节，SHA-256 为 `1d5a0b26a464c4d4bc620b32f73f96f51502185d685e29a4a8faccbc5c93fb86`。
+- **独立联网测试的限制**　默认连接下 CLI 安装测试多次遇到 npm 下载失败，最后一次完成 Claude 安装后获取 Codex 元数据失败。临时用例显式指定本机 Clash 后，两套 CLI 的下载、校验、安装和切换均通过。此版本没有调整 CLI 下载策略。构建依赖 `block 0.1.6` 仍有未来 Rust 版本兼容性警告。
 
 ### 1.4.22 本机验证
 

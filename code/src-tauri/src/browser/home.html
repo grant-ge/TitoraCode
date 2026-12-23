@@ -100,7 +100,12 @@
   const el = id => document.getElementById(id)
   const zh = document.documentElement.lang === 'zh-CN'
   const text = (cn, en) => zh ? cn : en
-  const route = document.documentElement.dataset.route === 'proxy' ? 'Mihomo' : text('系统网络', 'System')
+  const route = ({
+    proxy: text('应用代理 Mihomo', 'App proxy · Mihomo'),
+    'mac-proxy': text('启动时使用 macOS 系统代理', 'macOS proxy at startup'),
+    'mac-default': text('启动时使用系统默认路由', 'Default route at startup'),
+    'mac-unavailable': text('启动时无法解析系统代理', 'Proxy unavailable at startup')
+  })[document.documentElement.dataset.route] || text('系统网络', 'System')
   const labels = {
     heading: text('浏览器环境', 'Browser environment'), refreshLabel: text('重新检测', 'Refresh'),
     browser: text('当前浏览器', 'This browser'), network: text('网络出口', 'Network exit') + ' · ' + route,

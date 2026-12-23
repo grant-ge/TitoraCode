@@ -1,18 +1,34 @@
-// Offline macOS preview. The proxy only serves the reserved .test origin.
+// Offline by default. Only --system-check contacts the home page's GeoJS service.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const output = resolve('release/titora-browser')
 const args = process.argv.slice(2)
-const binary = args.find(arg => arg !== '--measure') || join(output, 'Titora Browser.app/Contents/MacOS/Titora Browser')
+const binary = args.find(arg => !arg.startsWith('--')) || join(output, 'Titora Browser.app/Contents/MacOS/Titora Browser')
 const measure = args.includes('--measure')
+const live = args.includes('--system-check')
+const geo = 'https://get.geojs.io/v1/ip/geo.json'
+
+function referenceExit() {
+  const settings = execFileSync('/usr/sbin/scutil', ['--proxy'], { encoding: 'utf8' })
+  assert.match(settings, /\bHTTPSEnable : 1\s/)
+  assert.match(settings, /\bHTTPSProxy : 127\.0\.0\.1\s/)
+  const port = Number(settings.match(/\bHTTPSPort : (\d+)\s/)?.[1])
+  assert.ok(port > 0 && port <= 65535)
+  const response = execFileSync('/usr/bin/curl', ['-q', '-fsS', '--max-time', '12', '--noproxy', '',
+    '--proxy', 'http://127.0.0.1:' + port, geo], { encoding: 'utf8', maxBuffer: 65536 })
+  const ip = JSON.parse(response).ip
+  assert.ok(isIP(ip))
+  return ip
+}
 const meter = join(output, 'browser-meter')
 if (measure) execFileSync('clang', ['-O2', 'tests/bench/processes.c', '-o', meter])
 
@@ -64,7 +80,7 @@ async function waitFor(fn, description) {
   throw Error('Timed out waiting for ' + description)
 }
 
-async function inspect(socket, chinese, zone, locale) {
+async function inspect(socket, chinese, zone, locale, system) {
   let seq = 0
   const call = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     const id = ++seq
@@ -81,7 +97,7 @@ async function inspect(socket, chinese, zone, locale) {
   const page = async title => {
     const target = await waitFor(async () => {
       const { targetInfos } = await call('Target.getTargets')
-      return targetInfos.find(t => t.type === 'page' && t.title === title)
+      return targetInfos.find(t => t.type === 'page' && (title === geo ? t.url === geo : t.title === title))
     }, title)
     const { sessionId } = await call('Target.attachToTarget', { targetId: target.targetId, flatten: true })
     const send = (method, args) => call(method, args, sessionId)
@@ -96,6 +112,21 @@ async function inspect(socket, chinese, zone, locale) {
   assert.equal(fields[0], chinese ? '浏览器环境' : 'Browser environment')
   assert.ok(fields[1].includes(locale))
   assert.equal(fields[2], zone)
+  if (system) {
+    assert.match(fields[3], /macOS proxy at startup|Default route at startup|Proxy unavailable at startup/)
+    if (!live) return
+    assert.match(fields[3], /macOS proxy at startup/)
+    return async () => {
+      const tab = await page(geo)
+      const ip = await waitFor(async () => {
+        const body = await tab.evaluate('document.body?.innerText')
+        if (!body) return
+        try { return JSON.parse(body).ip } catch { return undefined }
+      }, 'GeoJS response')
+      assert.ok(isIP(ip) && ip === referenceExit(), 'Browser and explicit system proxy exits differ')
+      console.log('Passed GeoJS exit comparison (addresses omitted)')
+    }
+  }
   assert.match(fields[3], /Mihomo/)
   await home.evaluate('document.getElementById("refresh").click()')
   await waitFor(() => home.evaluate('!document.getElementById("refresh").disabled'), 'refresh')
@@ -110,7 +141,7 @@ async function inspect(socket, chinese, zone, locale) {
   }
 }
 
-async function run(chinese, zone, locale) {
+async function run(chinese, zone, locale, system = false) {
   const root = await mkdtemp(join(tmpdir(), 'titora-browser-'))
   const profile = join(root, 'profile')
   const flags = ['--titora-stdio', '--remote-debugging-port', '0']
@@ -132,21 +163,24 @@ async function run(chinese, zone, locale) {
   }
   let socket
   try {
-    await open({ profile, chinese, locale, url: '', fixture: true, port: proxy.address().port, password })
+    const route = system ? { port: 0, password: '' } : { port: proxy.address().port, password }
+    await open({ profile, chinese, locale, url: '', fixture: true, ...route })
     const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')
     socket = new WebSocket('ws://127.0.0.1:' + port + path)
     await once(socket, 'open', { signal: AbortSignal.timeout(5000) })
-    const checkTab = await inspect(socket, chinese, zone, locale)
-    if (measure) await sample(browser.pid, locale, 1)
-    await open({ url: 'http://browser.test/' })
-    await checkTab()
-    if (measure) await sample(browser.pid, locale, 2)
-    assert.deepEqual(visits.splice(0), [locale])
+    const checkTab = await inspect(socket, chinese, zone, locale, system)
+    if (measure && !system) await sample(browser.pid, locale, 1)
+    if (checkTab) {
+      await open({ url: system ? geo : 'http://browser.test/' })
+      await checkTab()
+    }
+    if (measure && !system) await sample(browser.pid, locale, 2)
+    assert.deepEqual(visits.splice(0), system ? [] : [locale])
     socket.close()
     browser.stdin.end()
     await waitFor(() => browser.exitCode !== null || browser.signalCode, 'EOF shutdown')
     assert.deepEqual(await exited, [0, null])
-    console.log('Passed', zone, locale)
+    console.log('Passed', zone, locale, system ? 'system' : 'app proxy')
   } finally {
     socket?.close()
     if (browser.exitCode === null && !browser.signalCode) browser.kill('SIGKILL')
@@ -160,6 +194,7 @@ await once(proxy, 'listening')
 try {
   await run(true, 'Asia/Tokyo', 'ja-JP')
   await run(false, 'America/Los_Angeles', 'en-US')
+  await run(false, 'America/Los_Angeles', 'en-US', true)
 } finally {
   proxy.closeAllConnections()
   proxy.close()
