@@ -2,6 +2,23 @@
 //! isolated browsers without workspace protocols or native workspace bindings.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod companion;
+#[cfg(target_os = "linux")]
+fn click_activation() -> Option<String> {
+    use gtk::gio::{prelude::AppLaunchContextExt, AppInfo, AppInfoCreateFlags};
+    // Request on the GTK thread of the focused application. On Wayland GDK
+    // uses this connection's seat serial and focused surface for the token.
+    let context = gtk::gdk::Display::default()?.app_launch_context()?;
+    context.set_timestamp(gtk::current_event_time());
+    let target = AppInfo::create_from_commandline(
+        "titora-desktop --browser",
+        Some("Titora Browser"),
+        AppInfoCreateFlags::SUPPORTS_URIS,
+    )
+    .ok()?;
+    context
+        .startup_notify_id(Some(&target), &[])
+        .map(String::from)
+}
 use crate::Network;
 use std::{ffi::CString, sync::Arc, time::Duration};
 use tauri::{AppHandle, Manager};
@@ -79,7 +96,11 @@ pub async fn browser_open(
             .path()
             .app_local_data_dir()
             .map_err(|_| "browser_unavailable")?;
-        return companion::open(&net, &root, url, chinese).await;
+        #[cfg(target_os = "linux")]
+        let activation = on_main(&app, click_activation).await?;
+        #[cfg(target_os = "macos")]
+        let activation = None;
+        return companion::open(&net, &root, url, chinese, activation).await;
     }
     on_main(&app, move || {
         net.with_browser_route(|route| platform::open(url, chinese, route.proxy))

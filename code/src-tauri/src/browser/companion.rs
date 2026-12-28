@@ -115,6 +115,7 @@ pub async fn open(
     root: &Path,
     url: Option<CString>,
     chinese: bool,
+    activation: Option<String>,
 ) -> Result<(), String> {
     let url = url.as_ref().map_or("", |s| s.to_str().unwrap());
     #[cfg(target_os = "macos")]
@@ -126,6 +127,12 @@ pub async fn open(
     #[cfg(target_os = "linux")]
     let preferred = String::new();
     let (reply, ack) = oneshot::channel();
+    let request = |mut msg: serde_json::Value| {
+        if let Some(id) = activation.filter(|s| !s.is_empty() && s.len() <= 2048) {
+            msg["activation"] = id.into();
+        }
+        Message::new(msg, reply)
+    };
     net.with_browser_route(|route| {
         let mut guard = SESSION.lock().unwrap();
         if let Some(s) = guard.as_ref().filter(|s| !s.tx.is_closed()) {
@@ -134,7 +141,7 @@ pub async fn open(
             }
             return s
                 .tx
-                .try_send(Message::new(json!({"url":url}), reply)?)
+                .try_send(request(json!({"url":url}))?)
                 .map_err(|_| "network_busy".into());
         }
         let (port, password) = route.proxy.unwrap_or_default();
@@ -142,12 +149,11 @@ pub async fn open(
             "" => preferred.as_str(),
             region => region,
         };
-        let msg = Message::new(
+        let msg = request(
             json!({
                 "profile": profile.to_str().ok_or(ERROR)?, "url": url, "chinese": chinese, "fixture": cfg!(test),
                 "port":port, "password":password, "locale":locale
             }),
-            reply,
         )?;
         let (tx, rx) = mpsc::channel(1);
         let stop = CancellationToken::new();
@@ -408,9 +414,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let net = Network::new(Default::default(), root.path().to_owned());
         for _ in 0..2 {
-            open(&net, root.path(), None, true).await.unwrap();
+            open(&net, root.path(), None, true, None).await.unwrap();
             assert!(active());
-            open(&net, root.path(), None, true).await.unwrap();
+            open(&net, root.path(), None, true, None).await.unwrap();
             close().await.unwrap();
             assert!(!active());
         }

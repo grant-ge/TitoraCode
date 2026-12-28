@@ -63,9 +63,12 @@ def browser():
         assert bad.returncode != 0 and bad.stdout == b"store\n", bad.stdout
         exchange(proc, json.dumps(request).encode() + b"\n", b"ready\n")
         assert passed.wait(12), "Check isolated WebKit page, authenticated proxy and JS time zone"
+        for _ in range(8):
+            exchange(proc, b'{"url":"","activation":"_TIME0"}\n', b"ready\n")
         for _ in range(5):
             exchange(proc, b'{"url":"http://browser.test/"}\n', b"ready\n")
         exchange(proc, b'{"url":"http://browser.test/"}\n', b"limit\n")
+        exchange(proc, b'{"url":""}\n', b"ready\n")
         close(proc)
         # The status bar sends no URL. Test that path without any proxy or
         # public network request, including the second tab and shutdown.

@@ -104,9 +104,22 @@ def home(view):
     view.load_html(template, "about:blank")
 
 
-def add_tab(url=""):
+def present(activation=None):
+    window.deiconify()
+    if activation:
+        # GTK passes the launcher's token to the already mapped Wayland surface.
+        window.set_startup_id(activation)
+    if activation and "_TIME" in activation:
+        stamp = activation.rsplit("_TIME", 1)[-1]
+        if stamp.isascii() and stamp.isdigit() and len(stamp) <= 10 and int(stamp) <= 0xffffffff:
+            window.present_with_time(int(stamp))
+            return
+    window.present()
+
+
+def add_tab(url="", activation=None):
     if tabs.get_n_pages() >= 6:
-        window.present()
+        present(activation)
         return False
     view = WebKit.WebView.new_with_context(context)
     view.connect("authenticate", authenticate)
@@ -130,7 +143,7 @@ def add_tab(url=""):
         view.load_uri(url)
     else:
         home(view)
-    window.present()
+    present(activation)
     view.grab_focus()
     refresh(view)
     return True
@@ -178,7 +191,14 @@ def incoming(fd, condition):
         if pending.endswith(b"\n"):
             request = json.loads(pending)
             pending.clear()
-            print("ready" if add_tab(request["url"]) else "limit", flush=True)
+            # An empty launch is a request to show this window. Only Ctrl+T
+            # and the plus button should create another home page.
+            if request["url"]:
+                ok = add_tab(request["url"], request.get("activation"))
+            else:
+                present(request.get("activation"))
+                ok = True
+            print("ready" if ok else "limit", flush=True)
         return True
     except Exception:
         window.destroy()
@@ -230,7 +250,7 @@ tabs = Gtk.Notebook(scrollable=True)
 tabs.connect_after("switch-page", lambda _, view, index: refresh(view))
 box.pack_start(tabs, True, True, 0)
 window.show_all()
-add_tab(first["url"])
+add_tab(first["url"], first.get("activation"))
 pending = bytearray()
 GLib.io_add_watch(0, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, incoming)
 sys.excepthook = sys.__excepthook__
