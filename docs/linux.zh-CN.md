@@ -2,57 +2,53 @@
 
 适用于 Ubuntu 和 Debian 的 Intel、AMD 64 位电脑。运行 `dpkg --print-architecture`，输出应为 `amd64`。启动菜单中的名称是 **TitoraCode**。
 
-## 版本变化
-
-| 版本 | Linux 版变化 |
-| --- | --- |
-| 1.4.32 | 「AI 工具」可查找或手动选择本机 CLI，检查登录状态和会话环境。独立 Chat 跟随应用代理。切换地区后可在新标签中选择历史会话。 |
-| [1.4.31 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.31) | 右上角常显出口延时，旁边可一键打开浏览器。网络面板可同时选择节点、范围和分流模式。「代理策略」并入「网络」。 |
-| 1.4.30 | 取消 Linux 浏览器的六标签页上限。新建标签和外部链接都可继续打开。 |
-| 1.4.29 | 新增 Titora Browser 启动入口、默认网页浏览器设置和外部网址接收。工作台和浏览器共用一个网络服务。 |
-| 1.4.28 | 恢复已最小化的浏览器，传递桌面激活凭证。重复点击工作台浏览器图标保留当前标签。 |
-| 1.4.27 | Ubuntu 应用名改为 TitoraCode。新增重启后的 GNOME 代理恢复，出口时区识别支持 Linux 时区库。 |
-| 1.4.26 预览版 | 修复 Ubuntu 26.04 同时安装 GTK 3 和 GTK 4 时浏览器无法启动的问题。网络菜单显示当前分流策略，浏览器启动失败时区分组件、显示会话和目录权限问题。 |
-| 1.4.25 预览版 | 增加独立 WebKitGTK 浏览器、GNOME 系统代理、全机 TUN 和打包前的跨平台功能检查。 |
-| 1.4.24 预览版 | 随包提供 Mihomo 和分流规则，支持固定代理、订阅、节点切换和加密保存配置。 |
-| [1.4.23 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.23) | 首个 Linux amd64 DEB。需要上述网络和浏览器功能时请使用较新的预览包。 |
-
 ## 安装或升级
 
-先保存任务并退出旧版。升级不必先卸载。如果 Ubuntu App Center 打开本地 DEB 时报错，可直接使用终端安装。
+**1.4.32 正式版**　[下载 DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.32/TitoraCode-1.4.32-linux-amd64.deb) · [下载 SHA256SUMS.txt](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.32/SHA256SUMS.txt) · [发布说明](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.32)
 
-**从 GitHub Actions 下载**　打开 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64)，从成功的构建中下载 `TitoraCode-Linux-amd64`，解压到空目录并进入该目录。保留原始文件名，校验成功后安装。以 1.4.32 为例，其他版本请替换文件名中的版本号。
-
-```sh
-sha256sum -c SHA256SUMS.txt && sudo apt install "./TitoraCode_1.4.32_amd64.deb"
-```
-
-**从共享目录安装**　如果收到的是已改名的单个 DEB，请按实际路径安装。例如文件放在 `~/MacShare` 时可执行以下命令。
+保存任务，退出工作台和浏览器。无需先卸载旧版。将这两个文件放在同一个空目录，在该目录打开终端执行以下命令。Ubuntu App Center 无法打开本地安装包时，也可以使用此方法。
 
 ```sh
-sudo apt install ~/MacShare/TitoraCode-1.4.32-linux-amd64.deb
+sha256sum -c SHA256SUMS.txt &&
+  sudo apt update &&
+  sudo apt install ./TitoraCode-1.4.32-linux-amd64.deb
 ```
 
-从 1.4.26 或更早版本升级时，APT 会提示用 `titora-code` 替换 `titora-code-preview`。应用沿用原来的用户数据目录和密钥环条目。安装后运行 `dpkg-query -W titora-code` 核对版本，再以普通用户运行 `titora-desktop`。如需从源码构建，请参照 [Linux 工作流](../.github/workflows/linux.yml) 的构建依赖，在 `code/` 目录运行 `npm ci` 和 `npm run pack`。
+如果校验失败，检查是否下载了同一版本的 Linux 校验文件，文件名是否被浏览器自动改动。macOS 版的校验文件也叫 `SHA256SUMS.txt`，请分开存放。
+
+从 1.4.26 或更早版本升级时，APT 会提示用 `titora-code` 替换 `titora-code-preview`。请核对移除清单。安装后运行 `dpkg-query -W titora-code` 核对版本，再以普通用户从应用菜单启动 **TitoraCode** 或 **Titora Browser**。原来的用户数据目录和密钥环条目会保留。
+
+<details>
+<summary>从共享目录或 GitHub Actions 安装</summary>
+
+- 在共享目录中收到正式版的两个文件后，先进入该目录，再执行上方命令。
+- 测试包来自 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64) 中的 `TitoraCode-Linux-amd64`。解压到空目录，使用压缩包内的校验文件和原始文件名。以 1.4.32 为例，执行 `sha256sum -c SHA256SUMS.txt && sudo apt install ./TitoraCode_1.4.32_amd64.deb`。
+- 如需从源码构建，请参照 [Linux 工作流](../.github/workflows/linux.yml) 的构建依赖，在 `code/` 目录运行 `npm ci` 和 `npm run pack`。
+
+</details>
 
 ## 使用本机的 Codex 和 Claude Code
 
-下列「AI 工具」界面从 1.4.32 起提供。1.4.31 正式包仍可从状态栏启动已在 PATH 上的工具，独立 Chat 的代理需在「网络 → 分流规则」单独开启。
+DEB 不含 Codex 或 Claude Code。已有安装可直接使用，首次使用请先安装所需的 CLI。1.4.32 起，独立 Chat 的新请求自动跟随应用代理，原来的单独开关已移除。
 
 1. 以安装 CLI 的同一桌面用户启动 TitoraCode，打开「设置 → AI 工具」。工作台从系统 PATH、常用用户目录和 nvm、fnm 等 Node.js 安装位置查找工具。不会执行 shell 启动脚本来查找命令。
 2. 找不到程序时，在平时使用的终端运行 `command -v codex` 或 `command -v claude`。点「选择本机程序」选择对应的可执行文件。在 GNOME 文件选择器可按 Ctrl+L 输入绝对路径。选择时会执行 `--version`，请只选可信的安装。保存后如果该文件被删除，重新选择或点击「恢复自动查找」。
 3. 点击「检测登录与环境」。工作台调用 `codex login status` 或 `claude auth status --json`，显示 CLI 报告的登录状态和当前配置的代理、时区。检测不会发送模型请求，也不验证账号额度或网络可用性。旧版本不支持状态命令时，可能显示「无法确认登录状态」。
 4. 在项目中点击底部的 Codex 或 Claude Code 启动新会话。工作台沿用当前用户配置，包括启动工作台时可见的 `CODEX_HOME` 和 `CLAUDE_CONFIG_DIR`。只在某个 shell 中导出的变量可能无法从桌面菜单继承。手动指定的程序用于工作台启动的 CLI 和独立 Chat，普通 shell 中手动输入的命令仍由 shell 解析。
 
+![AI 工具中的本机路径、登录状态和出口时区示例，数据来自本地测试](reviews/ai-tools-1.4.32.zh-CN.png)
+
 新 CLI 会话和独立 Chat 的每次新请求都跟随应用网络。若需跟随出口时区，先在「AI 工具 → 语言与时区」选择「根据出口识别」并应用。工作台通过子进程的 `TZ` 传递时区，系统时钟不变。出口时区无法验证时沿用系统设置。
 
-切换网络范围或地区后，运行中的进程可能仍保留旧的环境变量。出现提示时，可以保留原任务、新建会话，或在新标签中打开 CLI 自带的历史选择器（`codex resume` 或 `claude --resume`）。请核对历史记录后选择要继续的会话。记录是否可用取决于 CLI 版本、项目和账号。避免在两个标签同时编辑同一项目。
+连接或断开应用代理、切换地区后，运行中的进程可能仍保留旧的环境变量。出现提示时，可以保留原任务、新建会话，或在新标签中打开 CLI 自带的历史选择器（`codex resume` 或 `claude --resume`）。请核对历史记录后选择要继续的会话。记录是否可用取决于 CLI 版本、项目和账号。避免在两个标签同时编辑同一项目。
 
 ## 连接与切换
 
 在「设置 → 网络 → 订阅与节点」填写固定代理地址，或导入 Clash 订阅。选择节点，点「保存并连接」，等右上角显示出口延时。保存配置需要可用的桌面密钥环。Claude Code 和 Codex 需单独安装和登录。
 
 右上角的毫秒数来自最近一次成功的出口检测。点击网络状态后可查看出口 IP、时区和节点，点击「检测连接」更新延时。未验证出口时不显示旧数值。窗口变窄会先收起浏览器文字和分流标签，保留延时与浏览器图标。
+
+![右上角的出口延时、浏览器入口及 Linux 网络面板，使用模拟线路](reviews/linux-network-1.4.32.zh-CN.png)
 
 点击「线路节点」展开搜索、测速和优选。可以同时更改节点与分流模式，点击「应用更改」后一起验证。验证失败时检查当前生效的线路和错误提示。点「管理网络」进入订阅编辑，其他选项都放在「设置 → 网络」中。Ctrl+K 可以搜索「打开浏览器」「切换节点」「管理网络」。
 
@@ -129,6 +125,7 @@ gio mime x-scheme-handler/https
 | 功能 | macOS arm64 | Linux amd64 | Windows x64 |
 | --- | --- | --- | --- |
 | 终端、Chat、历史、文件预览 | 共用接口 | 共用接口 | 共用接口，工作流只验证编译和单元测试 |
+| 本机 CLI 查找、手动选路径和状态检测 | 支持 | 支持 | 共用接口，仅验证编译和单元测试 |
 | 订阅、节点切换、应用代理 | 支持 | 支持 | 未接入 |
 | 系统代理和全机 TUN | 需安装网络服务 | GNOME 和按需授权 | 未接入 |
 | 内置浏览器 | 正式版 Molio，预览版 WebKit | WebKitGTK，禁用下载 | 未接入 |
@@ -138,17 +135,32 @@ gio mime x-scheme-handler/https
 
 GitHub Actions 中的 `Linux-amd64-under-test` 是中间包。仅在网络测试、安装启动与 TUN 验证通过后才会生成 `TitoraCode-Linux-amd64`。
 
+## 版本变化
+
+| 版本 | Linux 版变化 |
+| --- | --- |
+| [1.4.32 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.32) | 「AI 工具」可查找或手动选择本机 CLI，检查登录状态和会话环境。独立 Chat 跟随应用代理。切换地区后可在新标签中选择历史会话。 |
+| [1.4.31 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.31) | 右上角常显出口延时，旁边可一键打开浏览器。网络面板可同时选择节点、范围和分流模式。「代理策略」并入「网络」。 |
+| 1.4.30 | 取消 Linux 浏览器的六标签页上限。新建标签和外部链接都可继续打开。 |
+| 1.4.29 | 新增 Titora Browser 启动入口、默认网页浏览器设置和外部网址接收。工作台和浏览器共用一个网络服务。 |
+| 1.4.28 | 恢复已最小化的浏览器，传递桌面激活凭证。重复点击工作台浏览器图标保留当前标签。 |
+| 1.4.27 | Ubuntu 应用名改为 TitoraCode。新增重启后的 GNOME 代理恢复，出口时区识别支持 Linux 时区库。 |
+| 1.4.26 预览版 | 修复 Ubuntu 26.04 同时安装 GTK 3 和 GTK 4 时浏览器无法启动的问题。网络菜单显示当前分流策略，浏览器启动失败时区分组件、显示会话和目录权限问题。 |
+| 1.4.25 预览版 | 增加独立 WebKitGTK 浏览器、GNOME 系统代理、全机 TUN 和打包前的跨平台功能检查。 |
+| 1.4.24 预览版 | 随包提供 Mihomo 和分流规则，支持固定代理、订阅、节点切换和加密保存配置。 |
+| [1.4.23 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.23) | 首个 Linux amd64 DEB。如需网络和浏览器功能，请升级到 1.4.32。 |
+
 ## 验证
 
-[1.4.26 构建记录](https://github.com/grant-ge/TitoraCode/actions/runs/52224595598) 对应提交 `73ad3b0`。测试范围如下。
+1.4.32 正式版使用[通过验证的构建](https://github.com/grant-ge/TitoraCode/actions/runs/52313360545)，对应提交 `d86f75f`。发布时仅调整了 DEB 文件名，并更新校验文件中的名称。[主分支复测](https://github.com/grant-ge/TitoraCode/actions/runs/52315940908)也已通过。详见[跨平台发布记录](releases/1.4.32.zh-CN.md)。
 
 | 环境 | 已验证的内容 |
 | --- | --- |
 | Debian 12 容器 | 构建和安装 DEB，检查架构、动态库、Mihomo、规则和 TUN 辅助程序。 |
-| Ubuntu 24.04 | 安装并启动工作台，检查浏览器入口、分流状态、节点切换与回滚、GNOME 代理恢复和密钥环。独立网络命名空间内验证 TUN 的 IPv4、IPv6 转发、局域网直连、取消授权和退出清理。 |
-| Ubuntu 26.04 容器 | 安装 DEB 并检查动态库。在 GTK 3 和 GTK 4 共存的虚拟显示环境下测试浏览器空白首页、代理认证、网页隔离、标签页上限和关闭。 |
+| Ubuntu 24.04 | 安装并启动工作台，检查浏览器入口、分流状态、节点切换与回滚、GNOME 代理恢复和密钥环。用模拟 Codex 检查东京与新加坡之间切换时的代理变量、时区和登录状态解析。在独立网络命名空间内验证 TUN 的 IPv4、IPv6 转发、局域网直连、取消授权和退出清理。 |
+| Ubuntu 26.04 容器 | 用旧包模拟升级安装，检查动态库。在 GTK 3 和 GTK 4 共存的虚拟显示环境下验证浏览器启动、代理认证、网页隔离、时区、超过六个标签页和关闭。 |
 
-浏览器和节点测试使用本机模拟服务。实际桌面的授权弹窗、真实上游节点、VPN 共存及休眠恢复仍需在目标电脑上确认。
+浏览器和节点测试使用本机模拟服务。未用真实账号验证 Ubuntu 上的 CLI 登录复用或在线对话。实际桌面的授权弹窗、真实上游节点、VPN 共存及休眠恢复仍需在目标电脑上确认。
 
 ## Linux 浏览器实现与验证（1.4.30）
 

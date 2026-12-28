@@ -1,10 +1,14 @@
 # TitoraCode 桌面版
 
-## macOS 正式版 1.4.23
+## macOS 正式版 1.4.32
 
-[下载 Apple Silicon 安装包](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.23/TitoraCode-stable-1.4.23-arm64.dmg) · [发布说明和校验文件](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.23) · [发布源码](https://github.com/grant-ge/TitoraCode/tree/macos-v1.4.23)
+[下载 Apple Silicon DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.32/TitoraCode-stable-1.4.32-arm64.dmg) · [下载 SHA256SUMS.txt](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.32/SHA256SUMS.txt) · [GitHub Release](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.32) · [发布源码](https://github.com/grant-ge/TitoraCode/tree/macos-v1.4.32)
 
-支持 macOS 13 及以上的 Apple Silicon Mac。正式版使用 `com.titora.code`，拖入「应用程序」即可安装。1.4.23 内置 Titora Browser、Mihomo 和按需启动的[网络服务](reviews/smappservice.zh-CN.md)。安装不会注册服务或修改系统网络。Electron 版和 Tauri 预览版的工作区和订阅不自动迁移。
+适用于 macOS 13 及以上的 Apple Silicon Mac。正式版已使用 Developer ID 签名并通过 Apple 公证。将上方两个文件放入同一个空目录，在该目录打开终端，运行 `shasum -a 256 -c SHA256SUMS.txt` 校验下载文件。
+
+保存任务，停止系统代理或 TUN，退出旧版。打开 DMG，把 **TitoraCode** 拖入「应用程序」。如已启用[网络服务](reviews/smappservice.zh-CN.md)，升级后在「设置 → 网络 → 整台 Mac」检查服务状态。安装本身不会注册服务或修改系统网络。
+
+正式版使用 `com.titora.code`，内置 Titora Browser 和 Mihomo。Electron 版和 Tauri 预览版的工作区和订阅不会自动迁移。
 
 | 使用场景 | 内核和数据 | 代理要求 |
 | --- | --- | --- |
@@ -14,9 +18,16 @@
 
 从 1.4.21 或更早版本升级时，新浏览器不读取或删除旧版 `browser-v1/` 资料，首次使用需要重新登录。
 
+## 使用本机 CLI
+
+1. 在「设置 → AI 工具」查看本机安装路径和版本。若未找到，用 `command -v codex` 或 `command -v claude` 确认位置，再点「选择本机程序」。只选择可信文件，工作台会执行版本检查。
+2. 已启用应用内版本时，选择本机程序后还需在下方选择「系统版本」并点击「切换版本」。点「恢复自动查找」可取消手动路径。如果尚未安装 CLI，也可在这里安装。
+3. 点「检测登录与环境」查看 CLI 报告的登录状态和新会话环境。检测不发送对话，也不验证账号额度。需要授权时，从底栏「登录」选择工具。打开项目后点击底栏工具名即可启动会话。
+4. 切换地区后，旧进程保留启动时的环境。点「选择历史会话」在新标签中打开 `codex resume` 或 `claude --resume`，再手动选择记录。原任务不会被关闭。
+
 ## 浏览器和终端
 
-从工作台打开浏览器，首次启动显示「浏览器环境」。用 ⌘L 输入网址。打开指定链接会直达目标地址。普通窗口共用一份资料，切换节点后仍保留持久 Cookie 和网站存储。使用共享电脑时，请在网站退出账号。
+点击工作台右上角延时旁的浏览器入口，首次启动显示「浏览器环境」。用 ⌘L 输入网址。打开指定链接会直达目标地址。普通窗口共用一份资料，切换节点后仍保留持久 Cookie 和网站存储。使用共享电脑时，请在网站退出账号。
 
 ### 设置语言与时区
 
@@ -36,7 +47,7 @@ Titora Browser 和新 Shell 启动时读取已验证线路的地区设置。已�
 
 未连接应用代理时，HTTP、HTTPS 和 WebSocket 新请求跟随 macOS 的手动代理与例外规则。无适用代理时走系统默认路由，包括系统 VPN。切换系统代理不会断开已有的长连接，切换后需要立即统一出口时，请保存网页内容，关闭所有浏览器窗口后再打开。
 
-代理已选中但无法连接时，请求失败，不自动尝试直连。系统代理配置损坏、查询失败、使用自动代理脚本（PAC）或自动发现（WPAD）时，请检查系统设置或使用 TitoraCode 固定代理。此修复只涉及正式版普通浏览，不修改系统设置、终端代理变量、CLI 登录方式或时区策略。
+代理已选中但无法连接时，请求失败，不自动尝试直连。系统代理配置损坏、查询失败、使用自动代理脚本（PAC）或自动发现（WPAD）时，请检查系统设置或使用 TitoraCode 固定代理。
 
 ### 核对首页结果
 
@@ -44,15 +55,15 @@ Titora Browser 和新 Shell 启动时读取已验证线路的地区设置。已�
 
 ![1.4.22 浏览器首页示例，已隐藏出口 IP，1.4.23 更新了网络标题](reviews/titora-browser-1.4.22.png)
 
-首页查询失败时清除上次的出口结果。仅时区无效时仍保留有效 IP。首页「重新检测」只更新页面，网络菜单「立即测试」才会复测当前线路。
+首页查询失败时清除上次的出口结果。仅时区无效时仍保留有效 IP。首页「重新检测」只更新页面，右上角网络面板的「检测连接」才会复测当前线路。
 
 ## 代理与切换
 
-1. 在「订阅与代理」新增并命名配置。固定代理可直接保存，订阅先导入再选择节点。刷新订阅只更新草稿。节点消失时需要重新选择。
-2. 在设置中测速、优选并核对待应用节点，点击「应用更改」。状态栏网络菜单可以直接切换。当前正在使用的配置不能直接删除。
+1. 在「设置 → 网络 → 订阅与节点」新增并命名配置。固定代理可直接保存，订阅先导入再选择节点。刷新订阅只更新草稿。节点消失时需要重新选择。
+2. 在设置中测速、优选并核对待应用节点，点击「应用更改」。右上角网络面板也可同时调整节点、代理范围和分流模式。当前正在使用的配置不能直接删除。
 3. 切换前保存网页工作。宿主验证候选线路后关闭旧浏览器。切换失败时会保留或尝试恢复原线路。恢复验证也失败时阻断应用代理。
 
-默认代理内置浏览器、独立 Chat 的新请求和新终端中遵循代理变量的程序。固定端口、局域网共享和整机接管默认关闭。需要保留 Clash Verge 或 VPN 时请保持应用内代理模式。详见[网络策略与代理范围](reviews/network-scope.zh-CN.md)。
+默认代理内置浏览器、独立 Chat 的新请求和新终端中遵循代理变量的程序。如需让 CLI 登录、工具安装和应用更新也走应用代理，在「设置 → 网络 → 分流规则」打开「其他工作台功能」。固定端口、局域网共享和整机接管默认关闭。需要保留 Clash Verge 或 VPN 时请保持应用内代理模式。详见[网络策略与代理范围](reviews/network-scope.zh-CN.md)。
 
 ## 当前架构与运行方式
 
@@ -93,6 +104,10 @@ Titora Browser 和新 Shell 启动时读取已验证线路的地区设置。已�
 在 `code/` 配置 `APPLE_SIGNING_IDENTITY`，执行 `npm run tauri:release -- --prepare-stable`。脚本检查版本、测试和资源，以 Developer ID Application 签署 Mihomo、浏览器组件、网络服务、应用和 DMG。仅浏览器子应用申请 JIT 权限。脚本会复测包内签名组件，不自动提交公证或上传 GitHub。
 
 向 Apple 提交 DMG，获批后装订票据，执行 `npm run tauri:release -- --verify-stable "$image"`。发布以装订后的摘要为准。应用内更新从最近 20 条 GitHub Release 中筛选正式标签 `macos-v<版本号>`，校验文件名、大小、摘要、签名和系统策略。预览版使用独立的 `tauri-preview` 通道。
+
+### 1.4.32 正式版验证
+
+在 macOS 26.2 的 Apple Silicon Mac 上，正式 DMG 通过签名、镜像完整性和公证票据校验。Gatekeeper 接受镜像和从只读挂载点复制出的应用。用稳定通道的更新代码读取 GitHub 公开发布目录，确认 1.4.23 可以发现 1.4.32。详见[发布记录、文件摘要和验证范围](releases/1.4.32.zh-CN.md)。
 
 ### 1.4.23 代码审查与本机验证
 
