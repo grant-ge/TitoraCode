@@ -77,7 +77,7 @@ it('ships the proxy core, desktop dependencies and the matching privileged helpe
   const deb = linux.bundle.linux.deb
   expect(deb.depends).toEqual(expect.arrayContaining([
     'curl', 'ca-certificates', 'libsecret-tools', 'python3-gi',
-    'gir1.2-webkit2-4.1', 'gsettings-desktop-schemas', 'pkexec', 'iproute2',
+    'gir1.2-gtk-3.0', 'gir1.2-webkit2-4.1', 'gsettings-desktop-schemas', 'pkexec', 'iproute2',
   ]))
   const helper = deb.files['/usr/lib/titora-code/route']
   expect(readFileSync('src-tauri/' + helper, 'utf8')).toContain('DIGEST = "' + manifest['linux-amd64'] + '"')

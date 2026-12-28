@@ -272,8 +272,8 @@ async fn own(
     tokio::select! {
         biased;
         _ = stop.cancelled() => {}
-        _ = child.wait() => return,
         _ = exchange(input, output, first, &mut rx) => {}
+        _ = child.wait() => return,
     }
     // Dropping the input pipe asks the companion to flush and close its profile.
     // Keep the receiver alive until exit, so a new route cannot overlap this one.
@@ -300,11 +300,19 @@ async fn exchange(
             match &ack {
                 b"ready\n" => Ok(Ok(())),
                 b"limit\n" => Ok(Err("browser_limit".into())),
+                b"gierr\n" => Ok(Err("browser_gtk".into())),
+                b"displ\n" => Ok(Err("browser_display".into())),
+                b"store\n" => Ok(Err("browser_profile".into())),
+                b"engin\n" => Ok(Err("browser_engine".into())),
                 _ => Err(io::Error::from(io::ErrorKind::InvalidData)),
             }
         })
         .await??;
+        let failed = matches!(&result, Err(code) if code != "browser_limit");
         let _ = msg.reply.send(result);
+        if failed {
+            return Ok(());
+        }
         let Some(next) = rx.recv().await else {
             return Ok(());
         };
@@ -315,6 +323,24 @@ async fn exchange(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn browser_startup_failure_reports_only_a_known_status() {
+        for (code, expected) in [
+            (b"gierr\n", "browser_gtk"),
+            (b"displ\n", "browser_display"),
+            (b"store\n", "browser_profile"),
+            (b"engin\n", "browser_engine"),
+        ] {
+            let (tx, ack) = oneshot::channel();
+            let first = Message::new(json!({"url":""}), tx).unwrap();
+            let (_, mut rx) = mpsc::channel(1);
+            exchange(Vec::new(), code.as_slice(), first, &mut rx)
+                .await
+                .unwrap();
+            assert_eq!(ack.await.unwrap().unwrap_err(), expected);
+        }
+    }
 
     #[tokio::test]
     async fn rejects_invalid_ack_and_oversized_commands() {

@@ -4,10 +4,30 @@ import os
 import sys
 from urllib.parse import urlsplit
 
+# Only fixed startup statuses are allowed on the private protocol. A Python
+# exception may contain a profile path, visited address or proxy credential.
+stage = b"engin\n"
+
+
+def startup_error(*_):
+    os.write(1, stage)
+
+
+sys.excepthook = startup_error
+os.umask(0o077)
+first = json.loads(sys.stdin.buffer.readline(32768))
+stage = b"gierr\n"
 import gi
+# Ubuntu desktops often have both GDK 4 and 3 installed. Importing Gdk
+# before Gtk without a version can lock the process to the GTK 4 ABI.
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
 from gi.repository import Gdk, GLib, Gtk, WebKit2 as WebKit
+
+stage = b"displ\n"
+if Gdk.Display.get_default() is None:
+    raise RuntimeError()
 
 
 def web_url(value):
@@ -165,10 +185,12 @@ def incoming(fd, condition):
         return False
 
 
-os.umask(0o077)
-first = json.loads(sys.stdin.buffer.readline(32768))
 root = first["profile"]
+stage = b"store\n"
 os.makedirs(root, mode=0o700, exist_ok=True)
+if not os.access(root, os.W_OK | os.X_OK):
+    raise PermissionError()
+stage = b"engin\n"
 port = first["port"]
 zh = first["chinese"]
 template = (sys.argv[1].replace("__LANG__", "zh-CN" if zh else "en")
@@ -207,5 +229,6 @@ window.show_all()
 add_tab(first["url"])
 pending = bytearray()
 GLib.io_add_watch(0, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, incoming)
+sys.excepthook = sys.__excepthook__
 print("ready", flush=True)
 Gtk.main()

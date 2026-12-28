@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
-            libsecret-tools gnome-keyring xvfb xauth python3-gi gir1.2-webkit2-4.1 gsettings-desktop-schemas
+            libsecret-tools gnome-keyring xvfb xauth python3-gi gir1.2-gtk-4.0 gir1.2-webkit2-4.1 gsettings-desktop-schemas
           npm ci --registry=https://registry.npmjs.org
           npm run tauri:assets
           npm run tauri:ui
@@ -113,8 +113,33 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  ubuntu26:
+    needs: package
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Linux-amd64-under-test
+      - name: Check the DEB and browser with both GTK versions on Ubuntu 26.04
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          apt-get update
+          apt-get install -y --no-install-recommends ./*.deb gir1.2-gtk-4.0 xvfb xauth dbus-daemon
+          dpkg-query -W titora-code-preview python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-webkit2-4.1
+          ldd /usr/bin/titora-desktop > /tmp/libraries
+          if grep 'not found' /tmp/libraries; then exit 1; fi
+          useradd -m verifier
+          runuser -u verifier -- xvfb-run -a dbus-run-session -- /usr/bin/python3 -I code/tests/bench/linux-desktop.py browser
+
   smoke:
-    needs: [package, network]
+    needs: [package, network, ubuntu26]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

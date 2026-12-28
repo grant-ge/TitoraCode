@@ -136,7 +136,7 @@ export const en = {
   'linux.tunHint': 'Route public IPv4 and IPv6 traffic through TUN. Requires administrator approval. LAN traffic stays direct.',
   'linux.tunConsent': 'Routes and DNS traffic through the tunnel will change. Other connections may be interrupted. Approve the system prompt to continue.',
   'linux.tunOn': 'TUN is active. UDP support depends on the node.',
-  'linux.lease': 'Only one mode can run at a time. Disconnecting the app proxy or quitting ends the session.',
+  'linux.lease': 'Both use the saved routing policy. Choose one at a time. Disconnecting or quitting ends the session.',
   'linux.auth': 'Check the desktop session, installed package and system authorization.',
   'linux.conflict': 'An existing proxy, VPN or route conflicts with this mode.',
   'linux.failed': 'Verification failed. Check GNOME proxy settings, the TUN device and dual-stack connectivity.',
@@ -398,6 +398,10 @@ export const en = {
   'browser.limit': 'Close one of the six browser tabs before opening another.',
   'browser.network': 'Verify your connection before opening the browser.',
   'browser.unavailable': 'Could not open the built-in browser.',
+  'browser.gtk': 'Cannot load GTK 3 or WebKitGTK. Check python3-gi, gir1.2-gtk-3.0 and gir1.2-webkit2-4.1.',
+  'browser.display': 'The browser cannot connect to the display. Start the workspace from a desktop session.',
+  'browser.profile': 'The browser profile is not writable. Check directory permissions for the current user.',
+  'browser.engine': 'WebKitGTK initialization failed. Check the installed browser components.',
   'statusbar.openBrowser': 'Open Browser',
 
   // Close Tab

@@ -138,7 +138,7 @@ export const zh: Record<TranslationKey, string> = {
   'linux.tunHint': '接管公网 IPv4 和 IPv6 流量。需要管理员授权，局域网保留直连。',
   'linux.tunConsent': '将改变整机路由并处理经过隧道的 DNS 请求，可能中断其他程序的连接。确认后请在系统窗口授权。',
   'linux.tunOn': '全机 TUN 已开启。UDP 支持取决于节点。',
-  'linux.lease': '两种模式只能开启一种。断开应用代理或退出时将自动关闭。',
+  'linux.lease': '两种方式都使用「分流与范围」中已保存的规则，只能开启一种。断开节点或退出工作台会自动关闭。',
   'linux.auth': '无法启动代理服务。请检查桌面会话、安装包和系统授权。',
   'linux.conflict': '已有代理、VPN 或路由冲突。请先关闭冲突的连接。',
   'linux.failed': '验证失败。请检查 GNOME 代理设置、TUN 设备和节点的双栈支持。',
@@ -400,6 +400,10 @@ export const zh: Record<TranslationKey, string> = {
   'browser.limit': '最多打开 6 个标签页，请先关闭一个。',
   'browser.network': '请先恢复并验证网络连接，再打开浏览器。',
   'browser.unavailable': '无法打开内置浏览器。',
+  'browser.gtk': '无法加载 GTK 3 或 WebKitGTK。请检查 python3-gi、gir1.2-gtk-3.0 和 gir1.2-webkit2-4.1。',
+  'browser.display': '浏览器无法连接显示器，请从桌面会话启动工作台。',
+  'browser.profile': '浏览器数据目录不可写，请检查当前用户的目录权限。',
+  'browser.engine': 'WebKitGTK 初始化失败，请检查浏览器组件版本。',
   'statusbar.openBrowser': '打开浏览器',
 
   // Close Tab

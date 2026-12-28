@@ -35,6 +35,20 @@ window.checkNetwork = async waitFor => {
     await success(network.save(profile), 'save subscription')
     await success(nodes.resume(), 'connect subscription')
     assert(await ip() === '198.51.100.1', 'first exit')
+    const checkMode = async mode => {
+      document.querySelector('[data-testid="network-indicator"]').click()
+      await waitFor(() => document.querySelector('[data-testid="active-routing"]')?.dataset.mode === mode, 'active routing ' + mode)
+      document.querySelector('[data-testid="network-indicator"]').click()
+      await waitFor(() => !document.querySelector('.node-menu'), 'close menu')
+    }
+    await checkMode('rules')
+    document.querySelector('[data-testid="open-browser"]').click()
+    const untilOpen = performance.now() + 5000
+    while (!await window.api.browser.hasWindows()) {
+      assert(performance.now() < untilOpen, 'Linux status bar opens the browser')
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    // A second request must reach the same process after the home page.
     await success(window.api.browser.open('http://exit.test/browser'), 'open Linux browser')
     assert(await window.api.browser.hasWindows(), 'browser owner active')
     await success(window.api.deviceRoute(true, true), 'GNOME proxy with in-memory settings')
@@ -65,6 +79,7 @@ window.checkNetwork = async waitFor => {
       await check(2)
       const saved = await network.access()
       await network.policy({ ...saved.policy, mode: 'global', extras: true }, saved.revision)
+      await checkMode('global')
       await check(2)
     } finally {
       off()

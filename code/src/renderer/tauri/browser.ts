@@ -5,6 +5,10 @@ const errors: Record<string, TranslationKey> = {
   browser_proxy: 'browser.proxy',
   browser_url: 'browser.url',
   browser_limit: 'browser.limit',
+  browser_gtk: 'browser.gtk',
+  browser_display: 'browser.display',
+  browser_profile: 'browser.profile',
+  browser_engine: 'browser.engine',
   network_busy: 'nodes.busy',
   network_unavailable: 'browser.network',
 }

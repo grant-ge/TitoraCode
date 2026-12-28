@@ -53,12 +53,25 @@ def browser():
                                  (root / "home.html").read_text()], stdin=-1, stdout=-1)
         request = dict(port=server.server_port, password="fixture", chinese=False,
                        profile=profile, locale="en-US", url="http://browser.test/")
+        # A non-directory profile must be reported without exposing its path.
+        bad = subprocess.run(["/usr/bin/python3", "-I", str(root / "linux.py"), ""],
+                             input=json.dumps(dict(request, profile="/dev/null/child")).encode() + b"\n",
+                             stdout=-1, timeout=12)
+        assert bad.returncode != 0 and bad.stdout == b"store\n", bad.stdout
         exchange(proc, json.dumps(request).encode() + b"\n", b"ready\n")
         assert passed.wait(12), "No authenticated WebKit request from isolated page"
         for _ in range(5):
             exchange(proc, b'{"url":"http://browser.test/"}\n', b"ready\n")
         exchange(proc, b'{"url":"http://browser.test/"}\n', b"limit\n")
         close(proc)
+        # The status bar sends no URL. Test that path without any proxy or
+        # public network request, including the second tab and shutdown.
+        empty = subprocess.Popen(["/usr/bin/python3", "-I", "-c", (root / "linux.py").read_text(),
+                                  "<html><title>Offline</title></html>"], stdin=-1, stdout=-1)
+        initial = dict(request, url="", port=0, password="", locale="", chinese=True)
+        exchange(empty, json.dumps(initial).encode() + b"\n", b"ready\n")
+        exchange(empty, b'{"url":""}\n', b"ready\n")
+        close(empty)
         server.shutdown()
 
 
@@ -167,6 +180,8 @@ def tun():
 if __name__ == "__main__":
     if sys.argv[1:] == ["tun"]:
         tun()
+    elif sys.argv[1:] == ["browser"]:
+        browser()
     else:
         desktop()
         browser()

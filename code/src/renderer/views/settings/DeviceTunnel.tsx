@@ -35,6 +35,7 @@ export function DeviceTunnel({ expanded = false, verified = false }: { expanded?
   const on = tunnel.phase === 'on'
   const starting = tunnel.phase === 'starting'
   const busy = starting || tunnel.phase === 'stopping' || pending
+  const mode = environment.appProxy?.mode
   if (tunnel.cleanupPending || (!linux && !verified && !enabled && !on && !busy)) {
     return failure || tunnel.error ? <p role="alert" className="node-error">{tunnel.error || failure}</p> : null
   }
@@ -50,6 +51,10 @@ export function DeviceTunnel({ expanded = false, verified = false }: { expanded?
     finally { setPending(false) }
   }
   return <div className="device-tunnel" data-phase={tunnel.phase}>
+    {linux && mode && <p className="network-region-hint" data-testid="active-routing" data-mode={mode}>
+      <strong>{t('policy.mode')} · {t(mode === 'rules' ? 'policy.rules' : 'policy.global')}</strong>
+      {' '}{t(mode === 'rules' ? 'policy.rulesHint' : 'policy.globalHint')}
+    </p>}
     {(expanded || linux) && !busy && !on && !confirm && <select className="settings-select" aria-label={t(linux ? 'policy.linux' : 'policy.mac')}
       value={system ? 'system' : 'tun'} onChange={e => setSystem(e.target.value === 'system')}>
       <option value="tun">{t(linux ? 'linux.tun' : 'nodes.deviceStart')}</option>
