@@ -1,3 +1,4 @@
+import { NextCli } from '../../../components/CliSource'
 import { useChatStore } from '../../../stores/chat'
 import { MessageList } from './MessageList'
 import { ChatInput } from '../input/ChatInput'
@@ -22,6 +23,7 @@ export function ChatView({ chatId }: Props) {
         <span title={chat.cwd}>
           {chat.engine === 'codex' ? 'Codex' : 'Claude'} · {chat.cwd.split('/').pop() || chat.cwd}
         </span>
+        <NextCli engine={chat.engine} chat />
       </div>
       <MessageList key={chatId} chatId={chatId} />
       {ready && <ChatInput key={chatId} chatId={chatId} />}

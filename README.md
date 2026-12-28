@@ -6,33 +6,40 @@
 
 TitoraCode is a local terminal workspace built with Tauri 2, Rust and React. Open projects, browse files, switch between terminals and revisit earlier sessions. Claude Code and Codex handle their own authentication. No workspace account is required.
 
-## Download and install · 1.4.32
+## Download and install · 1.4.33
 
 | Platform | Stable installer | Installation |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon | [Download DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.32/TitoraCode-stable-1.4.32-arm64.dmg) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.32/SHA256SUMS.txt) | [Signed and notarized release](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.32) |
-| Ubuntu / Debian · Intel or AMD 64-bit | [Download DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.32/TitoraCode-1.4.32-linux-amd64.deb) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.32/SHA256SUMS.txt) | [Linux installation and upgrades](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.32) |
+| macOS 13+ · Apple Silicon | [Download DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.33/TitoraCode-stable-1.4.33-arm64.dmg) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.33/SHA256SUMS.txt) | [Signed and notarized release](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.33) |
+| Ubuntu / Debian · Intel or AMD 64-bit | [Download DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.33/TitoraCode-1.4.33-linux-amd64.deb) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.33/SHA256SUMS.txt) | [Linux installation and upgrades](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.33) |
 
 Save your work and quit the previous version. Both platforms use the filename `SHA256SUMS.txt`. Put the matching installer and checksum file together in an empty directory.
 
 - **macOS** · Run `shasum -a 256 -c SHA256SUMS.txt`. If verification succeeds, open the DMG and drag TitoraCode into Applications. Import your network profiles again if you are moving from Electron or Tauri Preview.
-- **Ubuntu and Debian** · Run `sha256sum -c SHA256SUMS.txt && sudo apt install ./TitoraCode-1.4.32-linux-amd64.deb`.
+- **Ubuntu and Debian** · Run `sha256sum -c SHA256SUMS.txt && sudo apt install ./TitoraCode-1.4.33-linux-amd64.deb`.
 
-[1.4.32 release notes and verification results (Chinese)](docs/releases/1.4.32.zh-CN.md)
+[1.4.33 release notes and verification results (Chinese)](docs/releases/1.4.33.zh-CN.md)
 
 ## Start an AI session
 
-1. Open **Settings → AI tools** to find Codex and Claude Code on your machine. If discovery misses an installation, use **Choose executable** to select a trusted file. On macOS you can also install and manage versions here. On Linux, install and sign in to each CLI separately.
+1. Open **Settings → CLI tools** to find Codex and Claude Code on your machine. If discovery misses an installation, use **Choose executable** to select a trusted file. On macOS you can also install and manage versions here. On Linux, install and sign in to each CLI separately.
 2. Select **Check sign-in and environment** to see sign-in status, proxy settings and time zone. To use the verified exit time zone in new sessions, choose **Language and time zone → Detect from exit** and apply the change.
 3. Open a project and click Codex or Claude Code in the status bar. After a region change, **Resume from history** opens the CLI picker in a new tab and leaves the original session running.
 
-![Linux AI tools with sample paths and sign-in results](docs/reviews/ai-tools-1.4.32.en.png)
+**Local** and **In app** on the status bar show which CLI will start the next session. Hover to check the path. Existing tabs retain their original source. Chat shows the source for the next message. If your local CLI works, you can skip the optional download.
+
+![An existing in-app session and a new local session using sample data](docs/reviews/cli-session-source.en.png)
+
+## Browser windows and profiles
+
+- Click **Browser** to return to the default window. Shift-click to open another window, or press ⌘N or Ctrl+N in the browser. Windows in one profile share sign-ins.
+- Use the arrow beside Browser or open **Settings → Browser** to create profiles with separate cookies, caches and sign-ins. Each can use a different network profile, node and region. Up to four separate profiles can run alongside the default one.
 
 ## Workspace and network
 
 - On macOS, closing the window keeps tasks running. Closing a tab ends its shell. Quitting the app ends all managed terminals.
-- **Built-in browser** · The macOS stable build starts Titora Browser (Molio) on demand. The app proxy takes priority. When disconnected, the browser follows manual macOS proxy settings and exceptions per site. For PAC or WPAD, configure an explicit app proxy. Its home page shows the browser language and time zone, plus the exit IP and estimated time zone from GeoJS. Regular windows keep site data. CLI sign-ins use isolated temporary sessions. Choose a region or detect it from the proxy exit for new browser sessions and terminals.
-- The workspace uses system networking by default. In Network settings, save named proxies and subscriptions, select a node, measure latency and verify the exit. Switch saved profiles from the toolbar. Refreshing a subscription leaves the saved copy intact until you save or apply it. The app proxy covers the built-in browser, new Chat turns and proxy-aware programs in new terminals.
+- **Default browser profile** · The macOS stable build starts Titora Browser (Molio) on demand. The app proxy takes priority. When disconnected, the browser follows manual macOS proxy settings and exceptions per site. For PAC or WPAD, configure an explicit app proxy. Its home page shows the browser language and time zone, plus the exit IP and estimated time zone from GeoJS. Regular windows keep site data. CLI sign-ins use isolated temporary sessions. Choose a region or detect it from the proxy exit for new browser sessions and terminals.
+- The workspace uses system networking by default. In Network settings, save named proxies and subscriptions, select a node, measure latency and verify the exit. Switch saved profiles from the toolbar. Refreshing a subscription leaves the saved copy intact until you save or apply it. The app proxy covers the default browser profile, new Chat turns and proxy-aware programs in new terminals.
 - **Other macOS traffic.** Turn on Other workspace tools under Settings → Network → Routing to route CLI sign-in, tool installation and app updates through your node.
 
 ## Proxy settings

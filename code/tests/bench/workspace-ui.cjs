@@ -39,9 +39,11 @@ async function workspace(browser, compact, linux = false) {
     }
     const chats = []
     let custom = false
+    let managed = !linux
 
     const hist = { id: '1', cwd, title: 'studio', size: 2400, createdAt: Date.now(), closedAt: Date.now() }
     window.calls = []
+    const instances = new Set()
     let service = 'unregistered'
     let seq = 1
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }
@@ -53,6 +55,20 @@ async function workspace(browser, compact, linux = false) {
       api: {},
       async invoke(cmd, args = {}) {
         window.calls.push(cmd)
+        if (cmd === 'browser_open') {
+          window.lastBrowser = args
+          if (args.profile) instances.add(args.profile.id)
+          return
+        }
+        if (cmd === 'browser_instances') return [...instances]
+        if (cmd === 'browser_stop_instance') return instances.delete(args.id)
+        if (cmd === 'cli_info' && args.engine === 'codex' && window.missingFixture) {
+          return { engine: 'codex', installed: false, version: null, path: '', configured: null, source: 'auto' }
+        }
+        if (cmd === 'cli_change' && args.engine === 'claude' && args.action.kind === 'system') {
+          managed = false
+          return
+        }
         if (cmd === 'cli_choose') {
           custom = !args.reset
           return true
@@ -89,6 +105,7 @@ async function workspace(browser, compact, linux = false) {
           {
             host_info: {
               mihomo: true,
+              browserProfiles: true,
               platform: linux ? 'linux' : 'darwin',
               cliVersions: !linux,
               appUpdates: true,
@@ -96,7 +113,7 @@ async function workspace(browser, compact, linux = false) {
               tunnelCapable: linux,
               interrupted: false,
             },
-            pty_sessions: [linux ? { ...session, engine: 'codex', environmentKey: 'proxy:cn' } : session],
+            pty_sessions: [linux ? { ...session, engine: 'codex', cli: { source: 'local', path: '/original/codex' }, environmentKey: 'proxy:cn' } : session],
             network_state: {
               profiles,
               hasProfile: true,
@@ -128,14 +145,16 @@ async function workspace(browser, compact, linux = false) {
             network_measure: nodes.map((name, i) => ({ name, delay: 36 + 17 * i })),
             desktop_login: 'off',
             app_release: { channel: 'stable', current: '1.0.0', cached: [], catalog: null },
-            cli_info: { engine: args.engine, installed: true, version: args.engine === 'codex' ? 'codex-cli 0.180.0' : '2.1.222 (Claude Code)',
+            cli_info: managed && args.engine === 'claude'
+              ? { engine: 'claude', installed: true, source: 'managed', version: '1.2.3', path: '/workspace/cli/claude', configured: null }
+              : { engine: args.engine, installed: true, version: args.engine === 'codex' ? 'codex-cli 0.180.0' : '2.1.222 (Claude Code)',
               path: toolPath, configured: custom && args.engine === 'codex' ? toolPath : null, source: custom && args.engine === 'codex' ? 'custom' : 'auto' },
             cli_diagnose: { version: 'codex-cli 0.180.0', path: toolPath, networkVersion: 1, loggedIn: true, proxied: true, timeZone: 'Asia/Tokyo' },
             cli_versions: {
-              current: '1.2.3',
-              previous: '1.1.0',
+              current: managed && args.engine === 'claude' ? '1.2.3' : null,
+              previous: args.engine === 'claude' ? '1.1.0' : null,
               installed: ['1.2.3', '1.1.0'],
-              system: '1.0.0',
+              system: '/usr/local/bin/' + args.engine,
               systemVersion: '1.0.0',
             },
             git_branch: 'main',
@@ -152,7 +171,9 @@ async function workspace(browser, compact, linux = false) {
             chat_list: [...chats],
             chat_history: { events: [], before: null, skipped: false },
             pty_cwd: cwd,
-            pty_create: { ...session, id: 'third' },
+            pty_create: { ...session, id: 'third-' + seq++, engine: args.engine, cli: !args.engine ? undefined
+              : managed && args.engine === 'claude' ? { source: 'managed', path: '/workspace/cli/claude' }
+              : { source: 'local', path: toolPath } },
             select_directory: cwd,
           }[cmd] ?? null
         )
@@ -236,7 +257,16 @@ async function check(browser, compact) {
     })
   }
   await id('settings-cli').click()
-  await expect(page.locator('.cli-target select').first()).toBeVisible()
+  await expect(id('source-codex')).toContainText(compact ? 'Using local CLI' : '正在使用本机版本')
+  await expect(id('source-claude')).toContainText(compact ? 'Using app-managed CLI' : '正在使用应用内版本')
+  await expect(id('local-claude')).toBeVisible()
+  await expect(id('manage-codex').locator('select')).toBeHidden()
+  if (process.env.TITORA_TOOLS_SNAPSHOTS) await page.locator('.settings-panel').screenshot({
+    path: resolve(process.env.TITORA_TOOLS_SNAPSHOTS, compact ? 'mac-tools-en.png' : 'mac-tools-zh.png'),
+  })
+  await id('manage-codex').locator('summary').click()
+  await expect(id('manage-codex').locator('select')).toBeVisible()
+  assert(!await page.evaluate(() => window.calls.includes('cli_change')))
   await id('settings-appearance').click()
   const radios = page.locator('input[name=theme]')
   await radios.first().focus()
@@ -334,11 +364,39 @@ async function toolbar(browser, compact) {
   assert(await page.evaluate(() => !window.calls.some(cmd => ['network_tunnel','network_action','network_policy'].includes(cmd))))
   await id('open-browser').click()
   await page.waitForFunction(() => window.calls.includes('browser_open'))
+  await id('open-browser').click({ modifiers: ['Shift'] })
+  await page.waitForFunction(() => window.lastBrowser?.newWindow)
+  await id('browser-options').click()
+  await id('instance-create').click()
+  await id('instance-name').fill('Tokyo')
+  await id('instance-route').selectOption('0')
+  await id('instance-node').selectOption('东京 · 01')
+  await id('instance-save').click()
+  await id('instance-open').click()
+  await page.waitForFunction(() => window.lastBrowser?.profile?.node === '东京 · 01')
+  await expect(id('instance-open')).toHaveText(compact ? 'Show window' : '切换到窗口')
+  const profile = await page.evaluate(() => window.lastBrowser.profile)
+  assert.equal(profile.network, '0')
+  assert.equal(profile.region, 'exit')
+  assert(!('proxyUrl' in profile))
+  assert(await page.locator('.browser-preferences').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  if (process.env.TITORA_TOOLS_SNAPSHOTS) await page.locator('.settings-panel').screenshot({
+    path: resolve(process.env.TITORA_TOOLS_SNAPSHOTS, compact ? 'profiles-en.png' : 'profiles-zh.png'),
+  })
+  await page.keyboard.press('Escape')
+  await id('browser-options').click()
+  await expect(id('instance-open')).toHaveCount(1)
+  await page.getByRole('button', { name: compact ? 'Close profile' : '关闭实例', exact: true }).click()
+  await id('confirm-action').click()
+  await expect(id('instance-open')).toHaveText(compact ? 'Open' : '打开')
+  await page.keyboard.press('Escape')
   await id('open-settings').click()
   await id('settings-cli').click()
   await expect(page.locator('.cli-target select')).toHaveCount(0)
   await id('choose-codex').click()
   await expect(id('versions-codex')).toContainText('.nvm/')
+  await expect(id('launch-codex')).toHaveAttribute('title', /[.]nvm.*codex/)
+  await expect(id('terminal-tab').locator('[data-source="local"]')).toHaveAttribute('title', /original\/codex/)
   await id('check-codex').click()
   await expect(id('report-codex')).toContainText('Asia/Tokyo')
   assert(await page.locator('.settings-scroll:not([hidden])').last().evaluate(el => el.scrollWidth <= el.clientWidth + 1))
@@ -347,6 +405,13 @@ async function toolbar(browser, compact) {
   })
   await page.getByRole('button', { name: compact ? 'Use automatic' : '恢复自动查找' }).click()
   await expect(id('versions-codex')).toContainText('/usr/local/bin/codex')
+  await page.evaluate(() => { window.missingFixture = true })
+  await page.locator('.tools-summary button').last().click()
+  await expect(id('source-codex')).toHaveText(compact ? 'No local CLI detected' : '未检测到本机 CLI')
+  await expect(id('versions-codex')).toContainText('command -v codex')
+  await expect(id('manage-codex')).toHaveCount(0)
+  await expect(id('launch-codex').locator('[data-source="missing"]')).toBeAttached()
+  await page.evaluate(() => { window.missingFixture = false })
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: compact ? 'Resume from history' : '选择历史会话' }).click()
   await page.waitForFunction(() => window.created?.resume)
@@ -354,11 +419,50 @@ async function toolbar(browser, compact) {
   assert(await page.evaluate(() => !window.calls.includes('pty_kill')))
   await page.close()
 }
+async function cliOrigins(browser, compact) {
+  const page = await workspace(browser, compact)
+  const id = name => page.getByTestId(name)
+  const claude = id('launch-claude')
+  const local = compact ? 'Local' : '本机'
+  const app = compact ? 'In app' : '应用内'
+  await expect(claude).toContainText(app)
+  await expect(id('launch-codex')).toContainText(local)
+  await expect(id('terminal-tab').locator('.cli-origin')).toHaveCount(0)
+  await claude.click()
+  const tabs = page.locator('[data-testid="terminal-tab"] .cli-origin')
+  await expect(tabs).toHaveText(app)
+  await expect(tabs).toHaveAttribute('title', /workspace\/cli\/claude/)
+  await id('toggle-chat').click()
+  await expect(page.locator('.chat-empty button').first()).toContainText(app)
+  await page.locator('.chat-empty button').first().click()
+  await expect(page.locator('.chat-drawer .cli-origin').first()).toContainText(app)
+  const status = page.locator('.workspace-status')
+  assert(await status.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  if (process.env.TITORA_TOOLS_SNAPSHOTS) await status.screenshot({
+    path: resolve(process.env.TITORA_TOOLS_SNAPSHOTS, compact ? 'source-en.png' : 'source-zh.png'),
+  })
+  await id('open-settings').click()
+  await id('settings-cli').click()
+  await id('local-claude').click()
+  await expect(claude).toContainText(local)
+  await expect(page.locator('.chat-drawer .cli-origin').first()).toContainText(local)
+  await page.keyboard.press('Escape')
+  await expect(tabs).toHaveText(app)
+  await claude.click()
+  await expect(tabs).toHaveText([app, local])
+  await expect(tabs.last()).toHaveAttribute('title', /usr\/local\/bin\/claude/)
+  if (process.env.TITORA_TOOLS_SNAPSHOTS) await page.screenshot({
+    path: resolve(process.env.TITORA_TOOLS_SNAPSHOTS, compact ? 'session-en.png' : 'session-zh.png'),
+  })
+  await page.close()
+}
+
 async function main() {
   for (const engine of ['webkit', 'chrome']) {
     const browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' })
     try {
       for (const compact of [false, true]) {
+        await cliOrigins(browser, compact)
         await toolbar(browser, compact)
         await check(browser, compact)
       }

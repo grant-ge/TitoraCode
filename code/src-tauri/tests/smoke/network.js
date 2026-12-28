@@ -34,6 +34,28 @@ window.checkNetwork = async waitFor => {
   assert(catalog.nodes.join() === 'Tokyo A,新加坡 B,Offline,Bad gateway', 'catalog')
   const choice = index => ({ id: catalog.id, nodes: catalog.nodes[index] })
   profile.choice = choice(0)
+  const checkProfiles = async () => {
+    if (!window.api.browserProfiles) return
+    const { browser } = window.api
+    const networkId = (await network.profiles()).selected
+    assert(networkId, 'saved network ID')
+    const named = [0, 1].map(i => ({ id: id(), name: 'Fixture ' + i, network: networkId, node: choice(i).nodes, region: 'exit' }))
+    const url = 'http://exit.test/browser'
+    try {
+      for (const p of named) await success(browser.open(url, false, p), 'open independent proxy ' + p.name)
+      assert((await browser.instances()).length === 2, 'independent proxy sessions')
+      await success(browser.open(url, true, named[1]), 'second window in Singapore')
+      await browser.stop(named[0].id)
+      assert((await browser.instances()).join() === named[1].id, 'independent shutdown')
+      assert(await ip() === '198.51.100.1', 'workspace still in Tokyo')
+      assert((await browser.open(url, false, { ...named[0], node: 'unavailable' })).error, 'reject missing exit')
+    } finally {
+      for (const p of named) {
+        await browser.stop(p.id)
+        await browser.remove(p.id)
+      }
+    }
+  }
   if (window.api.platform === 'linux') {
     assert(window.api.deviceTunnel && window.api.browser, 'Linux desktop capabilities')
     profile.region = 'exit'
@@ -42,6 +64,7 @@ window.checkNetwork = async waitFor => {
     await success(network.save(profile), 'save subscription')
     await success(nodes.resume(), 'connect subscription')
     assert(await ip() === '198.51.100.1', 'first exit')
+    await checkProfiles()
     assert((await network.state()).regional.timeZone === 'Asia/Tokyo', 'Linux exit time zone')
     const checkTool = async (zone, expected) => {
       if (window.testProjects) return
@@ -183,6 +206,7 @@ window.checkNetwork = async waitFor => {
   await success(network.save(profile), 'save')
   await success(nodes.resume(), 'connect')
   assert(await ip() === '198.51.100.1', 'exit 1')
+  await checkProfiles()
   const first = await network.state()
   assert(first.regional.source === 'exit' && first.regional.locale === 'ja-JP' &&
     first.regional.timeZone === 'Asia/Tokyo' && first.regional.id === 'jp', 'verified regional settings')

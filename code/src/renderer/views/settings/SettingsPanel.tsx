@@ -10,7 +10,7 @@ import { useProfileEditor } from './useProfileEditor'
 import { ProxySettings } from './ProxySettings'
 import { NodeMenu } from '../network/NodeMenu'
 import { NodePicker } from './NodePicker'
-import regions from '../../../shared/regions.json'
+import { RegionSelect } from './RegionSelect'
 import { isSubscription } from '../../../shared/network'
 import { useI18n } from '../../i18n'
 
@@ -29,11 +29,12 @@ function redactProxyUrl(url: string): string {
 
 interface SettingsPanelProps {
   openCli?: boolean
+  openBrowser?: boolean
   onClose: () => void
 }
 
-export function SettingsPanel({ onClose, openCli }: SettingsPanelProps) {
-  const [activeSection, setActiveSection] = useState<'network' | 'appearance' | 'language' | 'about' | 'cli' | 'desktop' | 'browser'>(openCli ? 'cli' : !window.api.mihomo ? 'appearance' : 'network')
+export function SettingsPanel({ onClose, openCli, openBrowser }: SettingsPanelProps) {
+  const [activeSection, setActiveSection] = useState<'network' | 'appearance' | 'language' | 'about' | 'cli' | 'desktop' | 'browser'>(openBrowser ? 'browser' : openCli ? 'cli' : !window.api.mihomo ? 'appearance' : 'network')
   const { fontSize, language, theme, setFontSize, setLanguage, setTheme } = useSettingsStore()
   const { t } = useI18n()
 
@@ -61,7 +62,7 @@ export function SettingsPanel({ onClose, openCli }: SettingsPanelProps) {
 
   const sections = [
     ...(window.api.mihomo ? [{ id: 'network' as const, label: t('settings.network'), icon: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z' }] : []),
-    ...(window.api.defaultBrowser ? [{ id: 'browser' as const, label: t('browser.title'), icon: 'M3 4h18v16H3zM3 9h18M6 6.5h1m2 0h1' }] : []),
+    ...(window.api.defaultBrowser || window.api.browserProfiles ? [{ id: 'browser' as const, label: t('browser.title'), icon: 'M3 4h18v16H3zM3 9h18M6 6.5h1m2 0h1' }] : []),
     { id: 'cli' as const, label: t('versions.title'), icon: 'M3 4h18v16H3z M6 9l3 3-3 3m6 0h5' },
     ...(window.api.system ? [{ id: 'desktop' as const, label: t('desktop.title'), icon: 'M3 4h18v13H3z M12 17v4m-5 0h10 M3 8h18' }] : []),
     { id: 'appearance' as const, label: t('settings.appearance'), icon: 'M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z' },
@@ -165,24 +166,6 @@ export function SettingsPanel({ onClose, openCli }: SettingsPanelProps) {
 }
 
 // --- Section Components ---
-
-function RegionSelect({ value, change }: { value: string; change: (id: string) => void }) {
-  const { t, language } = useI18n()
-  const names = new Intl.DisplayNames([language], { type: 'region' })
-  const location = (id: string, locale: string) => {
-    if (id === 'us') return t('region.east')
-    if (id === 'usw') return t('region.west')
-    if (id === 'au') return t('region.sydney')
-    return names.of(locale.split('-')[1]) ?? locale
-  }
-  return <select className="settings-select" aria-label={t('settings.proxyRegion')} value={value}
-    onChange={event => change(event.target.value)}>
-    <option value="auto">{t('region.system')}</option>
-    <option value="exit">{t('region.exit')}</option>
-    {regions.map(({ id, locale }) =>
-      <option key={id} value={id}>{location(id, locale)} · {locale}</option>)}
-  </select>
-}
 
 function MihomoSection({ editor, regionOnly }: { regionOnly: boolean; editor: ReturnType<typeof useProfileEditor> }) {
   const { t } = useI18n()

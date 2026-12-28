@@ -102,7 +102,10 @@ window.checkWorkflows = async (waitFor) => {
     if (!info.installed || !info.version) throw Error('CLI probe ' + engine)
     await click('[data-testid="launch-' + engine + '"]')
     await waitFor(() => one('.terminal-notice'), engine + ' exit')
-    if (!(await pty.sessions()).some(s => s.engine === engine && s.exited)) throw Error('Engine launch')
+    const launched = (await pty.sessions()).find(s => s.engine === engine && s.exited)
+    if (launched?.cli?.source !== 'local' || launched.cli.path !== info.path) throw Error('Engine launch origin')
+    const badge = one('[data-testid="terminal-tab"][aria-current="true"] [data-source="local"]')
+    if (!badge?.title.includes(info.path)) throw Error('CLI tab lost executable path')
     document.querySelector('[data-testid="terminal-tab"]').click()
     await waitFor(() => !one('.terminal-notice'), 'back to shell')
   }

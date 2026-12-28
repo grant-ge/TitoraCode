@@ -59,7 +59,7 @@ fn host_info(
     let interrupted = app.state::<desktop::Workspace>().interrupted();
     #[cfg(not(target_os = "macos"))]
     let interrupted = false;
-    serde_json::json!({"platform":platform,"interrupted":interrupted,"appUpdates":updates::SUPPORTED,"cliVersions":versions::SUPPORTED,"homedir":std::env::home_dir(),"mihomo":network.available(),"tunnelCapable":network.tunnel_capable()})
+    serde_json::json!({"platform":platform,"browserProfiles":browser::profiles_enabled(&app),"interrupted":interrupted,"appUpdates":updates::SUPPORTED,"cliVersions":versions::SUPPORTED,"homedir":std::env::home_dir(),"mihomo":network.available(),"tunnelCapable":network.tunnel_capable()})
 }
 
 #[cfg(target_os = "macos")]
@@ -146,6 +146,9 @@ fn main() {
             #[cfg(target_os = "linux")]
             browser::linux::browser_default,
             browser::browser_open,
+            browser::browser_instances,
+            browser::browser_remove_instance,
+            browser::browser_stop_instance,
             browser::browser_has_windows,
             browser::browser_close_all,
             network::network_action,

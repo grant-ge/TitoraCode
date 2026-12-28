@@ -1,3 +1,4 @@
+import { NextCli } from '../../../components/CliSource'
 import { useI18n } from '../../../i18n'
 import { useTerminalStore } from '../../../stores/terminal'
 import type { Engine } from '../../../../shared/terminal'
@@ -8,7 +9,7 @@ export function EmptyState({ create }: { create: (engine: Engine) => void }) {
   return <div className="chat-empty">
     <h3>{t('chat.create')}</h3>
     <p title={cwd}>{cwd?.split(/[\\/]/).pop() || t('welcome.openProject')}</p>
-    <button className="settings-action" onClick={() => create('claude')}>{t('chat.newClaude')}</button>
-    <button className="settings-action" onClick={() => create('codex')}>{t('chat.newCodex')}</button>
+    <button className="settings-action" onClick={() => create('claude')}>{t('chat.newClaude')}<NextCli engine="claude" /></button>
+    <button className="settings-action" onClick={() => create('codex')}>{t('chat.newCodex')}<NextCli engine="codex" /></button>
   </div>
 }

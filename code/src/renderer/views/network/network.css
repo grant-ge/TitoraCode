@@ -104,3 +104,4 @@
   .quick-body > * + * { margin-top: 8px; }
   .quick-options { margin: 4px 0; }
 }
+.network-tools .browser-options { margin-left: -5px; padding-inline: 4px; }

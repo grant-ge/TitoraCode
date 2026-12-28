@@ -1,7 +1,18 @@
+import type { BrowserProfile } from '../../shared/browser'
 import { invoke } from '@tauri-apps/api/core'
 import { getLanguage, getT, type TranslationKey } from '../i18n'
 
 const errors: Record<string, TranslationKey> = {
+  browser_capacity: 'browser.capacity',
+  invalid_region: 'browser.regionError',
+  stale_profile: 'profiles.stale',
+  missing_node: 'nodes.missing',
+  verification_failed: 'nodes.unverified',
+  exit_mismatch: 'nodes.mismatch',
+  core_missing: 'nodes.failed',
+  core_failed: 'nodes.failed',
+  storage_error: 'nodes.storage',
+  keychain_unavailable: 'nodes.keychain',
   browser_proxy: 'browser.proxy',
   browser_url: 'browser.url',
   browser_limit: 'browser.limit',
@@ -13,12 +24,12 @@ const errors: Record<string, TranslationKey> = {
   network_unavailable: 'browser.network',
 }
 
-async function open(url?: string) {
+async function open(url?: string, newWindow = false, profile?: BrowserProfile) {
   try {
-    await invoke('browser_open', { url, chinese: getLanguage() === 'zh' })
+    await invoke('browser_open', { url, chinese: getLanguage() === 'zh', ...(newWindow && { newWindow }), ...(profile && { profile }) })
     return { success: true }
   } catch (code) {
-    const error = getT()(code === 'browser_proxy' && window.api.platform === 'linux'
+    const error = getT()(code === 'browser_proxy' && (window.api.platform === 'linux' || !!profile)
       ? 'linux.unavailable' : errors[String(code)] || 'browser.unavailable')
     window.dispatchEvent(new CustomEvent('browser-error', { detail: error }))
     return { error }
@@ -28,6 +39,11 @@ async function open(url?: string) {
 export const browser = {
   open,
   openEmpty: () => open(),
+  newWindow: (profile?: BrowserProfile) => open(undefined, true, profile),
+  show: (profile: BrowserProfile) => open(undefined, false, profile),
+  instances: () => invoke<string[]>('browser_instances'),
+  stop: (id: string) => invoke<void>('browser_stop_instance', { id }),
+  remove: (id: string) => invoke<void>('browser_remove_instance', { id }),
   hasWindows: () => invoke<boolean>('browser_has_windows'),
   closeAll: () => invoke<void>('browser_close_all'),
 }

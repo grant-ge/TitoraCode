@@ -8,7 +8,7 @@ import { useI18n, type TranslationKey } from '../../i18n'
 const names = { claude: 'Claude Code', codex: 'Codex' }
 const stable = /^(?:0|[1-9]\d{0,6})(?:\.(?:0|[1-9]\d{0,6})){2}$/
 
-function VersionPicker({ engine, busy }: { engine: Engine; busy: boolean }) {
+function VersionPicker({ engine, busy, info }: { engine: Engine; busy: boolean; info: CliInfo }) {
   const { t } = useI18n()
   const { revision, pending, result, run, cancel } = useCliVersions()
   const [data, setData] = useState<Inventory>()
@@ -21,8 +21,7 @@ function VersionPicker({ engine, busy }: { engine: Engine; busy: boolean }) {
   const invalid = custom && !stable.test(version)
   const error = result?.engine === engine && result.error
   const active = pending?.engine === engine
-  const action: Change = target === 'system' ? { kind: 'system' }
-    : target === 'latest' ? { kind: 'install' }
+  const action: Change = target === 'latest' ? { kind: 'install' }
     : custom ? { kind: 'install', version }
     : { kind: 'activate', version: target }
 
@@ -32,7 +31,7 @@ function VersionPicker({ engine, busy }: { engine: Engine; busy: boolean }) {
     void window.api.cliVersions?.list(engine).then(info => {
       if (!current) return
       setData(info)
-      setTarget(prev => prev === info.current || (prev === 'system' && !info.current) ? 'latest' : prev)
+      setTarget(prev => prev === info.current ? 'latest' : prev)
     }).catch(() => { if (current) setFailed(true) })
     return () => { current = false }
   }, [engine, revision, retry])
@@ -41,34 +40,45 @@ function VersionPicker({ engine, busy }: { engine: Engine; busy: boolean }) {
     {failed ? <button className="settings-action" onClick={() => setRetry(n => n + 1)}>{t('versions.retry')}</button>
       : !data ? <span role="status">{t('versions.loading')}</span>
       : <>
-        <div className="cli-target">
-          <select className="settings-select" aria-label={names[engine]} value={target}
-            disabled={busy || !!pending} onChange={e => setTarget(e.target.value)}>
-            <option value="latest">{t('versions.latest')}</option>
-            <option value="custom">{t('versions.custom')}</option>
-            {data.current && data.system && <option value="system">{t('versions.system')} · {data.systemVersion || data.system}</option>}
-            {data.installed.filter(v => v !== data.current).map(v =>
-              <option key={v} value={v}>{t('versions.managed')} · {v}</option>)}
-          </select>
-          {custom && <input className="settings-input" aria-label={t('versions.custom')} maxLength={23}
-            placeholder="x.y.z" value={input} disabled={busy || !!pending} aria-invalid={!!input && invalid}
-            onChange={e => setInput(e.target.value)} />}
-          {active ? <button className="settings-action" onClick={() => void cancel()}>{t('terminal.cancel')}</button>
-            : <button className="settings-action primary" disabled={busy || !!pending || invalid}
-              onClick={() => void run(engine, action)}>
-              {action.kind === 'install' ? t('versions.install') : t('versions.switch')}
-            </button>}
-        </div>
+        {info.source === 'managed' && <div className="tool-local">
+          <p>{data.system ? [t('tools.detected'), data.systemVersion].filter(Boolean).join(' · ') : t('tools.notDetected')}</p>
+          {data.system && <>
+            <code className="tool-path" dir="ltr">{data.system}</code>
+            <button className="settings-action" data-testid={'local-' + engine} disabled={busy || !!pending}
+              onClick={() => void run(engine, { kind: 'system' })}>{t('versions.useLocal')}</button>
+          </>}
+        </div>}
+        <details open={!info.installed || active} data-testid={'manage-' + engine}>
+          <summary>{t(info.installed ? 'versions.options' : 'versions.get')}</summary>
+          <p>{t('versions.source')}</p>
+          <div className="cli-target">
+            <select className="settings-select" aria-label={names[engine]} value={target}
+              disabled={busy || !!pending} onChange={e => setTarget(e.target.value)}>
+              <option value="latest">{t('versions.latest')}</option>
+              <option value="custom">{t('versions.custom')}</option>
+              {data.installed.filter(v => v !== data.current).map(v =>
+                <option key={v} value={v}>{t('versions.managed')} · {v}</option>)}
+            </select>
+            {custom && <input className="settings-input" aria-label={t('versions.custom')} maxLength={23}
+              placeholder="x.y.z" value={input} disabled={busy || !!pending} aria-invalid={!!input && invalid}
+              onChange={e => setInput(e.target.value)} />}
+            {active ? <button className="settings-action" onClick={() => void cancel()}>{t('terminal.cancel')}</button>
+              : <button className="settings-action primary" disabled={busy || !!pending || invalid}
+                onClick={() => void run(engine, action)}>
+                {action.kind === 'install' ? t('versions.install') : t('versions.switch')}
+              </button>}
+          </div>
+          {!pending && data.previous && <button disabled={busy} className="cli-revert"
+            onClick={() => void run(engine, { kind: 'activate', version: data.previous! })}>
+            {t('versions.rollback', { version: data.previous })}
+          </button>}
+        </details>
         <div className="cli-result" role="status">
           {active ? t(`versions.${pending.stage}`, pending.stage === 'downloading'
             ? { size: (pending.bytes / 1048576).toFixed(1) + ' MiB' } : undefined)
             : error ? <span style={{ color: 'var(--error-text)' }}>{t(error)}</span>
             : invalid && input ? t('versions.invalid')
             : result?.engine === engine ? t('versions.done') : null}
-          {!pending && data.previous && <button disabled={busy} className="cli-revert"
-            onClick={() => void run(engine, { kind: 'activate', version: data.previous! })}>
-            {t('versions.rollback', { version: data.previous })}
-          </button>}
         </div>
       </>}
   </div>
@@ -105,7 +115,11 @@ function Tool({ engine, checking, setChecking }: ToolProps) {
   const local = info?.source !== 'managed'
   const custom = info?.configured || info?.source === 'invalid'
   const stale = report && (report.networkVersion !== environment.version || !!environment.stage)
-  const source = !local ? t('versions.managed') : custom ? t('tools.custom') : t('tools.auto')
+  const alternatives = info?.candidates?.filter(path => path !== info.path && path !== info.configured) ?? []
+  const version = report?.version || info?.version
+  const status = !local ? 'tools.managedActive' : !info?.installed
+    ? custom ? 'tools.unavailable' : 'tools.notDetected'
+    : version ? 'tools.localActive' : 'tools.detected'
 
   useEffect(() => {
     let current = true
@@ -138,13 +152,22 @@ function Tool({ engine, checking, setChecking }: ToolProps) {
   return <section className="cli-version" data-testid={'versions-' + engine}>
     <header>
       <strong>{names[engine]}</strong>
-      <span>{info ? source + ' · ' + (info.installed ? report?.version || info.version || t('tools.versionUnknown')
-        : t('tools.missing')) : !error && t('versions.loading')}</span>
+      <span role="status" data-testid={'source-' + engine} className={info?.installed && version ? 'tool-detected' : ''}>
+        {info ? t(status) : !error && t('versions.loading')}
+      </span>
     </header>
     {info && <>
-      <code dir="ltr" className="tool-path">{info.path || info.configured || t('tools.pickHint', { name: engine })}</code>
-      {!local && <p>{t('tools.managedHint')}</p>}
-      {!local && info.configured && <code className="tool-path">{info.configured}</code>}
+      {info.installed && <p>{[version || t('tools.versionUnknown'), local && custom && t('tools.manual')].filter(Boolean).join(' · ')}</p>}
+      {(info.path || info.configured) && <code dir="ltr" className="tool-path">{info.path || info.configured}</code>}
+      {info.installed && !version && <p className="tool-hint">{t('tools.unverified', { name: engine })}</p>}
+      {local && info.installed && version && <p className="tool-hint">{t('tools.noInstall')}</p>}
+      {!info.installed && <p className="tool-hint">{t(window.api.cliVersions ? 'tools.installChoice' : 'tools.terminalInstall', { name: engine })}</p>}
+      {!local && <p className="tool-hint">{t('tools.managedHint')}</p>}
+      {alternatives.length > 0 && (local || alternatives.length > 1 || info.configured) && <details className="tool-alternatives">
+        <summary>{t('tools.others')} ({alternatives.length})</summary>
+        {alternatives.map(path => <code className="tool-path" dir="ltr" key={path}>{path}</code>)}
+        <p>{t('tools.otherHint')}</p>
+      </details>}
       <div className="cli-target">
         <button className="settings-action" data-testid={'choose-' + engine} disabled={busy}
           onClick={() => void action('choose')}>{t('tools.choose')}</button>
@@ -162,7 +185,7 @@ function Tool({ engine, checking, setChecking }: ToolProps) {
     </>}
     {checking === engine && <p role="status">{t('tools.checking')}</p>}
     {error && <p role="alert" className="node-error">{t(error, { name: engine })}</p>}
-    {window.api.cliVersions && <VersionPicker engine={engine} busy={!!checking} />}
+    {window.api.cliVersions && info && <VersionPicker info={info} engine={engine} busy={!!checking} />}
   </section>
 }
 
@@ -186,6 +209,5 @@ export function CliVersions({ onRegion }: { onRegion?: () => void }) {
     {(['codex', 'claude'] as const).map(engine =>
       <Tool key={engine} engine={engine} checking={checking} setChecking={setChecking} />)}
     <p className="cli-explainer">{t('tools.hint')}</p>
-    {window.api.cliVersions && <p className="cli-explainer">{t('versions.source')}</p>}
   </>
 }

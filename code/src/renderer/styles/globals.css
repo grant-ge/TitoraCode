@@ -383,3 +383,21 @@ button:not(.xterm *):active, [role="button"]:not(.xterm *):active {
   .terminal-stage > :first-child:has(+ .file-preview) { visibility: hidden; }
   .file-preview { position: absolute; inset: 0; width: 100%; min-width: 0; }
 }
+
+.cli-origin {
+  display: inline-block;
+  margin-inline-start: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.terminal-tabs .cli-origin { margin-inline-start: 0; }
+.cli-origin[data-source="local"] { color: var(--success-text); background: color-mix(in srgb, var(--success-text) 10%, transparent); }
+.cli-origin[data-source="managed"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.cli-origin[data-source="missing"], .cli-origin[data-source="unknown"] { color: var(--error-text); }

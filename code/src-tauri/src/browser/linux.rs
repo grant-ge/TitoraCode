@@ -380,7 +380,16 @@ async fn dispatch(app: &AppHandle, req: Request) -> Result<(), String> {
         .path()
         .app_local_data_dir()
         .map_err(|_| "browser_unavailable")?;
-    companion::open(&net, &root, url, chinese(), activation).await
+    companion::open(
+        net.inner().clone(),
+        &root,
+        url,
+        chinese(),
+        activation,
+        false,
+        None,
+    )
+    .await
 }
 
 #[cfg(test)]

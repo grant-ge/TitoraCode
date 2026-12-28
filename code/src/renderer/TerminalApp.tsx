@@ -1,3 +1,4 @@
+import { CliSources, SessionCli } from './components/CliSource'
 import { useDismiss } from './components/useDismiss'
 import type { Engine } from '../shared/terminal'
 import { useLayoutEffect, useCallback, useRef, useEffect, useState } from 'react'
@@ -38,10 +39,14 @@ const IDE_SCHEMES: Record<string, string> = {
 }
 
 export function TerminalApp() {
+  return <CliSources><Workspace /></CliSources>
+}
+
+function Workspace() {
   const { tabs, activeTabId, addTab, removeTab, setActiveTab, recovery, restore } = useTerminalStore()
   const environment = useNetworkStore(s => s.environment)
   const activeTab = tabs.find(tab => tab.id === activeTabId)
-  const [showSettings, setShowSettings] = useState<boolean | 'cli'>(false)
+  const [showSettings, setShowSettings] = useState<boolean | 'cli' | 'browser'>(false)
   const [pendingCloseTabId, setPendingCloseTabId] = useState<string | null>(null)
   const [networkPanel, setNetworkPanel] = useState<NetworkPanel>(null)
   const [showCommandPalette, setShowCommandPalette] = useState(false)
@@ -359,6 +364,7 @@ export function TerminalApp() {
         onNew={handleSelectDirectory}
         onNewHere={newTerminalHere}
         onCommandPalette={() => setShowCommandPalette(true)}
+        onBrowserSettings={() => { setNetworkPanel(null); setShowSettings('browser') }}
         onSettings={() => setShowSettings(true)}
         onToggleChat={() => useSettingsStore.getState().toggleChatDrawer()}
         chatDrawerOpen={chatDrawerOpen}
@@ -465,7 +471,7 @@ export function TerminalApp() {
           if (cwd) await handleNewTab(cwd, engine)
         }} />
 
-      {showSettings && <SettingsPanel openCli={showSettings === 'cli'} onClose={() => setShowSettings(false)} />}
+      {showSettings && <SettingsPanel openBrowser={showSettings === 'browser'} openCli={showSettings === 'cli'} onClose={() => setShowSettings(false)} />}
       {showCommandPalette && (
         <CommandPalette
           onClose={() => setShowCommandPalette(false)}
@@ -518,13 +524,13 @@ export function getRecentProjects(): string[] {
 
 import type { TerminalTab } from './stores/terminal'
 
-function TitleTabBar({ networkPanel, setNetworkPanel, tabs, environmentKey, onShowEnvironment, activeTabId, onSelect, onClose, onNew, onNewHere, pendingCloseTabId, onCommandPalette, onSettings, onToggleChat, chatDrawerOpen }: {
+function TitleTabBar({ networkPanel, setNetworkPanel, tabs, environmentKey, onShowEnvironment, activeTabId, onSelect, onClose, onNew, onNewHere, pendingCloseTabId, onCommandPalette, onSettings, onBrowserSettings, onToggleChat, chatDrawerOpen }: {
   networkPanel: NetworkPanel; setNetworkPanel: (value: NetworkPanel) => void
   onNewHere: (tab: TerminalTab) => void
   environmentKey?: string; onShowEnvironment: (id: string) => void
   tabs: TerminalTab[]; activeTabId: string | null; pendingCloseTabId: string | null
   onSelect: (id: string) => void; onClose: (id: string) => void; onNew: () => void
-  onCommandPalette?: () => void; onSettings: () => void
+  onCommandPalette?: () => void; onSettings: () => void; onBrowserSettings: () => void
   onToggleChat?: () => void; chatDrawerOpen?: boolean
 }) {
   const listRef = useRef<HTMLDivElement>(null)
@@ -591,6 +597,7 @@ function TitleTabBar({ networkPanel, setNetworkPanel, tabs, environmentKey, onSh
                 <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
               </svg>
               <span className="terminal-tab-label">{tab.title}</span>
+              {tab.cli && <SessionCli cli={tab.cli} />}
               {duplicates.has(tab.title) && <small>#{index + 1}</small>}
               {tab.isExited ? <small>{t('tab.exited')}</small> : tab.isRunning &&
                 <span className="terminal-running" title={t('tab.running')} />}
@@ -625,11 +632,21 @@ function TitleTabBar({ networkPanel, setNetworkPanel, tabs, environmentKey, onSh
         {(window.api.mihomo || window.api.browser) && <div className="network-tools">
           {window.api.mihomo && <NetworkIndicator panel={networkPanel} setPanel={setNetworkPanel} onSettings={onSettings} />}
           {window.api.browser && <button className="browser-launch" data-testid="open-browser"
-            onClick={() => void window.api.browser?.openEmpty()} title={t('statusbar.openBrowser')} aria-label={t('statusbar.openBrowser')}>
+            onClick={event => {
+              if (event.shiftKey && window.api.browserProfiles) void window.api.browser?.newWindow()
+              else void window.api.browser?.openEmpty()
+            }}
+            title={t('statusbar.openBrowser')} aria-label={t('statusbar.openBrowser')}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
               <circle cx="12" cy="12" r="10" /><path d="M2 12h20M12 2a15.3 15.3 0 0 1 0 20 15.3 15.3 0 0 1 0-20Z" />
             </svg>
             <span>{t('browser.title')}</span>
+          </button>}
+          {window.api.browserProfiles && <button className="browser-launch browser-options" data-testid="browser-options"
+            aria-label={t('browser.manage')} title={t('browser.manage')} onClick={onBrowserSettings}>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M2 4l4 4 4-4" />
+            </svg>
           </button>}
         </div>}
         <button className="workspace-icon" onClick={onCommandPalette}

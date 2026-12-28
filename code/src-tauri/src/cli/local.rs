@@ -189,6 +189,19 @@ pub(super) fn resolve(engine: Engine, custom: Option<PathBuf>) -> Result<PathBuf
         .ok_or_else(|| "cli_missing".into())
 }
 
+// List alternatives without executing them. Keep launch precedence and
+// collapse symlinks pointing at the same installation.
+pub(super) fn candidates(engine: Engine) -> Vec<PathBuf> {
+    let name = program(engine);
+    let mut seen = std::collections::HashSet::new();
+    std::env::split_paths(&super::system_path())
+        .map(|dir| dir.join(&name))
+        .filter(|path| valid_target(engine, path))
+        .filter(|path| seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone())))
+        .take(8)
+        .collect()
+}
+
 pub(super) fn matches_engine(engine: Engine, version: &str) -> bool {
     let version = version.to_ascii_lowercase();
     match engine {

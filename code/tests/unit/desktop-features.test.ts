@@ -29,7 +29,7 @@ const shared = {
   nodes: 'get import measure cancel select resume',
   deviceRoute: '',
 }
-const withNetwork = { browser: 'open openEmpty hasWindows closeAll', deviceTunnel: '' }
+const withNetwork = { browser: 'open openEmpty newWindow show instances stop remove hasWindows closeAll', deviceTunnel: '' }
 const macOnly = {
   updates: 'run cancel',
   cliVersions: 'list change cancel',

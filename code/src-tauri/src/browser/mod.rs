@@ -84,25 +84,109 @@ pub async fn close_login(app: &AppHandle, id: u64) {
     let _ = on_main(app, move || platform::close_login(id)).await;
 }
 
+#[derive(Clone, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserProfile {
+    id: uuid::Uuid,
+    name: String,
+    network: Option<uuid::Uuid>,
+    node: Option<String>,
+    region: String,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn profiles_root(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    #[cfg(debug_assertions)]
+    if let Some(sandbox) = app.try_state::<tempfile::TempDir>() {
+        return Ok(sandbox.path().to_owned());
+    }
+    app.path()
+        .app_local_data_dir()
+        .map_err(|_| "browser_profile".into())
+}
+
+pub fn profiles_enabled(_app: &AppHandle) -> bool {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    return companion::enabled(&_app.config().identifier);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    false
+}
+
+#[tauri::command]
+pub fn browser_instances() -> Vec<uuid::Uuid> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    return companion::instances();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    vec![]
+}
+
+#[tauri::command]
+pub async fn browser_remove_instance(app: AppHandle, id: uuid::Uuid) -> Result<(), String> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let root = profiles_root(&app)?;
+        tauri::async_runtime::spawn_blocking(move || companion::remove(&root, id))
+            .await
+            .map_err(|_| "browser_profile")?
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (app, id);
+        Err("browser_unavailable".into())
+    }
+}
+
+#[tauri::command]
+pub async fn browser_stop_instance(id: uuid::Uuid) -> Result<(), String> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    return companion::close_matching(|key| key == Some(id)).await;
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = id;
+        Err("browser_unavailable".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn suspend_proxies() {
+    companion::suspend_proxies();
+}
+
 #[tauri::command]
 pub async fn browser_open(
     app: AppHandle,
     url: Option<String>,
     chinese: bool,
+    new_window: Option<bool>,
+    profile: Option<BrowserProfile>,
 ) -> Result<(), String> {
     let url = url.as_deref().map(address).transpose()?;
     let net = app.state::<Arc<Network>>().inner().clone();
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    if companion::enabled(&app.config().identifier) {
-        let root = app
-            .path()
-            .app_local_data_dir()
-            .map_err(|_| "browser_unavailable")?;
+    if companion::enabled(&app.config().identifier)
+        // The macOS network suite keeps testing its native WebKit fallback
+        // for ordinary URLs and exercises named profiles in the built helper.
+        && (profile.is_some() || !cfg!(all(debug_assertions, target_os = "macos"))
+            || std::env::var_os("TITORA_TAURI_SMOKE").is_none())
+    {
+        let root = profiles_root(&app)?;
         #[cfg(target_os = "linux")]
         let activation = on_main(&app, click_activation).await?;
         #[cfg(target_os = "macos")]
         let activation = None;
-        return companion::open(&net, &root, url, chinese, activation).await;
+        return companion::open(
+            net,
+            &root,
+            url,
+            chinese,
+            activation,
+            new_window.unwrap_or(false),
+            profile,
+        )
+        .await;
+    }
+    if profile.is_some() || new_window == Some(true) {
+        return Err("browser_unavailable".into());
     }
     on_main(&app, move || {
         net.with_browser_route(|route| platform::open(url, chinese, route.proxy))
@@ -121,12 +205,14 @@ pub fn browser_has_windows() -> bool {
 
 #[tauri::command]
 pub async fn browser_close_all(app: AppHandle) -> Result<(), String> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    companion::close_matching(|_| true).await?;
     close(&app).await
 }
 
 pub async fn close(app: &AppHandle) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    companion::close().await?;
+    companion::close_matching(|key| key.is_none()).await?;
     if !platform::has_windows() {
         return Ok(());
     }

@@ -44,6 +44,14 @@ fn system_path() -> OsString {
     std::env::join_paths(paths).unwrap_or_default()
 }
 
+// Keep the origin paired with the exact executable used at spawn time.
+// A later version change must not relabel an existing terminal.
+#[derive(Clone, Serialize)]
+pub(crate) struct Launch {
+    pub path: PathBuf,
+    source: &'static str,
+}
+
 impl Engine {
     pub fn name(self) -> &'static str {
         match self {
@@ -53,9 +61,20 @@ impl Engine {
     }
 
     pub fn executable(self) -> Result<PathBuf, String> {
-        crate::versions::selected(self)
-            .map(Ok)
-            .unwrap_or_else(|| self.system_executable())
+        self.resolve_launch().map(|launch| launch.path)
+    }
+
+    pub(crate) fn resolve_launch(self) -> Result<Launch, String> {
+        if let Some(path) = crate::versions::selected(self) {
+            return Ok(Launch {
+                path,
+                source: "managed",
+            });
+        }
+        Ok(Launch {
+            path: self.system_executable()?,
+            source: "local",
+        })
     }
 
     pub fn system_executable(self) -> Result<PathBuf, String> {
@@ -191,11 +210,18 @@ pub async fn cli_info(engine: Engine, probe: Option<bool>) -> serde_json::Value 
         "auto"
     };
     let path = managed.or_else(|| choice.and_then(|v| local::resolve(engine, v)).ok());
+    let candidates = if probe.unwrap_or(true) {
+        tokio::task::spawn_blocking(move || local::candidates(engine))
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let version = match path.as_ref() {
         Some(exe) if probe.unwrap_or(true) => probe_version(exe).await,
         _ => None,
     };
-    serde_json::json!({"engine":engine,"installed":path.is_some(),"path":path.unwrap_or_default(),"version":version,"source":source,"configured":configured})
+    serde_json::json!({"engine":engine,"installed":path.is_some(),"path":path.unwrap_or_default(),"version":version,"source":source,"configured":configured,"candidates":candidates})
 }
 
 pub async fn probe_version(exe: &std::path::Path) -> Option<String> {
@@ -238,4 +264,24 @@ pub async fn probe_with_timeout(exe: &std::path::Path, deadline: Duration) -> Op
         }
     }
     version
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires both local CLI executables, probes only their versions"]
+async fn desktop_local_tools() {
+    for engine in [Engine::Codex, Engine::Claude] {
+        let info = cli_info(engine, Some(true)).await;
+        let candidates = info["candidates"].as_array().unwrap();
+        assert_eq!(candidates.first(), Some(&info["path"]));
+        assert!(info["version"]
+            .as_str()
+            .is_some_and(|v| local::matches_engine(engine, v)));
+        println!(
+            "{engine:?} detected {} installation(s), selected {} {}",
+            candidates.len(),
+            info["path"],
+            info["version"]
+        );
+    }
 }

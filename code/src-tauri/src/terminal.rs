@@ -366,6 +366,8 @@ pub struct Metadata {
     pub(crate) exited: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     engine: Option<Engine>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cli: Option<cli::Launch>,
 }
 
 struct Device {
@@ -647,11 +649,12 @@ fn start(
         CommandBuilder::new(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
     #[cfg(windows)]
     let mut cmd = CommandBuilder::new("powershell.exe");
-    let executable = engine.map(Engine::executable).transpose()?;
+    let cli = engine.map(Engine::resolve_launch).transpose()?;
+    let executable = cli.as_ref().map(|launch| launch.path.as_path());
     if resume && engine.is_none() {
         return Err("cli_missing".into());
     }
-    if let Some(path) = &executable {
+    if let Some(path) = executable {
         cmd = CommandBuilder::new(path);
         if resume {
             // Always open the CLI picker. Multiple tabs can share the same
@@ -668,7 +671,7 @@ fn start(
     }
     cmd.cwd(&cwd);
     shell_environment(&mut cmd);
-    cli::launch_environment(executable.as_deref(), |k, v| cmd.env(k, v));
+    cli::launch_environment(executable, |k, v| cmd.env(k, v));
     env.apply(|k, v| cmd.env(k, v));
     let id = format!("rust-{:016x}", NEXT.fetch_add(1, Ordering::Relaxed));
     let exit_id = id.clone();
@@ -750,6 +753,7 @@ fn start(
             region: env.regional.id().into(),
             exited: false,
             engine,
+            cli,
         },
         device,
         flow,

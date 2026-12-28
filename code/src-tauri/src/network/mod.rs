@@ -1,4 +1,6 @@
 pub mod access;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) mod browser_route;
 mod core;
 mod gateway;
 mod http;
@@ -18,7 +20,7 @@ mod vault;
 use self::library::{Key, Library};
 use self::{core::Core, gateway::Gateway, http::Probe, profile::*, vault::Vault};
 pub use gateway::Environment;
-use gateway::Launch;
+pub(crate) use gateway::Launch;
 use region::Regional;
 use serde_json::{json, Value};
 use std::{
@@ -334,7 +336,7 @@ impl Network {
         self: &Arc<Self>,
         profile: Profile,
         snapshot: Option<Arc<Snapshot>>,
-        active: Option<policy::Settings>,
+        active: Option<(String, policy::Settings)>,
     ) -> Result<Arc<Core>, String> {
         let with_relay = !profile.tunnel_url.is_empty();
         let owner = self.clone();
@@ -351,7 +353,7 @@ impl Network {
                 &profile,
                 source.and_then(|s| s.nodes.as_deref()),
                 source.and_then(|s| s.relay.as_deref()),
-                active.as_ref().map(|s| (owner.gateway.password(), s)),
+                active.as_ref().map(|(password, s)| (password.as_str(), s)),
             )?);
             // Never hold the shutdown registry over process startup or IPC.
             let mut children = owner.children.lock().unwrap();
@@ -526,7 +528,7 @@ impl Network {
                     self.launch(
                         saved.profile.clone(),
                         saved.snapshot.clone(),
-                        Some(settings.clone()),
+                        Some((self.gateway.password().to_owned(), settings.clone())),
                     )
                     .await?
                 }

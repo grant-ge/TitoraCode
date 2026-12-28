@@ -63,6 +63,7 @@ impl Network {
                 self.gateway.route(0);
                 self.tunnel.suspend();
             }
+            crate::browser::suspend_proxies();
             self.cancel_all();
             crate::login::cancel_current();
             crate::versions::cancel_current();

@@ -1,17 +1,19 @@
 # TitoraCode Linux 桌面版
 
+[1.4.33 更新说明](releases/1.4.33.zh-CN.md) · [查看 CLI 来源、新建浏览器窗口与独立实例](reviews/browser-and-cli.zh-CN.md)
+
 适用于 Ubuntu 和 Debian 的 Intel、AMD 64 位电脑。运行 `dpkg --print-architecture`，输出应为 `amd64`。启动菜单中的名称是 **TitoraCode**。
 
 ## 安装或升级
 
-**1.4.32 正式版**　[下载 DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.32/TitoraCode-1.4.32-linux-amd64.deb) · [下载 SHA256SUMS.txt](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.32/SHA256SUMS.txt) · [发布说明](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.32)
+**1.4.33 正式版**　[下载 DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.33/TitoraCode-1.4.33-linux-amd64.deb) · [下载 SHA256SUMS.txt](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.33/SHA256SUMS.txt) · [发布说明](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.33)
 
 保存任务，退出工作台和浏览器。无需先卸载旧版。将这两个文件放在同一个空目录，在该目录打开终端执行以下命令。Ubuntu App Center 无法打开本地安装包时，也可以使用此方法。
 
 ```sh
 sha256sum -c SHA256SUMS.txt &&
   sudo apt update &&
-  sudo apt install ./TitoraCode-1.4.32-linux-amd64.deb
+  sudo apt install ./TitoraCode-1.4.33-linux-amd64.deb
 ```
 
 如果校验失败，检查是否下载了同一版本的 Linux 校验文件，文件名是否被浏览器自动改动。macOS 版的校验文件也叫 `SHA256SUMS.txt`，请分开存放。
@@ -22,7 +24,7 @@ sha256sum -c SHA256SUMS.txt &&
 <summary>从共享目录或 GitHub Actions 安装</summary>
 
 - 在共享目录中收到正式版的两个文件后，先进入该目录，再执行上方命令。
-- 测试包来自 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64) 中的 `TitoraCode-Linux-amd64`。解压到空目录，使用压缩包内的校验文件和原始文件名。以 1.4.32 为例，执行 `sha256sum -c SHA256SUMS.txt && sudo apt install ./TitoraCode_1.4.32_amd64.deb`。
+- 测试包来自 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64) 中的 `TitoraCode-Linux-amd64`。解压到空目录，使用压缩包内的校验文件和原始文件名。以 1.4.33 为例，执行 `sha256sum -c SHA256SUMS.txt && sudo apt install ./TitoraCode_1.4.33_amd64.deb`。
 - 如需从源码构建，请参照 [Linux 工作流](../.github/workflows/linux.yml) 的构建依赖，在 `code/` 目录运行 `npm ci` 和 `npm run pack`。
 
 </details>
@@ -31,14 +33,16 @@ sha256sum -c SHA256SUMS.txt &&
 
 DEB 不含 Codex 或 Claude Code。已有安装可直接使用，首次使用请先安装所需的 CLI。1.4.32 起，独立 Chat 的新请求自动跟随应用代理，原来的单独开关已移除。
 
-1. 以安装 CLI 的同一桌面用户启动 TitoraCode，打开「设置 → AI 工具」。工作台从系统 PATH、常用用户目录和 nvm、fnm 等 Node.js 安装位置查找工具。不会执行 shell 启动脚本来查找命令。
+1. 以安装 CLI 的同一桌面用户启动 TitoraCode，打开「设置 → CLI 工具」。工作台从系统 PATH、常用用户目录和 nvm、fnm 等 Node.js 安装位置查找工具。不会执行 shell 启动脚本来查找命令。
 2. 找不到程序时，在平时使用的终端运行 `command -v codex` 或 `command -v claude`。点「选择本机程序」选择对应的可执行文件。在 GNOME 文件选择器可按 Ctrl+L 输入绝对路径。选择时会执行 `--version`，请只选可信的安装。保存后如果该文件被删除，重新选择或点击「恢复自动查找」。
 3. 点击「检测登录与环境」。工作台调用 `codex login status` 或 `claude auth status --json`，显示 CLI 报告的登录状态和当前配置的代理、时区。检测不会发送模型请求，也不验证账号额度或网络可用性。旧版本不支持状态命令时，可能显示「无法确认登录状态」。
 4. 在项目中点击底部的 Codex 或 Claude Code 启动新会话。工作台沿用当前用户配置，包括启动工作台时可见的 `CODEX_HOME` 和 `CLAUDE_CONFIG_DIR`。只在某个 shell 中导出的变量可能无法从桌面菜单继承。手动指定的程序用于工作台启动的 CLI 和独立 Chat，普通 shell 中手动输入的命令仍由 shell 解析。
 
-![AI 工具中的本机路径、登录状态和出口时区示例，数据来自本地测试](reviews/ai-tools-1.4.32.zh-CN.png)
+底栏显示新会话使用的 CLI 来源，悬停可查看路径。已打开的 CLI 标签记录启动时使用的来源。普通 Shell 中手动启动的命令不显示来源。
 
-新 CLI 会话和独立 Chat 的每次新请求都跟随应用网络。若需跟随出口时区，先在「AI 工具 → 语言与时区」选择「根据出口识别」并应用。工作台通过子进程的 `TZ` 传递时区，系统时钟不变。出口时区无法验证时沿用系统设置。
+![CLI 工具中的本机路径、登录状态和出口时区示例，数据来自本地测试](reviews/linux-cli-tools.zh-CN.png)
+
+新 CLI 会话和独立 Chat 的每次新请求都跟随应用网络。若需跟随出口时区，先在「CLI 工具 → 语言与时区」选择「根据出口识别」并应用。工作台通过子进程的 `TZ` 传递时区，系统时钟不变。出口时区无法验证时沿用系统设置。
 
 连接或断开应用代理、切换地区后，运行中的进程可能仍保留旧的环境变量。出现提示时，可以保留原任务、新建会话，或在新标签中打开 CLI 自带的历史选择器（`codex resume` 或 `claude --resume`）。请核对历史记录后选择要继续的会话。记录是否可用取决于 CLI 版本、项目和账号。避免在两个标签同时编辑同一项目。
 
@@ -88,10 +92,12 @@ TUN 使用随包安装的 `/usr/lib/titora-code/route`，通过 pkexec 按需运
 
 安装一个 DEB 后，应用菜单中会有 **TitoraCode** 和 **Titora Browser** 两个入口。可单独打开浏览器，或在工作台点右上角的浏览器图标。重复点击会请求桌面恢复窗口并保留当前标签页。窗口管理器仍决定是否切换工作区或授予焦点。
 
+- **多窗口**　Shift 点击右上角的浏览器按钮，或在浏览器中按 Ctrl+N。同一实例共用一个网站数据目录。桌面传来的链接在默认实例中打开。
+- **独立实例**　点「设置 → 浏览器 → 新建独立实例」，分别选择节点和地区。命名实例单独保存登录信息，默认实例的节点切换不会关闭它们。
 - **设置默认浏览器**　在「设置 → 浏览器」点击「设为默认浏览器」。它只关联当前用户的 HTTP 和 HTTPS 网址。也可在 Ubuntu「设置 → 默认应用」中选择或更换浏览器。安装和升级程序不会主动修改默认应用。
 - **打开链接**　外部应用遵循系统默认浏览器时，网址会在已有窗口的新标签中打开。支持 Ctrl+L 输入网址、Ctrl+T 新建、Ctrl+W 关闭。标签页不设固定数量上限。打开的网页越多，可能占用的内存也越多。拒绝本地文件、脚本协议和含账号密码的网址。
 - **选择网络**　已连接时共享当前应用代理、分流和生效的时区。独立启动时，若有保存的代理配置但尚未连接，会询问是否连接或使用系统网络。连接失败会提示重试，不会自动改用直连。独立启动不会开启系统代理或 TUN。
-- **退出和数据**　单独使用时，关闭最后一个标签会退出浏览器和后台宿主。工作台已打开时，关闭浏览器不影响终端。退出工作台会关闭浏览器。切换节点可能需要关闭旧窗口，请先保存网页中的工作。WebKitGTK 进程保存网站数据，禁用文件下载，不接入工作台原生接口。首页使用 GeoJS 检测出口 IP 与估计时区。
+- **退出和数据**　单独使用时，关闭默认实例最后一个窗口会退出浏览器和后台宿主。工作台已打开时，关闭浏览器不影响终端。退出工作台会关闭浏览器。切换节点可能需要关闭旧窗口，请先保存网页中的工作。WebKitGTK 进程保存网站数据，禁用文件下载，不接入工作台原生接口。首页使用 GeoJS 检测出口 IP 与估计时区。
 
 遇到网页无法接管时，可运行以下只读命令。两个协议的默认程序均应为 `titora-browser.desktop`。
 
@@ -129,6 +135,7 @@ gio mime x-scheme-handler/https
 | 订阅、节点切换、应用代理 | 支持 | 支持 | 未接入 |
 | 系统代理和全机 TUN | 需安装网络服务 | GNOME 和按需授权 | 未接入 |
 | 内置浏览器 | 正式版 Molio，预览版 WebKit | WebKitGTK，禁用下载 | 未接入 |
+| 多窗口、独立浏览器实例 | 正式版支持 | 支持 | 未接入 |
 | 固定代理端口、凭据导出、局域网共享 | 支持 | 未开放 | 未开放 |
 | 应用内更新、CLI 安装与版本管理、一键登录 | 支持 | 通过系统或 CLI 操作 | 通过系统或 CLI 操作 |
 | 桌面常驻与登录时启动 | 支持 | 未接入 | 未接入 |
@@ -139,6 +146,7 @@ GitHub Actions 中的 `Linux-amd64-under-test` 是中间包。仅在网络测试
 
 | 版本 | Linux 版变化 |
 | --- | --- |
+| [1.4.33 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.33) | 浏览器支持多窗口、独立网站数据和实例专用线路。底栏、终端标签和 Chat 显示 CLI 来源。 |
 | [1.4.32 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.32) | 「AI 工具」可查找或手动选择本机 CLI，检查登录状态和会话环境。独立 Chat 跟随应用代理。切换地区后可在新标签中选择历史会话。 |
 | [1.4.31 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.31) | 右上角常显出口延时，旁边可一键打开浏览器。网络面板可同时选择节点、范围和分流模式。「代理策略」并入「网络」。 |
 | 1.4.30 | 取消 Linux 浏览器的六标签页上限。新建标签和外部链接都可继续打开。 |
@@ -148,9 +156,13 @@ GitHub Actions 中的 `Linux-amd64-under-test` 是中间包。仅在网络测试
 | 1.4.26 预览版 | 修复 Ubuntu 26.04 同时安装 GTK 3 和 GTK 4 时浏览器无法启动的问题。网络菜单显示当前分流策略，浏览器启动失败时区分组件、显示会话和目录权限问题。 |
 | 1.4.25 预览版 | 增加独立 WebKitGTK 浏览器、GNOME 系统代理、全机 TUN 和打包前的跨平台功能检查。 |
 | 1.4.24 预览版 | 随包提供 Mihomo 和分流规则，支持固定代理、订阅、节点切换和加密保存配置。 |
-| [1.4.23 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.23) | 首个 Linux amd64 DEB。如需网络和浏览器功能，请升级到 1.4.32。 |
+| [1.4.23 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.23) | 首个 Linux amd64 DEB。如需网络和浏览器功能，请升级到 1.4.33。 |
 
 ## 验证
+
+最新版本见 [1.4.33 发布记录](releases/1.4.33.zh-CN.md)。
+
+### 1.4.32 验证记录
 
 1.4.32 正式版使用[通过验证的构建](https://github.com/grant-ge/TitoraCode/actions/runs/52313360545)，对应提交 `d86f75f`。发布时仅调整了 DEB 文件名，并更新校验文件中的名称。[主分支复测](https://github.com/grant-ge/TitoraCode/actions/runs/52315940908)也已通过。详见[跨平台发布记录](releases/1.4.32.zh-CN.md)。
 

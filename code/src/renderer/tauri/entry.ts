@@ -15,7 +15,7 @@ type Preview = { kind: 'text'; text: string; next: number | null }
   | { kind: 'image'; bytes: Uint8Array; mime: string }
   | { kind: 'binary' | 'tooLarge' | 'unavailable' }
 type DirectoryPage = { entries: { name: string; path: string; isDirectory: boolean }[]; more: boolean }
-type Host = { interrupted: boolean; appUpdates: boolean; cliVersions: boolean; tunnelCapable: boolean; mihomo: boolean; platform: string; homedir: string }
+type Host = { browserProfiles: boolean; interrupted: boolean; appUpdates: boolean; cliVersions: boolean; tunnelCapable: boolean; mihomo: boolean; platform: string; homedir: string }
 type Exit = { id: string; exitCode: number }
 
 function isDirectory(path: string) {

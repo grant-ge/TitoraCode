@@ -69,6 +69,7 @@ def browser():
         for _ in range(7):
             exchange(proc, b'{"url":"http://browser.test/"}\n', b"ready\n")
         exchange(proc, b'{"url":""}\n', b"ready\n")
+        exchange(proc, b'{"url":"http://browser.test/","newWindow":true}\n', b"ready\n")
         close(proc)
         # The status bar sends no URL. Test that path without any proxy or
         # public network request, including the second tab and shutdown.

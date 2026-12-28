@@ -61,6 +61,10 @@ const proxy = createServer((req, res) => {
     res.writeHead(407, { 'Proxy-Authenticate': 'Basic realm="Titora"' })
     return res.end()
   }
+  if (req.url === 'http://browser.test/window') {
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' })
+    return res.end('<title>Window</title>')
+  }
   if (req.url !== 'http://browser.test/') {
     res.writeHead(404)
     return res.end()
@@ -135,9 +139,28 @@ async function inspect(socket, chinese, zone, locale, system) {
     const shot = await home.send('Page.captureScreenshot', { format: 'png' })
     await writeFile(join(output, 'home.png'), Buffer.from(shot.data, 'base64'))
   }
-  return async () => {
+  return async open => {
     const tab = await page('Fixture')
     assert.deepEqual(await tab.evaluate('window.initial'), [locale, zone, locale])
+    if (!chinese || measure) return
+    await tab.evaluate('document.cookie = "shared=ok; path=/"')
+    for (let i = 0; i < 5; ++i) await open({ url: 'http://browser.test/window' })
+    await open({ url: 'http://browser.test/window', newWindow: true })
+    const targets = await waitFor(async () => {
+      const { targetInfos } = await call('Target.getTargets')
+      const pages = targetInfos.filter(t => t.type === 'page')
+      return pages.filter(t => t.title === 'Window').length === 6 && pages
+    }, 'eight tabs across two windows')
+    assert.equal(targets.length, 8)
+    for (const t of targets.filter(t => t.title === 'Window')) {
+      const { sessionId } = await call('Target.attachToTarget', { targetId: t.targetId, flatten: true })
+      const { result } = await call('Runtime.evaluate', { expression: 'document.cookie' }, sessionId)
+      assert.equal(result.value, 'shared=ok')
+    }
+    for (const target of targets.slice(0, -1)) await call('Target.closeTarget', { targetId: target.targetId })
+    await waitFor(async () => (await call('Target.getTargets')).targetInfos.filter(t => t.type === 'page').length === 1, 'remaining window')
+    await open({ url: '' })
+    await open({ url: 'http://browser.test/window' })
   }
 }
 
@@ -172,7 +195,7 @@ async function run(chinese, zone, locale, system = false) {
     if (measure && !system) await sample(browser.pid, locale, 1)
     if (checkTab) {
       await open({ url: system ? geo : 'http://browser.test/' })
-      await checkTab()
+      await checkTab(open)
     }
     if (measure && !system) await sample(browser.pid, locale, 2)
     assert.deepEqual(visits.splice(0), system ? [] : [locale])

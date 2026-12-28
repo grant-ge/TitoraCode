@@ -172,7 +172,7 @@
 .policy-footer .node-error { color: var(--error-text); }
 .policy-body .device-tunnel { padding: 12px 0; border-block: 1px solid var(--border); }
 
-.browser-preferences { display: grid; justify-items: start; gap: 10px; }
+.browser-preferences { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 10px; }
 .browser-preferences h4 { font-size: 14px; color: var(--text-primary); }
 .browser-preferences h4:not(:first-child) { border-top: 1px solid var(--border); padding-top: 18px; margin-top: 8px; width: 100%; }
 .browser-preferences p { font-size: 13px; line-height: 1.55; color: var(--text-secondary); }
@@ -193,3 +193,24 @@
 .tool-path { display: block; overflow-wrap: anywhere; margin: 0 0 10px; }
 .tool-versions { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
 .cli-version .node-error { margin-top: 8px; }
+
+.browser-card {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.browser-card label { display: grid; gap: 5px; min-width: 0; }
+.browser-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.browser-preferences [role=alert] { color: var(--error-text); }
+.cli-version header .tool-detected { color: var(--success-text); font-weight: 600; }
+.cli-version summary { cursor: pointer; color: var(--text-primary); font-size: 13px; }
+.cli-version details[open] summary { margin-bottom: 6px; }
+.cli-version .tool-hint, .tool-versions details p, .tool-alternatives, .tool-local { margin-bottom: 9px; }
+.cli-version .tool-path { user-select: text; }

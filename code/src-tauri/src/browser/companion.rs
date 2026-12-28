@@ -1,8 +1,10 @@
-//! On-demand browser companion. One owner per route, one profile per engine.
+//! On-demand browser companion. One owner per browser profile.
 //! Only the host's private pipe sees the gateway credential or target URL.
+use super::BrowserProfile;
 use crate::Network;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
+use std::sync::Arc;
 use std::{ffi::CString, io, path::Path, process::Stdio, sync::Mutex, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -11,6 +13,7 @@ use tokio::{
     time::timeout,
 };
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 const ERROR: &str = "browser_unavailable";
 
@@ -30,7 +33,6 @@ pub fn enabled(identifier: &str) -> bool {
     {
         let _ = identifier;
         std::env::var_os("TITORA_MOLIO_PREVIEW").as_deref() == Some("1".as_ref())
-            && std::env::var_os("TITORA_TAURI_SMOKE").is_none()
     }
     #[cfg(not(debug_assertions))]
     {
@@ -71,109 +73,288 @@ fn executable() -> Option<std::path::PathBuf> {
     Some(binary)
 }
 
+// The default profile follows the workspace. A named profile owns its
+// process and optional gateway until its last window closes.
+const MAX_INDEPENDENT: usize = 4;
 struct Session {
+    profile: Option<BrowserProfile>,
     version: u64,
     tx: mpsc::Sender<Message>,
     stop: CancellationToken,
+}
+impl Session {
+    fn key(&self) -> Option<Uuid> {
+        self.profile.as_ref().map(|p| p.id)
+    }
 }
 struct Message {
     data: Vec<u8>,
     reply: oneshot::Sender<Result<(), String>>,
 }
-static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+static SESSIONS: Mutex<Vec<Session>> = Mutex::new(Vec::new());
 
+// Used only for the workspace route and standalone Linux launcher.
 pub fn active() -> bool {
-    SESSION
+    SESSIONS
         .lock()
         .unwrap()
-        .as_ref()
-        .is_some_and(|s| !s.tx.is_closed())
+        .iter()
+        .any(|s| s.key().is_none() && !s.tx.is_closed())
+}
+
+pub fn instances() -> Vec<Uuid> {
+    SESSIONS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| !s.tx.is_closed())
+        .filter_map(Session::key)
+        .collect()
 }
 
 #[cfg(target_os = "linux")]
 pub(super) async fn closed() {
-    let tx = SESSION.lock().unwrap().as_ref().map(|s| s.tx.clone());
+    let tx = SESSIONS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|s| s.key().is_none())
+        .map(|s| s.tx.clone());
     if let Some(tx) = tx {
         tx.closed().await;
     }
 }
 
 pub fn shutdown() {
-    cancel();
-}
-
-fn cancel() -> Option<mpsc::Sender<Message>> {
-    let guard = SESSION.lock().unwrap();
-    let session = guard.as_ref()?;
-    session.stop.cancel();
-    Some(session.tx.clone())
-}
-
-pub async fn close() -> Result<(), String> {
-    if let Some(tx) = cancel() {
-        timeout(Duration::from_secs(5), tx.closed())
-            .await
-            .map_err(|_| ERROR)?;
+    for session in SESSIONS.lock().unwrap().iter() {
+        session.stop.cancel();
     }
-    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn suspend_proxies() {
+    for session in SESSIONS.lock().unwrap().iter() {
+        if session
+            .profile
+            .as_ref()
+            .is_some_and(|p| p.network.is_some())
+        {
+            session.stop.cancel();
+        }
+    }
+}
+
+pub async fn close_matching(matches: impl Fn(Option<Uuid>) -> bool) -> Result<(), String> {
+    let senders: Vec<_> = SESSIONS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| matches(s.key()))
+        .map(|s| {
+            s.stop.cancel();
+            s.tx.clone()
+        })
+        .collect();
+    timeout(Duration::from_secs(5), async {
+        for tx in senders {
+            tx.closed().await;
+        }
+    })
+    .await
+    .map_err(|_| ERROR.to_string())
+}
+
+fn directory(root: &Path, key: Option<Uuid>) -> std::path::PathBuf {
+    #[cfg(target_os = "macos")]
+    let engine = "browser-molio-v1";
+    #[cfg(target_os = "linux")]
+    let engine = "browser-webkit-v1";
+    match key {
+        None => root.join(engine),
+        Some(id) => root
+            .join("browser-profiles")
+            .join(id.to_string())
+            .join(engine),
+    }
+}
+
+// Retire the directory atomically before releasing the reservation. The
+// renderer supplies only a UUID, never a filesystem path.
+pub(super) fn remove(root: &Path, id: Uuid) -> Result<(), String> {
+    let base = root.join("browser-profiles");
+    let path = base.join(id.to_string());
+    let trash = base.join(format!(".removed-{}", Uuid::new_v4()));
+    {
+        let guard = SESSIONS.lock().unwrap();
+        if guard
+            .iter()
+            .any(|s| s.key() == Some(id) && !s.tx.is_closed())
+        {
+            return Err("network_busy".into());
+        }
+        for dir in [&base, &path] {
+            match dir.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => (),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                _ => return Err("browser_profile".into()),
+            }
+        }
+        std::fs::rename(path, &trash).map_err(|_| "browser_profile")?;
+    }
+    std::fs::remove_dir_all(trash).map_err(|_| "browser_profile".into())
+}
+
+struct Start {
+    path: std::path::PathBuf,
+    label: String,
+    chinese: bool,
+    request: serde_json::Value,
+    reply: oneshot::Sender<Result<(), String>>,
+}
+
+impl Start {
+    fn launch(
+        mut self,
+        route: crate::network::Launch<'_>,
+        rx: mpsc::Receiver<Message>,
+        stop: CancellationToken,
+        lease: Option<Arc<crate::network::browser_route::BrowserRoute>>,
+    ) -> Result<(), String> {
+        let (port, password) = route.proxy.unwrap_or_default();
+        let locale = route.regional.locale().to_owned();
+        #[cfg(target_os = "macos")]
+        let locale = if locale.is_empty() {
+            super::platform::preferred_language()
+        } else {
+            locale
+        };
+        let Some(path) = self.path.to_str() else {
+            return Err(ERROR.into());
+        };
+        self.request.as_object_mut().unwrap().extend(json!({
+            "profile": path, "label": self.label, "chinese": self.chinese, "fixture": cfg!(test),
+            "port": port, "password": password, "locale": locale
+        }).as_object().unwrap().clone());
+        let msg = Message::new(self.request, self.reply)?;
+        let probe = route
+            .proxy
+            .map(|(port, password)| (port, STANDARD.encode(format!("titora:{password}"))));
+        let zone = route.regional.timezone();
+        tokio::spawn(async move {
+            let watchdog = stop.clone();
+            let watch = async {
+                if let Some(lease) = &lease {
+                    lease.lost().await;
+                    watchdog.cancel();
+                }
+            };
+            tokio::join!(
+                async {
+                    own(zone, probe, msg, rx, stop.clone()).await;
+                    stop.cancel();
+                },
+                async {
+                    tokio::select! { _ = stop.cancelled() => {}, _ = watch => {} }
+                }
+            );
+            if let Some(route) = lease {
+                tokio::task::spawn_blocking(move || drop(route));
+            }
+        });
+        Ok(())
+    }
 }
 
 pub async fn open(
-    net: &Network,
+    net: Arc<Network>,
     root: &Path,
     url: Option<CString>,
     chinese: bool,
     activation: Option<String>,
+    new_window: bool,
+    profile: Option<BrowserProfile>,
 ) -> Result<(), String> {
-    let url = url.as_ref().map_or("", |s| s.to_str().unwrap());
-    #[cfg(target_os = "macos")]
-    let profile = root.join("browser-molio-v1");
-    #[cfg(target_os = "macos")]
-    let preferred = super::platform::preferred_language();
-    #[cfg(target_os = "linux")]
-    let profile = root.join("browser-webkit-v1");
-    #[cfg(target_os = "linux")]
-    let preferred = String::new();
-    let (reply, ack) = oneshot::channel();
-    let request = |mut msg: serde_json::Value| {
-        if let Some(id) = activation.filter(|s| !s.is_empty() && s.len() <= 2048) {
-            msg["activation"] = id.into();
+    if let Some(p) = &profile {
+        if p.id.is_nil()
+            || p.name.trim().is_empty()
+            || p.name.chars().count() > 40
+            || p.name.chars().any(char::is_control)
+            || p.region.len() > 64
+            || p.node.as_ref().is_some_and(|n| n.len() > 4096)
+        {
+            return Err("browser_profile".into());
         }
-        Message::new(msg, reply)
-    };
-    net.with_browser_route(|route| {
-        let mut guard = SESSION.lock().unwrap();
-        if let Some(s) = guard.as_ref().filter(|s| !s.tx.is_closed()) {
-            if s.version != route.version || s.stop.is_cancelled() {
+    }
+    let key = profile.as_ref().map(|p| p.id);
+    let (reply, ack) = oneshot::channel();
+    let mut request =
+        json!({"url":url.as_ref().map_or("", |s| s.to_str().unwrap()), "newWindow":new_window});
+    if let Some(id) = activation.filter(|s| !s.is_empty() && s.len() <= 2048) {
+        request["activation"] = id.into();
+    }
+    let owner = net.clone();
+    let dispatch = |route: Option<crate::network::Launch<'_>>| -> Result<(), String> {
+        let version = route.as_ref().map_or(0, |r| r.version);
+        let mut sessions = SESSIONS.lock().unwrap();
+        sessions.retain(|s| !s.tx.is_closed());
+        if let Some(s) = sessions.iter().find(|s| s.key() == key) {
+            if s.version != version || s.stop.is_cancelled() || s.profile != profile {
                 return Err("network_busy".into());
             }
             return s
                 .tx
-                .try_send(request(json!({"url":url}))?)
+                .try_send(Message::new(request, reply)?)
                 .map_err(|_| "network_busy".into());
         }
-        let (port, password) = route.proxy.unwrap_or_default();
-        let locale = match route.regional.locale() {
-            "" => preferred.as_str(),
-            region => region,
+        if key.is_some() && sessions.iter().filter(|s| s.key().is_some()).count() >= MAX_INDEPENDENT
+        {
+            return Err("browser_capacity".into());
+        }
+        let start = Start {
+            path: directory(root, key),
+            label: profile.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
+            chinese,
+            request,
+            reply,
         };
-        let msg = request(
-            json!({
-                "profile": profile.to_str().ok_or(ERROR)?, "url": url, "chinese": chinese, "fixture": cfg!(test),
-                "port":port, "password":password, "locale":locale
-            }),
-        )?;
         let (tx, rx) = mpsc::channel(1);
         let stop = CancellationToken::new();
-        *guard = Some(Session {
-            version: route.version,
+        sessions.push(Session {
+            profile: profile.clone(),
+            version,
             tx,
             stop: stop.clone(),
         });
-        let probe = route.proxy.map(|(port, password)| (port, STANDARD.encode(format!("titora:{password}"))));
-        tokio::spawn(own(route.regional.timezone(), probe, msg, rx, stop));
+        drop(sessions);
+        if let Some(route) = route {
+            return start.launch(route, rx, stop, None);
+        }
+        // Reserve before awaiting the keychain or spawning a core. Repeated
+        // requests enqueue on the same bounded channel during startup.
+        let p = profile.unwrap();
+        tokio::spawn(async move {
+            let prepare = owner.isolated_browser(p.network, p.node.as_deref(), &p.region);
+            let lease = tokio::select! {
+                _ = stop.cancelled() => return,
+                result = timeout(Duration::from_secs(35), prepare) => result.unwrap_or(Err("verification_failed".into())),
+            };
+            match lease {
+                Ok(lease) => {
+                    let lease = Arc::new(lease);
+                    let _ = start.launch(lease.launch(), rx, stop, Some(lease.clone()));
+                }
+                Err(e) => {
+                    let _ = start.reply.send(Err(e));
+                }
+            }
+        });
         Ok(())
-    })?;
+    };
+    if key.is_none() {
+        net.with_browser_route(|route| dispatch(Some(route)))?;
+    } else {
+        dispatch(None)?;
+    }
     ack.await.map_err(|_| ERROR.to_owned())?
 }
 
@@ -313,7 +494,7 @@ async fn exchange(
             output.read_exact(&mut ack).await?;
             match &ack {
                 b"ready\n" => Ok(Ok(())),
-                b"limit\n" => Ok(Err("browser_limit".into())),
+                b"limit\n" => Ok(Err(ERROR.into())),
                 b"gierr\n" => Ok(Err("browser_gtk".into())),
                 b"displ\n" => Ok(Err("browser_display".into())),
                 b"store\n" => Ok(Err("browser_profile".into())),
@@ -322,7 +503,7 @@ async fn exchange(
             }
         })
         .await??;
-        let failed = matches!(&result, Err(code) if code != "browser_limit");
+        let failed = matches!(&result, Err(code) if code != ERROR);
         let _ = msg.reply.send(result);
         if failed {
             return Ok(());
@@ -416,17 +597,63 @@ mod tests {
         child.kill().await.unwrap();
     }
 
+    #[test]
+    fn deleting_one_profile_preserves_the_others_and_rejects_symlinks() {
+        let root = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let named = directory(root.path(), Some(id));
+        let default = directory(root.path(), None);
+        std::fs::create_dir_all(&default).unwrap();
+        std::fs::create_dir_all(&named).unwrap();
+        remove(root.path(), id).unwrap();
+        assert!(default.exists() && !named.exists());
+        std::os::unix::fs::symlink(&default, named.parent().unwrap()).unwrap();
+        assert!(remove(root.path(), id).is_err());
+        assert!(default.exists());
+    }
+
     #[tokio::test]
     #[ignore = "requires the local Titora Browser component and a desktop"]
     async fn titora_browser_window_lifecycle() {
         let root = tempfile::tempdir().unwrap();
-        let net = Network::new(Default::default(), root.path().to_owned());
+        let net = Arc::new(Network::new(Default::default(), root.path().to_owned()));
         for _ in 0..2 {
-            open(&net, root.path(), None, true, None).await.unwrap();
+            open(net.clone(), root.path(), None, true, None, false, None)
+                .await
+                .unwrap();
             assert!(active());
-            open(&net, root.path(), None, true, None).await.unwrap();
-            close().await.unwrap();
+            open(net.clone(), root.path(), None, true, None, false, None)
+                .await
+                .unwrap();
+            let profile = BrowserProfile {
+                id: Uuid::new_v4(),
+                name: "Tokyo".into(),
+                network: None,
+                node: None,
+                region: "jp".into(),
+            };
+            let launch = |new| {
+                open(
+                    net.clone(),
+                    root.path(),
+                    None,
+                    true,
+                    None,
+                    new,
+                    Some(profile.clone()),
+                )
+            };
+            launch(false).await.unwrap();
+            launch(true).await.unwrap();
+            assert_eq!(instances(), vec![profile.id]);
+            assert!(remove(root.path(), profile.id).is_err());
+            close_matching(|id| id.is_none()).await.unwrap();
             assert!(!active());
+            assert_eq!(instances(), vec![profile.id]);
+            launch(false).await.unwrap();
+            close_matching(|_| true).await.unwrap();
+            assert!(instances().is_empty());
+            remove(root.path(), profile.id).unwrap();
         }
     }
 }

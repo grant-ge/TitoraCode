@@ -1,8 +1,10 @@
 # TitoraCode 桌面版
 
-## macOS 正式版 1.4.32
+[1.4.33 更新说明](releases/1.4.33.zh-CN.md) · [查看 CLI 来源、新建浏览器窗口与独立实例](reviews/browser-and-cli.zh-CN.md)
 
-[下载 Apple Silicon DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.32/TitoraCode-stable-1.4.32-arm64.dmg) · [下载 SHA256SUMS.txt](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.32/SHA256SUMS.txt) · [GitHub Release](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.32) · [发布源码](https://github.com/grant-ge/TitoraCode/tree/macos-v1.4.32)
+## macOS 正式版 1.4.33
+
+[下载 Apple Silicon DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.33/TitoraCode-stable-1.4.33-arm64.dmg) · [下载 SHA256SUMS.txt](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.33/SHA256SUMS.txt) · [GitHub Release](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.33) · [发布源码](https://github.com/grant-ge/TitoraCode/tree/macos-v1.4.33)
 
 适用于 macOS 13 及以上的 Apple Silicon Mac。正式版已使用 Developer ID 签名并通过 Apple 公证。将上方两个文件放入同一个空目录，在该目录打开终端，运行 `shasum -a 256 -c SHA256SUMS.txt` 校验下载文件。
 
@@ -18,10 +20,14 @@
 
 从 1.4.21 或更早版本升级时，新浏览器不读取或删除旧版 `browser-v1/` 资料，首次使用需要重新登录。
 
+## 多窗口与独立实例
+
+按住 Shift 点击工作台右上角的浏览器按钮，或在浏览器中按 ⌘N 新建窗口。同一实例的窗口共享网站数据。不同账号需要分开登录时，点「设置 → 浏览器 → 新建独立实例」。可为每个实例选择不同的已保存线路、节点和地区。
+
 ## 使用本机 CLI
 
-1. 在「设置 → AI 工具」查看本机安装路径和版本。若未找到，用 `command -v codex` 或 `command -v claude` 确认位置，再点「选择本机程序」。只选择可信文件，工作台会执行版本检查。
-2. 已启用应用内版本时，选择本机程序后还需在下方选择「系统版本」并点击「切换版本」。点「恢复自动查找」可取消手动路径。如果尚未安装 CLI，也可在这里安装。
+1. 在「设置 → CLI 工具」查看本机安装路径和版本。若未找到，用 `command -v codex` 或 `command -v claude` 确认位置，再点「选择本机程序」。只选择可信文件，工作台会执行版本检查。
+2. 底栏显示「本机」时无需重复安装。已启用应用内版本时，确认路径并点「切换到本机版本」。也可展开应用内版本管理，点击「下载并启用应用内版本」。工作台会下载官方程序、校验签名并为新会话启用，不替换系统安装。
 3. 点「检测登录与环境」查看 CLI 报告的登录状态和新会话环境。检测不发送对话，也不验证账号额度。需要授权时，从底栏「登录」选择工具。打开项目后点击底栏工具名即可启动会话。
 4. 切换地区后，旧进程保留启动时的环境。点「选择历史会话」在新标签中打开 `codex resume` 或 `claude --resume`，再手动选择记录。原任务不会被关闭。
 
@@ -31,7 +37,7 @@
 
 ### 设置语言与时区
 
-进入「设置 → 网络 → 语言与时区」，也可从「设置 → AI 工具」进入。可选择以下任一方式。
+进入「设置 → 网络 → 语言与时区」，也可从「设置 → CLI 工具」进入。可选择以下任一方式。
 
 - **跟随系统**（默认）沿用系统语言和时区。
 - **根据出口识别**在代理连接和复测时通过代理访问 GeoJS。只有返回的 IP 与独立出口验证一致，且时区匹配[内置地区](../code/src/shared/regions.json)，才应用对应的语言与时区。查询失败、IP 不一致或时区未收录时沿用系统设置。
@@ -97,7 +103,7 @@ Titora Browser 和新 Shell 启动时读取已验证线路的地区设置。已�
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml titora_browser_window_lifecycle -- --ignored` | 在可见桌面验证宿主打开、聚焦、关闭和重启 |
 | `npm run tauri:test:browser` | 检查 WebKit 窗口、首页和授权隔离 |
 
-主程序通过本地网关预检代理认证，Mihomo 在本机拒绝保留的检测域名。预检失败时不启动浏览器。主程序通过私有管道发送网关配置，管道关闭时浏览器退出。一个浏览器进程使用一个地区，切换线路时关闭旧进程。
+主程序通过本地网关预检代理认证，Mihomo 在本机拒绝保留的检测域名。预检失败时不启动浏览器。主程序通过私有管道发送网关配置，管道关闭时浏览器退出。一个浏览器进程使用一个地区。切换工作台线路时会关闭默认实例的旧进程，独立实例保留启动时的网络设置。
 
 ## 签名与发布
 

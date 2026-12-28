@@ -14,6 +14,7 @@ export interface TerminalSession {
   environmentKey: string
   exited: boolean
   engine?: Engine
+  cli?: { source: 'local' | 'managed'; path: string }
 }
 
 export interface CliInfo {
@@ -23,6 +24,7 @@ export interface CliInfo {
   version: string | null
   source: 'managed' | 'auto' | 'custom' | 'invalid'
   configured: string | null
+  candidates?: string[]
 }
 
 export interface CliDiagnostic {

@@ -23,6 +23,7 @@ use crate::{
 actions!(
     browser,
     [
+        NewWindow,
         NewTab,
         CloseTab,
         ReopenTab,
@@ -165,7 +166,7 @@ pub struct BrowserWindow {
 impl BrowserWindow {
     pub fn new(
         host: Rc<BrowserHost>,
-        mut host_events: mpsc::UnboundedReceiver<BrowserEvent>,
+        host_events: impl Into<Option<mpsc::UnboundedReceiver<BrowserEvent>>>,
         initial_url: Option<String>,
         devtools_side: crate::devtools::DockSide,
         window: &mut Window,
@@ -199,21 +200,25 @@ impl BrowserWindow {
         })
         .detach();
         let downloads = cx.new(|cx| DownloadsPage::new(host.downloads.clone(), cx));
-        cx.spawn_in(window, async move |view, cx| {
-            while let Some(event) = host_events.recv().await {
-                if cx
-                    .update(|window, cx| {
-                        view.update(cx, |browser, cx| {
-                            browser.receive_host_event(event, window, cx)
+        // Single-window test hosts own their receiver. The desktop application
+        // routes events centrally so closing the first window never loses it.
+        if let Some(mut host_events) = host_events.into() {
+            cx.spawn_in(window, async move |view, cx| {
+                while let Some(event) = host_events.recv().await {
+                    if cx
+                        .update(|window, cx| {
+                            view.update(cx, |browser, cx| {
+                                browser.receive_host_event(event, window, cx)
+                            })
                         })
-                    })
-                    .is_err()
-                {
-                    break;
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
-            }
-        })
-        .detach();
+            })
+            .detach();
+        }
         let address_events =
             cx.subscribe_in(
                 &address,
@@ -254,41 +259,47 @@ impl BrowserWindow {
         view
     }
 
-    pub fn listen_to_owner(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.is_empty() {
-            cx.quit();
-            return;
+    pub fn ready(&self) -> bool {
+        !self.tabs.is_empty()
+    }
+
+    pub fn reveal(
+        &mut self,
+        url: Option<url::Url>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let count = self.tabs.len();
+        let requested = url.is_some();
+        if requested {
+            self.add_tab(url, window, cx);
         }
-        let Ok(mut requests) = crate::titora::requests() else {
-            cx.quit();
-            return;
-        };
-        cx.spawn_in(window, async move |view, cx| {
-            while let Some(request) = requests.recv().await {
-                if cx
-                    .update(|window, cx| {
-                        view.update(cx, |browser, cx| {
-                            let count = browser.tabs.len();
-                            let accepted = if let Some(url) = request.url {
-                                if count < 6 {
-                                    browser.add_tab(Some(url), window, cx);
-                                }
-                                browser.tabs.len() > count
-                            } else {
-                                true
-                            };
-                            window.activate();
-                            let _ = request.reply.send(accepted);
-                        })
-                    })
-                    .is_err()
-                {
-                    return;
-                }
+        window.activate();
+        !requested || self.tabs.len() > count
+    }
+
+    pub fn owns_event(&self, event: &BrowserEvent) -> bool {
+        match event {
+            BrowserEvent::ActivateTarget(id) | BrowserEvent::CloseTarget(id) => {
+                self.tab_for_target(id).is_some()
             }
-            let _ = cx.update(|_, cx| cx.quit());
-        })
-        .detach();
+            BrowserEvent::ClosePopup(popup) => self.tabs.iter().any(|tab| {
+                tab.connection
+                    .as_ref()
+                    .and_then(|c| c.window_identity.auxiliary_window())
+                    == Some(popup)
+            }),
+            BrowserEvent::Popup(popup) => {
+                popup.browsing_context_name.as_ref().is_some_and(|name| {
+                    self.tabs.iter().any(|tab| {
+                        tab.connection
+                            .as_ref()
+                            .is_some_and(|c| c.window_identity.name() == name)
+                    })
+                })
+            }
+            BrowserEvent::OpenTarget(..) => false,
+        }
     }
 
     fn current(&self) -> Option<&Tab> {
@@ -331,7 +342,7 @@ impl BrowserWindow {
         }
     }
 
-    fn receive_host_event(
+    pub fn receive_host_event(
         &mut self,
         event: BrowserEvent,
         window: &mut Window,
@@ -547,7 +558,7 @@ impl BrowserWindow {
         self.surface.update(cx, |surface, cx| {
             surface.select_tab(tab.connection.as_ref(), zoom, document, window, cx)
         });
-        window.set_window_title(&tab.window_title());
+        window.set_window_title(&crate::titora::title(tab.window_title()));
         self.update_address(true, window, cx);
         match focus {
             TabFocus::Address => self.focus_address(window, cx),
@@ -668,7 +679,7 @@ impl BrowserWindow {
             let title = self
                 .current()
                 .map_or_else(|| crate::titora::NAME.to_owned(), Tab::window_title);
-            window.set_window_title(&title);
+            window.set_window_title(&crate::titora::title(title));
         }
         // A foreground commit must leave a background tab's menu alone.
         if document_changed || entered_error {
@@ -1454,6 +1465,7 @@ pub fn bind_keys(cx: &mut App) {
             ToggleDevTools,
             None,
         ),
+        KeyBinding::new(&format!("{modifier}-n"), NewWindow, None),
         KeyBinding::new(&format!("{modifier}-t"), NewTab, None),
         KeyBinding::new(&format!("{modifier}-w"), CloseTab, None),
         KeyBinding::new(&format!("{modifier}-shift-t"), ReopenTab, None),
@@ -1471,6 +1483,7 @@ pub fn bind_keys(cx: &mut App) {
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.set_menus(vec![Menu::new(crate::titora::NAME).items([
+        MenuItem::action("New Window", NewWindow),
         MenuItem::action("Downloads", ShowDownloads),
         MenuItem::action("Developer Tools", ToggleDevTools),
         MenuItem::action("Inspect Element", InspectElement),

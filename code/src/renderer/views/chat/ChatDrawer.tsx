@@ -1,3 +1,4 @@
+import { NextCli } from '../../components/CliSource'
 import { useI18n } from '../../i18n'
 import { useDismiss } from '../../components/useDismiss'
 import { useState, useCallback, useEffect, useRef } from 'react'
@@ -177,7 +178,7 @@ export function ChatDrawer({ onClose, onInstall }: Props) {
           {newMenuOpen && (
             <div
               style={{
-                position: 'absolute', top: 32, right: 0, minWidth: 160,
+                position: 'absolute', top: 32, right: 0, minWidth: 204,
                 background: 'var(--bg-secondary)', border: '1px solid var(--border)',
                 borderRadius: 6, padding: 4, zIndex: 30,
                 boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
@@ -194,7 +195,7 @@ export function ChatDrawer({ onClose, onInstall }: Props) {
                 onMouseEnter={(e) => (e.currentTarget).style.background = 'var(--bg-hover)'}
                 onMouseLeave={(e) => (e.currentTarget).style.background = 'transparent'}
               >
-                + {t('chat.newClaude')}
+                + {t('chat.newClaude')}<NextCli engine="claude" />
               </button>
               <button
                 data-testid="create-codex"
@@ -207,7 +208,7 @@ export function ChatDrawer({ onClose, onInstall }: Props) {
                 onMouseEnter={(e) => (e.currentTarget).style.background = 'var(--bg-hover)'}
                 onMouseLeave={(e) => (e.currentTarget).style.background = 'transparent'}
               >
-                + {t('chat.newCodex')}
+                + {t('chat.newCodex')}<NextCli engine="codex" />
               </button>
             </div>
           )}
@@ -258,7 +259,7 @@ export function ChatDrawer({ onClose, onInstall }: Props) {
             onMouseEnter={(e) => (e.currentTarget).style.background = 'var(--bg-hover)'}
             onMouseLeave={(e) => (e.currentTarget).style.background = 'transparent'}
           >
-            + {t('chat.newClaude')}
+            + {t('chat.newClaude')}<NextCli engine="claude" />
           </div>
           <div
             onClick={() => void createNewChat('codex')}
@@ -270,7 +271,7 @@ export function ChatDrawer({ onClose, onInstall }: Props) {
             onMouseEnter={(e) => (e.currentTarget).style.background = 'var(--bg-hover)'}
             onMouseLeave={(e) => (e.currentTarget).style.background = 'transparent'}
           >
-            + {t('chat.newCodex')}
+            + {t('chat.newCodex')}<NextCli engine="codex" />
           </div>
 
           {groups.length === 0 && (

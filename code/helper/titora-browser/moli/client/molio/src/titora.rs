@@ -32,21 +32,27 @@ struct Startup {
     locale: String,
     chinese: bool,
     fixture: bool,
+    #[serde(default)]
+    label: String,
 }
 
 struct Settings {
     proxy: Option<String>,
     locale: String,
     zone: String,
+    label: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Open {
+    #[serde(default, rename = "newWindow")]
+    new_window: bool,
     url: String,
 }
 
 pub struct Request {
+    pub new_window: bool,
     pub url: Option<Url>,
     pub reply: oneshot::Sender<bool>,
 }
@@ -135,6 +141,7 @@ pub fn initialize(cli: &mut Cli) -> Result<()> {
         SETTINGS
             .set(Settings {
                 proxy,
+                label: msg.label,
                 locale: msg.locale,
                 zone: std::env::var("TZ").unwrap_or_default(),
             })
@@ -211,12 +218,19 @@ pub fn requests() -> Result<mpsc::Receiver<Request>> {
                 {
                     break;
                 }
-                let Ok(Open { url }) = read_message(&mut input) else {
+                let Ok(Open { url, new_window }) = read_message(&mut input) else {
                     break;
                 };
                 let Ok(url) = destination(&url) else { break };
                 let (reply, ack) = oneshot::channel();
-                if tx.blocking_send(Request { url, reply }).is_err() {
+                if tx
+                    .blocking_send(Request {
+                        url,
+                        reply,
+                        new_window,
+                    })
+                    .is_err()
+                {
                     break;
                 }
                 let Ok(result) = ack.blocking_recv() else {
@@ -226,4 +240,12 @@ pub fn requests() -> Result<mpsc::Receiver<Request>> {
             }
         })?;
     Ok(rx)
+}
+
+pub fn title(title: String) -> String {
+    if let Some(s) = SETTINGS.get().filter(|s| !s.label.is_empty()) {
+        format!("[{}] {title}", s.label)
+    } else {
+        title
+    }
 }
