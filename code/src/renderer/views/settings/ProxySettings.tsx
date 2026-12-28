@@ -11,6 +11,7 @@ export function ProxySettings({ dirty, visible }: { dirty: (changed: boolean) =>
   const { t } = useI18n()
   const environment = useNetworkStore(s => s.environment)
   const { access } = environment.appProxy ?? {}
+  const linux = window.api.platform === 'linux'
   const api = window.api.network
   const [saved, setSaved] = useState<NetworkAccess>()
   const [draft, setDraft] = useState<NetworkPolicy>()
@@ -78,20 +79,20 @@ export function ProxySettings({ dirty, visible }: { dirty: (changed: boolean) =>
     }
   }
   const toggle = (name: 'extras' | 'fixed') => <button type="button" className="desktop-switch" role="switch"
-    aria-label={t(name === 'extras' ? 'policy.extras' : 'policy.fixed')} aria-checked={draft[name]}
+    aria-label={t(name === 'fixed' ? 'policy.fixed' : linux ? 'linux.chat' : 'policy.extras')} aria-checked={draft[name]}
     onClick={() => update({ [name]: !draft[name] })} />
   return <div className="network-settings proxy-settings">
-    <div className="policy-tabs">
+    {!linux && <div className="policy-tabs">
       {(['routing', 'ports', 'mac'] as const).map(key => <button key={key} aria-pressed={page === key}
         onClick={() => { setPage(key); setMessage(''); setError('') }}>{t(`policy.${key}`)}</button>)}
-    </div>
+    </div>}
     <fieldset key={page} disabled={busy || !!confirmation} className="policy-body settings-scroll">
       {page === 'routing' && <>
         <div className="policy-line">
-          <div><strong>{t('policy.scope')}</strong><p>{t('policy.scopeHint')}</p></div>
+          <div><strong>{t(linux ? 'linux.shell' : 'policy.scope')}</strong><p>{t('policy.scopeHint')}</p></div>
         </div>
         <div className="policy-line">
-          <div><strong>{t('policy.extras')}</strong><p>{t('policy.extraHint')}</p></div>
+          <div><strong>{t(linux ? 'linux.chat' : 'policy.extras')}</strong><p>{t(linux ? 'linux.chatHint' : 'policy.extraHint')}</p></div>
           {toggle('extras')}
         </div>
         <div className="policy-line">
@@ -143,7 +144,7 @@ export function ProxySettings({ dirty, visible }: { dirty: (changed: boolean) =>
     </fieldset>
     {(page !== 'mac' || changed || error) && <div className="policy-footer">
       <p role="status" className={error ? 'node-error' : ''}>{error || (confirmation ?
-        t(confirmation === 'share' ? 'policy.shareWarn' : confirmation === 'apply' ? 'policy.applyWarn'
+        t(confirmation === 'share' ? 'policy.shareWarn' : confirmation === 'apply' ? (linux ? 'linux.apply' : 'policy.applyWarn')
           : confirmation === 'rotate' ? 'policy.rotateWarn' : 'policy.secretWarn') : message || (changed ? t('policy.pending') : t('policy.all')))}</p>
       {confirmation ? <>
         <button className="settings-action" onClick={() => confirm(undefined)}>{t('network.cancel')}</button>

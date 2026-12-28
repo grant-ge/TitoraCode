@@ -144,6 +144,6 @@ fn watch(mut output: std::process::ChildStdout) {
     }
 }
 
-// The only supported package is macOS arm64. Never run a core unsupervised.
+// Never run a core unsupervised.
 #[cfg(not(unix))]
 fn watch(_: std::process::ChildStdout) {}

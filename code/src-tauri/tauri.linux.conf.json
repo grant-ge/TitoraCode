@@ -2,6 +2,12 @@
   "bundle": {
     "active": true,
     "targets": ["deb"],
+    "linux": {
+      "deb": {
+        "depends": ["curl", "ca-certificates", "libsecret-tools"],
+        "recommends": ["gnome-keyring"]
+      }
+    },
     "category": "DeveloperTool",
     "shortDescription": "Terminal workspace for Claude Code and Codex"
   }

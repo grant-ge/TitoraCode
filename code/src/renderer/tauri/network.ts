@@ -17,6 +17,10 @@ const errors: Record<string, TranslationKey> = {
   invalid_address: 'nodes.hint', cancelled: 'nodes.cancelled',
 }
 function message(code: unknown) {
+  if (typeof window !== 'undefined' && window.api?.platform === 'linux') {
+    if (code === 'keychain_unavailable') return getT()('linux.keyring')
+    if (code === 'network_unavailable') return getT()('linux.unavailable')
+  }
   const rule = /^invalid_rule:(\d+)$/.exec(String(code))
   if (rule) return getT()('policy.badRule', { line: rule[1] })
   return getT()(errors[String(code)] || 'network.error')

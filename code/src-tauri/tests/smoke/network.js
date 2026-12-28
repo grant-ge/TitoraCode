@@ -17,6 +17,47 @@ window.checkNetwork = async waitFor => {
   assert(catalog.nodes.join() === 'Tokyo A,新加坡 B,Offline,Bad gateway', 'catalog')
   const choice = index => ({ id: catalog.id, nodes: catalog.nodes[index] })
   profile.choice = choice(0)
+  if (window.api.platform === 'linux') {
+    assert(!window.api.deviceTunnel, 'no macOS tunnel on Linux')
+    const delays = await nodes.measure(id(), catalog.id, 'nodes', undefined, () => {})
+    assert(delays.some(n => n.name === choice(0).nodes && n.delay != null), 'Linux latency check')
+    await success(network.save(profile), 'save subscription')
+    await success(nodes.resume(), 'connect subscription')
+    assert(await ip() === '198.51.100.1', 'first exit')
+    const shell = await pty.create({ cwd: window.testProject })
+    assert(shell.id && shell.environmentKey === 'proxy:jp', 'proxied shell')
+    let output = ''
+    const token = id()
+    const off = pty.subscribe(shell.id, token, data => {
+      output += data
+      pty.consumed(shell.id, token, data.length)
+    })
+    const check = async last => {
+      output = ''
+      pty.write(shell.id, '/usr/bin/curl -q -fsS --max-time 3 http://exit.test/ip\r')
+      await waitFor(() => output.includes('198.51.100.' + last), 'Linux shell exit ' + last)
+    }
+    try {
+      await check(1)
+      await success(nodes.select(choice(1)), 'switch')
+      await check(2)
+      assert(!(await nodes.select(choice(3))).success, 'reject broken exit')
+      assert(await ip() === '198.51.100.2', 'preserve working exit')
+      await check(2)
+      const saved = await network.access()
+      await network.policy({ ...saved.policy, mode: 'global', extras: true }, saved.revision)
+      await check(2)
+    } finally {
+      off()
+      await pty.killAll()
+    }
+    await success(network.stop(), 'stop subscription')
+    await success(network.enable({ ...profile, choice: undefined, proxyUrl: window.testSubscription }), 'fixed HTTP proxy')
+    assert(await ip() === '203.0.113.8', 'fixed exit')
+    await success(network.stop(), 'stop fixed proxy')
+    assert((await network.state()).phase === 'off', 'restore system network')
+    return
+  }
   if (window.testProjects) return window.soakProjects({ profile, choice, ip, success, assert, waitFor })
   if (window.testSoakSeconds) return window.soakNetwork({ profile, choice, ip, success, assert })
   const { browser } = window.api

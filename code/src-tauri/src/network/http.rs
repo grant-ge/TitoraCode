@@ -10,7 +10,7 @@ use tokio::{
     time::timeout,
 };
 
-// The macOS system client uses the platform trust store. No shell, curlrc,
+// The system client uses the platform trust store. No shell, curlrc,
 // inherited proxy or credentials in argv. Bound even a chunked response.
 async fn fetch(
     url: &str,

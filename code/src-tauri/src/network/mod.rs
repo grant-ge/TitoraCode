@@ -36,6 +36,11 @@ fn isolated() -> bool {
     cfg!(debug_assertions) && std::env::var_os("TITORA_TAURI_SMOKE").is_some()
 }
 
+const SUPPORTED: bool = cfg!(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+));
+
 struct Live {
     core: Arc<Core>,
     saved: Saved,
@@ -104,13 +109,14 @@ impl Network {
     }
 
     pub fn tunnel_capable(&self) -> bool {
-        isolated()
-            || (self.binary == std::path::Path::new(titora_tunnel::USER_CORE)
-                && std::path::Path::new(titora_tunnel::SERVICE).exists())
+        cfg!(target_os = "macos")
+            && (isolated()
+                || (self.binary == std::path::Path::new(titora_tunnel::USER_CORE)
+                    && std::path::Path::new(titora_tunnel::SERVICE).exists()))
     }
 
     pub fn available(&self) -> bool {
-        cfg!(all(target_os = "macos", target_arch = "aarch64")) && self.binary.is_file()
+        SUPPORTED && self.binary.is_file()
     }
     #[cfg(debug_assertions)]
     pub fn crash_for_test(&self) {

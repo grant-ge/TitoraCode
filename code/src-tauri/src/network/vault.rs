@@ -36,12 +36,78 @@ fn keychain(service: &str, create: bool) -> Result<Vec<u8>, String> {
         _ => Err("keychain_unavailable".into()),
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn keychain(service: &str, create: bool) -> Result<Vec<u8>, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    // Called on the blocking pool. Bound any interactive keyring prompt and
+    // keep the key out of argv, the environment and diagnostic output.
+    const ERROR: &str = "keychain_unavailable";
+    let run = |input: Option<&[u8]>| -> std::io::Result<(Option<i32>, Vec<u8>)> {
+        let mut cmd = Command::new("/usr/bin/timeout");
+        cmd.args(["-k", "1s", "20s", "/usr/bin/secret-tool"]);
+        if input.is_some() {
+            cmd.args(["store", "--label=TitoraCode network profiles"]);
+        } else {
+            cmd.arg("lookup");
+        }
+        let mut child = cmd
+            .args(["application", service, "account", "profiles-v2"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut output = Vec::new();
+        let io = (|| -> std::io::Result<()> {
+            let mut stdin = child.stdin.take().unwrap();
+            if let Some(key) = input {
+                stdin.write_all(STANDARD.encode(key).as_bytes())?;
+            }
+            drop(stdin);
+            child
+                .stdout
+                .take()
+                .unwrap()
+                .take(64)
+                .read_to_end(&mut output)?;
+            Ok(())
+        })();
+        let status = child.wait()?;
+        io?;
+        Ok((status.code(), output))
+    };
+    let (status, value) = run(None).map_err(|_| ERROR)?;
+    if status == Some(0) {
+        let encoded = value.strip_suffix(b"\n").unwrap_or(&value);
+        return STANDARD.decode(encoded).map_err(|_| ERROR.to_owned());
+    }
+    // Never replace a key for an existing encrypted profile.
+    if !create || status != Some(1) || !value.is_empty() {
+        return Err(ERROR.into());
+    }
+    let key = random::<32>()?;
+    if run(Some(&key)).map_err(|_| ERROR)?.0 != Some(0) {
+        return Err(ERROR.into());
+    }
+    Ok(key.to_vec())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn keychain(_: &str, _: bool) -> Result<Vec<u8>, String> {
     Err("keychain_unavailable".into())
 }
 
 impl Vault {
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn test_keyring(path: PathBuf, service: &'static str) -> Self {
+        Self {
+            service,
+            ..Self::new(path, false)
+        }
+    }
+
     pub fn new(path: PathBuf, isolated: bool) -> Self {
         let key = if isolated {
             Some(LessSafeKey::new(
@@ -118,6 +184,13 @@ impl Vault {
         }
         let dir = self.path.parent().ok_or("storage_error")?;
         crate::private_dir(dir).map_err(|_| "storage_error")?;
+        // Two Linux windows must not race to initialize the same keyring item.
+        #[cfg(target_os = "linux")]
+        let _lock = {
+            let lock = fs::File::open(dir).map_err(|_| "storage_error")?;
+            lock.try_lock().map_err(|_| "network_busy")?;
+            lock
+        };
         let mut data = serde_json::to_vec(saved).map_err(|_| "storage_error")?;
         if data.len() as u64 + 64 > MAX_FILE {
             return Err("library_full".into());

@@ -11,6 +11,17 @@ vi.mock('../../src/renderer/i18n', () => ({ getT: () => (key: string) => key }))
 const { network, nodes } = networkBridge
 afterEach(() => vi.resetAllMocks())
 
+it('points Linux users to the desktop keyring and app proxy', async () => {
+  vi.stubGlobal('window', { api: { platform: 'linux' } })
+  try {
+    vi.mocked(invoke).mockRejectedValueOnce('keychain_unavailable').mockRejectedValueOnce('network_unavailable')
+    await expect(network.profile()).rejects.toThrow('linux.keyring')
+    await expect(nodes.resume()).resolves.toEqual({ success: false, error: 'linux.unavailable' })
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('cancels only the matching preview job and keeps connection cancellation separate', async () => {
   vi.mocked(invoke).mockResolvedValue(undefined)
   await nodes.cancel('preview')

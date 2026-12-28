@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const archives = process.env.TITORA_MIHOMO_ARCHIVES
-it.skipIf(!archives || process.platform !== 'darwin' || process.arch !== 'arm64')(
+it.skipIf(!archives || !['darwin-arm64', 'linux-x64'].includes(process.platform + '-' + process.arch))(
   'publishes a new Mihomo inode and rejects invalid rules before touching the active bundle', () => {
     const root = mkdtempSync(join(tmpdir(), 'titora-bundle-'))
     const bin = join(root, 'mihomo', 'mihomo')

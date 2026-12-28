@@ -9,6 +9,7 @@ type MenuAction = NodeChoice | ProfileSummary | 'stop' | 'resume'
 
 export function NodeMenu({ onSettings }: { onSettings: () => void }) {
   const { t } = useI18n()
+  const linux = window.api.platform === 'linux'
   const { environment, testing, setTesting } = useNetworkStore()
   const { actualIp, latencyMs } = environment.appProxy ?? {}
   const { phase, choice, hasProfile, regional } = environment
@@ -95,7 +96,7 @@ export function NodeMenu({ onSettings }: { onSettings: () => void }) {
     </div>}
     {active && actualIp && regional.source !== 'system' &&
       <div className="network-region-hint" data-testid="active-region">
-        {'locale' in regional ? t('region.active', { locale: regional.locale, zone: regional.timeZone }) : t('region.unknown')}
+        {'locale' in regional ? t(linux ? 'linux.active' : 'region.active', { locale: regional.locale, zone: regional.timeZone }) : t(linux ? 'linux.unknown' : 'region.unknown')}
       </div>}
     {choice && (active || busy) && <NodePicker immediate choice={choice} disabled={locked} onMeasuring={setMeasuring}
       onChange={next => {

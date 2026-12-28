@@ -1,4 +1,4 @@
-// macOS arm64 network resources. Never reuse another application's installed core.
+// Never reuse another application's installed core.
 const { createHash } = require('node:crypto')
 const { execFileSync } = require('node:child_process')
 const { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } = require('node:fs')
@@ -7,11 +7,23 @@ const { gunzipSync } = require('node:zlib')
 
 const version = 'v1.19.35'
 const manifest = require('./mihomo-resources.json')
+const targets = {
+  'darwin-arm64': {
+    asset: 'darwin-arm64', report: 'darwin arm64', binary: manifest.mihomo,
+    archive: '82964a173f0c8741e22cf361dd9b78da1e8840c02ec0a1af6b5aa849a684aed7',
+  },
+  'linux-x64': {
+    asset: 'linux-amd64-v1', report: 'linux amd64', binary: manifest['linux-amd64'],
+    archive: '9380a643f794c115f4ac25ee6a78267e88992290222dea2b3e3523ae5e622ccb',
+  },
+}
+const target = targets[process.platform + '-' + process.arch]
+if (!target) throw new Error('Unsupported Mihomo platform')
 const rules = manifest.revision
 const raw = 'https://raw.githubusercontent.com/MetaCubeX/'
 const files = [
-  ['mihomo.gz', '82964a173f0c8741e22cf361dd9b78da1e8840c02ec0a1af6b5aa849a684aed7',
-    'https://github.com/MetaCubeX/mihomo/releases/download/' + version + '/mihomo-darwin-arm64-' + version + '.gz'],
+  ['mihomo.gz', target.archive,
+    'https://github.com/MetaCubeX/mihomo/releases/download/' + version + '/mihomo-' + target.asset + '-' + version + '.gz'],
   ['LICENSE', '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986', raw + 'mihomo/' + version + '/LICENSE'],
   ['geoip-cn.mrs', manifest['geoip-cn.mrs'], raw + 'meta-rules-dat/' + rules + '/geo/geoip/cn.mrs'],
   ['geosite-cn.mrs', manifest['geosite-cn.mrs'], raw + 'meta-rules-dat/' + rules + '/geo/geosite/cn.mrs'],
@@ -52,7 +64,7 @@ function engine(digest, url, cache, stage) {
     if (!process.env.TITORA_MIHOMO_ARCHIVES || error.code !== 'ENOENT') throw error
     binary = readFileSync(join(process.env.TITORA_MIHOMO_ARCHIVES, 'mihomo'))
   }
-  if (createHash('sha256').update(binary).digest('hex') !== manifest.mihomo) throw new Error('Checksum mismatch: mihomo')
+  if (createHash('sha256').update(binary).digest('hex') !== target.binary) throw new Error('Checksum mismatch: mihomo')
   return binary
 }
 
@@ -74,7 +86,7 @@ module.exports = function bundleMihomo(resources) {
       ...files.map(([, hash, url]) => hash + '  ' + url),
     ].join('\n'))
     const report = execFileSync(join(stage, 'mihomo'), ['-v'], { encoding: 'utf8', timeout: 5000 })
-    if (!report.includes('Mihomo Meta ' + version + ' darwin arm64')) throw new Error('Unexpected Mihomo version')
+    if (!report.includes('Mihomo Meta ' + version + ' ' + target.report)) throw new Error('Unexpected Mihomo version')
     // Same-volume rename preserves open file handles on the previous inode.
     for (const name of [...files.slice(1).map(([name]) => name), 'sources.txt', 'mihomo']) {
       renameSync(join(stage, name), join(dir, name))

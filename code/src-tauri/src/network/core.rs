@@ -68,7 +68,12 @@ pub fn check_binary(path: &Path) -> Result<(), String> {
         .map(|b| format!("{b:02x}"))
         .collect();
     let manifest: Value = serde_json::from_str(MANIFEST).map_err(|_| "core_invalid")?;
-    if manifest["mihomo"].as_str() != Some(value.as_str()) {
+    let key = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        "linux-amd64"
+    } else {
+        "mihomo"
+    };
+    if !super::SUPPORTED || manifest[key].as_str() != Some(value.as_str()) {
         #[cfg(target_os = "macos")]
         if signed_bundled_engine(path).is_some() {
             return Ok(());

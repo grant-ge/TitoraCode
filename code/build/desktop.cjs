@@ -1,12 +1,12 @@
-// The bundled core currently targets Apple Silicon only. Keep the Rust
-// workspace buildable on other platforms without fetching a macOS executable.
+// Only fetch cores for native builds with pinned artifacts.
 const { spawnSync } = require('node:child_process')
 const { join } = require('node:path')
 
 const mode = process.argv[2]
 if (!['dev', 'build', 'pack'].includes(mode)) throw Error('Unknown desktop command')
 const mac = process.platform === 'darwin'
-const network = mac && process.arch === 'arm64'
+const network = (mac && process.arch === 'arm64') ||
+  (process.platform === 'linux' && process.arch === 'x64')
 const run = (command, args) => {
   const child = spawnSync(command, args, { stdio: 'inherit' })
   if (child.error) throw child.error

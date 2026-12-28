@@ -255,13 +255,37 @@ fn invalid_edit_cannot_replace_the_committed_profile() {
     assert!(committed.current().unwrap().profile.key == Some(key));
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-fn arbitrary_binary_is_not_a_signed_bundled_engine() {
+#[cfg(unix)]
+fn arbitrary_binary_is_not_a_bundled_engine() {
     assert_eq!(
         core::check_binary(std::path::Path::new("/bin/sh")).unwrap_err(),
         "core_invalid"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a disposable Secret Service desktop session"]
+fn linux_keyring_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("network.enc");
+    let service = "com.titora.code.tests.linux-keyring";
+    let reopen = || Vault::test_keyring(path.clone(), service);
+    let mut book = Library::default();
+    book.put(snapshot(), true).unwrap();
+    reopen().save(&book).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("private-material"));
+    let restored = reopen().load().unwrap().unwrap();
+    assert_eq!(restored.summary(), book.summary());
+    assert!(std::process::Command::new("/usr/bin/secret-tool")
+        .args(["clear", "application", service, "account", "profiles-v2"])
+        .status()
+        .unwrap()
+        .success());
+    assert!(matches!(reopen().load(), Err(e) if e == "keychain_unavailable"));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
 }
 
 #[test]
@@ -292,7 +316,7 @@ async fn udp_association_returns_core_port_and_retires_with_route() {
     };
     let binary =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist/tauri-assets/mihomo/mihomo");
-    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) || !binary.exists() {
+    if !SUPPORTED || !binary.exists() {
         return;
     }
     core::check_binary(&binary).unwrap();

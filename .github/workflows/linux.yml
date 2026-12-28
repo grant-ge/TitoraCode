@@ -13,6 +13,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  network:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: code
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.21.1
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libsecret-tools gnome-keyring xvfb xauth
+          npm ci --registry=https://registry.npmjs.org
+          npm run tauri:assets
+          npm run tauri:ui
+      - name: Verify core integrity and network tests
+        run: |
+          TITORA_MIHOMO_ARCHIVES="$PWD/dist/tauri-assets/.archives" npm test
+          cargo test --locked --manifest-path src-tauri/Cargo.toml network::
+      - name: Check encrypted profile recovery in a disposable keyring
+        run: |
+          dbus-run-session -- bash -euc '
+            export XDG_RUNTIME_DIR=$(mktemp -d)
+            printf "%s" test | gnome-keyring-daemon --unlock --components=secrets
+            cargo test --locked --manifest-path src-tauri/Cargo.toml linux_keyring_round_trip -- --ignored
+          '
+      - name: Test subscription, switching, rollback and shell traffic with local exits
+        run: TITORA_NETWORK_ONLY=1 xvfb-run -a dbus-run-session -- node tests/bench/tauri-network.cjs
+
   package:
     runs-on: ubuntu-24.04
     # Keep the glibc baseline compatible with Debian 12.
@@ -53,6 +88,14 @@ jobs:
           cd output
           dpkg-deb -I ./*.deb
           apt-get install -y ./*.deb
+          engine=$(dpkg -L titora-code-preview | grep '/mihomo/mihomo$')
+          test -x "$engine"
+          "$engine" -v | grep -F 'Mihomo Meta v1.19.35 linux amd64'
+          for resource in mihomo geoip-cn.mrs geosite-cn.mrs LICENSE sources.txt; do
+            cmp "../code/dist/tauri-assets/mihomo/$resource" "$(dirname "$engine")/$resource"
+          done
+          test -x /usr/bin/secret-tool
+          test -x /usr/bin/curl
           ldd /usr/bin/titora-desktop | tee /tmp/libraries
           if grep -q "not found" /tmp/libraries; then exit 1; fi
           sha256sum ./*.deb > SHA256SUMS.txt

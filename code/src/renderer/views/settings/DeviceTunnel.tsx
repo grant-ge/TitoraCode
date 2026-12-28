@@ -30,7 +30,7 @@ export function DeviceTunnel({ expanded = false, verified = false }: { expanded?
       window.removeEventListener('network-service-change', inspect)
     }
   }, [change, verified])
-  if (!change || !tunnel) return <p className="network-region-hint">{t('nodes.previewScope')}</p>
+  if (!change || !tunnel) return <p className="network-region-hint">{t(window.api.platform === 'linux' ? 'linux.scope' : 'nodes.previewScope')}</p>
   const on = tunnel.phase === 'on'
   const starting = tunnel.phase === 'starting'
   const busy = starting || tunnel.phase === 'stopping' || pending
