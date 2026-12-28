@@ -58,7 +58,7 @@ export function TerminalApp() {
   const [dragOver, setDragOver] = useState(false)
   const dragCounterRef = useRef(0)
   const [showHistory, setShowHistory] = useState(false)
-  const [createError, setCreateError] = useState<{ cwd: string; message: string; engine?: Engine } | null>(null)
+  const [createError, setCreateError] = useState<{ cwd: string; message: string; engine?: Engine; resume?: boolean } | null>(null)
   const [focusRequest, requestFocus] = useState(0)
   const selectTerminal = useCallback((id: string) => {
     setShowHistory(false)
@@ -119,19 +119,20 @@ export function TerminalApp() {
     void restore()
   }, [restore])
 
-  const handleNewTab = useCallback(async (cwd?: string, engine?: Engine) => {
+  const handleNewTab = useCallback(async (cwd?: string, engine?: Engine, resume = false) => {
     const targetCwd = cwd || (tabs.length > 0 ? tabs[tabs.length - 1].cwd : DEFAULT_CWD)
 
     // Launch engines in their own PTY, never by typing into a running shell.
     setCreateError(null)
     try {
-      const result = await window.api.pty.create({ cwd: targetCwd, engine })
+      const result = await window.api.pty.create({ cwd: targetCwd, engine, resume })
       if ('error' in result) throw new Error(result.error || t('tab.createFailed'))
       setShowHistory(false)
       addTab(result)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      setCreateError({ cwd: targetCwd, engine, message: message === 'cli_missing' ? t('cli.unavailable') : message })
+      setCreateError({ cwd: targetCwd, engine, resume, message: message === 'cli_missing' || message === 'cli_config'
+        ? t('cli.unavailable') : message === 'network_unavailable' ? t('tools.networkError') : message })
       return
     }
     saveRecentProject(targetCwd)
@@ -384,7 +385,7 @@ export function TerminalApp() {
           </div>}
           {createError && <div className="terminal-notice" role="alert">
             <span>{t('tab.createFailed')} · {createError.message}</span>
-            <button onClick={() => void handleNewTab(createError.cwd, createError.engine)}>{t('setup.retry')}</button>
+            <button onClick={() => void handleNewTab(createError.cwd, createError.engine, createError.resume)}>{t('setup.retry')}</button>
             <button onClick={() => setCreateError(null)}>{t('network.cancel')}</button>
           </div>}
           {showHistory && (
@@ -400,14 +401,21 @@ export function TerminalApp() {
             <div style={{ display: showHistory ? 'none' : 'flex', flex: 1, flexDirection: 'column', minHeight: 0 }}>
               {activeTab?.isExited && <div className="terminal-notice" role="status">
                 <span>{t('tab.exited')}</span>
-                <button onClick={() => void handleNewTab(activeTab.cwd, activeTab.engine)}>{t('tab.reopen')}</button>
+                {activeTab.engine && <button onClick={() => void handleNewTab(activeTab.cwd, activeTab.engine, true)}>{t('tools.resume')}</button>}
+                <button onClick={() => void handleNewTab(activeTab.cwd, activeTab.engine)}>{t(activeTab.engine ? 'tools.new' : 'tab.reopen')}</button>
               </div>}
               {stale && activeTab.dismissedEnvironment !== environmentKey && (
                 <div role="status" className="terminal-notice">
                   <span>
-                    {t('nodes.workspaceChanged')}
+                    {activeTab.engine ? t('tools.changed', {
+                      before: activeTab.timeZone || t('tab.system'),
+                      after: 'timeZone' in environment.regional ? environment.regional.timeZone : t('tab.system'),
+                    }) : t('nodes.workspaceChanged')}
                   </span>
-                  <button onClick={() => void newTerminalHere(activeTab)}>{t('network.newHere')}</button>
+                  {activeTab.engine ? <>
+                    <button title={t('tools.resumeHint')} onClick={() => void handleNewTab(activeTab.cwd, activeTab.engine, true)}>{t('tools.resume')}</button>
+                    <button onClick={() => void handleNewTab(activeTab.cwd, activeTab.engine)}>{t('tools.new')}</button>
+                  </> : <button onClick={() => void newTerminalHere(activeTab)}>{t('network.newHere')}</button>}
                   <button onClick={() => {
                     useTerminalStore.getState().updateTab(activeTab.id, { dismissedEnvironment: environmentKey })
                     requestFocus(n => n + 1)
@@ -448,7 +456,7 @@ export function TerminalApp() {
       <StatusBar
         onHistory={() => setShowHistory(value => !value)}
         onLaunch={async engine => {
-          if (window.api.cliVersions && !(await window.api.cli.getInfo(engine, false)).installed) {
+          if (!(await window.api.cli.getInfo(engine, false)).installed) {
             setShowSettings('cli')
             return
           }

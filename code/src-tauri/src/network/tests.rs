@@ -401,3 +401,35 @@ async fn udp_association_returns_core_port_and_retires_with_route() {
     .expect("SOCKS5 UDP association timed out");
     child.kill().await.unwrap();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cli_child_receives_the_verified_route_and_zone_without_modifying_parent() {
+    let parent = std::env::var_os("TZ");
+    let route = Launch {
+        version: 9,
+        regional: Regional::resolve("exit", Some("Asia/Tokyo")),
+        proxy: Some((13131, "fixture")),
+    };
+    let env = route.environment();
+    let mut cmd = crate::cli::command("/bin/sh".into());
+    env.apply(|key, value| {
+        cmd.env(key, value);
+    });
+    let result = cmd
+        .args([
+            "-c",
+            r#"
+        test "$TZ" = Asia/Tokyo &&
+        test "$HTTP_PROXY" = "http://titora:fixture@127.0.0.1:13131" &&
+        test "$HTTPS_PROXY" = "$https_proxy" &&
+        test "$https_proxy" = "$HTTP_PROXY" &&
+        test "$NO_PROXY" = "localhost,127.0.0.1,::1"
+    "#,
+        ])
+        .status()
+        .await
+        .unwrap();
+    assert!(result.success());
+    assert_eq!(std::env::var_os("TZ"), parent);
+}

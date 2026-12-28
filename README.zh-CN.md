@@ -10,7 +10,7 @@ TitoraCode 是用 Tauri 2、Rust 和 React 开发的本地终端工作台。打�
 
 在装有 macOS 13 或更高版本的 Apple Silicon Mac 上，从 [GitHub Releases](https://github.com/grant-ge/TitoraCode/releases/latest) 下载正式版 DMG，打开后将 TitoraCode 拖入「应用程序」。升级前请保存工作并退出旧版。从 Electron 版或 Tauri 预览版升级时，需要重新导入网络配置。可使用本机已有 CLI，或在设置中安装。
 
-**Ubuntu / Debian（amd64）**　1.4.31 在右上角显示出口延时，提供网络面板和浏览器入口。1.4.30 取消六个标签页的上限。1.4.29 支持独立启动 Titora Browser，可在「设置 → 浏览器」中设为默认浏览器。1.4.27 支持在意外关机后恢复 GNOME 代理设置。1.4.26 修复了 Ubuntu 26.04 上 GTK 3 和 GTK 4 共存时的浏览器启动问题。请从 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64) 选择通过验证的 `TitoraCode-Linux-amd64`。安装、升级和各平台功能差异见 [Linux 桌面版指南](docs/linux.zh-CN.md)。
+**Ubuntu / Debian（amd64）**　1.4.32 支持查找本机 CLI、检测登录与会话环境，并可选择历史会话。1.4.31 在右上角显示出口延时，提供网络面板和浏览器入口。1.4.30 取消六个标签页的上限。1.4.29 支持独立启动 Titora Browser，可在「设置 → 浏览器」中设为默认浏览器。1.4.27 支持在意外关机后恢复 GNOME 代理设置。1.4.26 修复了 Ubuntu 26.04 上 GTK 3 和 GTK 4 共存时的浏览器启动问题。请从 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64) 选择通过验证的 `TitoraCode-Linux-amd64`。安装、升级和各平台功能差异见 [Linux 桌面版指南](docs/linux.zh-CN.md)。
 
 在 macOS 上从源码运行时，准备 Node.js 22、Rust stable 和 Xcode 命令行工具，在仓库根目录执行以下命令。
 
@@ -20,11 +20,11 @@ npm ci
 npm run dev
 ```
 
-- 打开项目后可在终端执行 `claude` 或 `codex`。macOS 可在设置中管理 CLI 版本，Linux 需自行安装并登录。
+- 打开「设置 → AI 工具」可检查本机 Codex 和 Claude Code 的路径、版本和登录状态，或手动选择程序。点击状态栏的工具名启动会话。macOS 还可管理应用内版本。Linux 需自行安装和登录，详见[本机 CLI 指南](docs/linux.zh-CN.md#使用本机的-codex-和-claude-code)。
 - 在 macOS 上关闭工作台窗口会保留任务，重新打开可继续操作。关闭标签会结束对应 Shell，退出应用会清理受管终端。
-- 默认使用系统网络。在网络设置中可保存多条固定代理和订阅，选节点、测速并核对出口。右上角网络面板可切换已保存的配置。更新订阅后，点击保存或应用才会替换原配置。连接后，默认代理内置浏览器和新终端中读取代理变量的程序。已有任务可继续运行，需要新环境时请新建终端。
+- 默认使用系统网络。在网络设置中可保存多条固定代理和订阅，选节点、测速并核对出口。右上角网络面板可切换已保存的配置。更新订阅后，点击保存或应用才会替换原配置。连接后，默认代理内置浏览器、独立 Chat 的新请求和新终端中读取代理变量的程序。已有任务可继续运行，需要新环境时请新建终端。
 - **内置浏览器**　macOS 正式版构建按需启动基于 Molio 的 Titora Browser。连接应用代理时优先使用该线路。断开后按网址遵循 macOS 手动代理与例外规则。使用 PAC 或 WPAD 时请在应用内指定代理。首页显示语言、时区和通过 GeoJS 检测的出口 IP 与估算时区。普通窗口会保留网站数据，CLI 登录窗口单独隔离。在订阅与代理中可让浏览器和新终端跟随出口地区，或手动选择。详见[浏览器与终端](docs/tauri-preview.zh-CN.md)。
-- **macOS 升级提醒**　如需沿用 Chat、CLI 登录、工具安装和应用更新的代理，请在「设置 → 网络 → 分流规则」打开「其他工作台功能」。
+- **macOS 升级提醒**　如需代理 CLI 登录、工具安装和应用更新的代理，请在「设置 → 网络 → 分流规则」打开「其他工作台功能」。
 
 ## 代理策略
 

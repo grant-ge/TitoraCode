@@ -18,7 +18,7 @@ const shared = {
   pty: 'create sessions cwd write resize kill killAll subscribe consumed onExit',
   chat: 'list create loadHistory rename delete send cancel onStream onEnd onListChanged',
   session: 'list page search delete clearAll',
-  cli: 'getInfo',
+  cli: 'getInfo choose diagnose',
   shell: 'selectDirectory openExternal openPath showItemInFolder',
   menu: 'onNewTab onCloseTab onSwitchTab onOpenFolder',
   git: 'getBranch',
@@ -59,6 +59,10 @@ it.each(Object.values(targets))('checks the $platform desktop API against the sh
   })
   expect(methods.sort()).toEqual(Object.entries(features).flatMap(([key, names]) =>
     names ? names.split(' ').map(name => key + '.' + name) : [key]).sort())
+  await window.api.cli.choose('claude', false)
+  expect(invoke).toHaveBeenLastCalledWith('cli_choose', { engine: 'claude', reset: false })
+  await window.api.cli.diagnose('codex')
+  expect(invoke).toHaveBeenLastCalledWith('cli_diagnose', { engine: 'codex' })
   if (platform === 'linux') {
     await window.api.defaultBrowser!.check()
     expect(invoke).toHaveBeenLastCalledWith('browser_default', { set: false })

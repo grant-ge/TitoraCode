@@ -201,11 +201,13 @@ pub async fn cli_change(
 pub async fn cli_versions(engine: Engine) -> Result<serde_json::Value> {
     let store = Store::new(ROOT.get().ok_or(IO)?, engine);
     let system = engine.system_executable().ok();
-    let version = match &system {
-        Some(path) => crate::cli::probe_version(path).await,
-        None => None,
-    };
     let state = store.selection();
+    let version = match &system {
+        // The current tool is already probed by cli_info. Only probe the
+        // alternative here when it can be selected from a managed release.
+        Some(path) if state.current.is_some() => crate::cli::probe_version(path).await,
+        _ => None,
+    };
     Ok(
         serde_json::json!({"system":system,"systemVersion":version,"current":state.current,"previous":state.previous,"installed":store.installed()}),
     )

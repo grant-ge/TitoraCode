@@ -424,6 +424,7 @@ fn rejects_an_invalid_directory() {
     assert!(start(
         PathBuf::from("relative"),
         None,
+        false,
         None,
         Default::default(),
         |_, _| {}
@@ -438,6 +439,7 @@ fn interactive_shell_can_resize_write_and_exit() {
     let session = start(
         std::env::temp_dir(),
         None,
+        false,
         None,
         Default::default(),
         move |id, code| tx.send((id, code)).unwrap(),
@@ -505,6 +507,7 @@ fn closing_workspace_reaps_shells_that_ignore_hangup() {
         let session = start(
             std::env::temp_dir(),
             None,
+            false,
             None,
             Default::default(),
             |_, _| {},
@@ -575,6 +578,7 @@ fn async_close_reaps_children_and_invalidates_pending_creation_even_when_empty()
     let session = start(
         std::env::temp_dir(),
         None,
+        false,
         None,
         Default::default(),
         |_, _| {},

@@ -178,3 +178,18 @@
 .browser-preferences p { font-size: 13px; line-height: 1.55; color: var(--text-secondary); }
 .browser-preferences p:empty { display: none; }
 .browser-preferences [data-state="current"] { color: var(--success-text); }
+
+.tools-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.tools-summary > div { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.tools-summary strong { color: var(--text-primary); font-size: 13px; }
+.tools-summary p, .tool-report { margin-top: 5px; }
+.tool-path { display: block; overflow-wrap: anywhere; margin: 0 0 10px; }
+.tool-versions { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
+.cli-version .node-error { margin-top: 8px; }

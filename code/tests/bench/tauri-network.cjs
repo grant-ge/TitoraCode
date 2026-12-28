@@ -116,6 +116,22 @@ async function main() {
   if (metrics) execFileSync('cargo', ['build', ...args], { stdio: 'inherit' })
   const env = projects ? { PATH: process.env.PATH, LANG: 'en_US.UTF-8', ...await require('./local-model.cjs')(serve) } : { ...process.env }
   if (!projects) delete env.TITORA_TEST_MODEL_PORT
+  if (process.platform === 'linux' && !projects) {
+    // Only fixtures can answer status queries. Never consult developer accounts.
+    const fs = require('node:fs')
+    const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'titora-cli-fixture-'))
+    process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
+    fs.writeFileSync(dir + '/codex', `#!/bin/sh
+if [ "$1" = "--version" ]; then echo 'codex-cli 0.180.0'; exit 0; fi
+[ "$*" = "login status" ] && [ -n "$https_proxy" ] && [ "$HTTPS_PROXY" = "$https_proxy" ] || exit 2
+case "$TZ" in
+  Asia/Tokyo) echo 'Logged in using ChatGPT' >&2 ;;
+  Asia/Singapore) echo 'Not logged in' >&2; exit 1 ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o700 })
+    env.PATH = dir + ':' + env.PATH
+  }
   const child = spawn(metrics ? metrics.binary : 'cargo', metrics
     ? ['launch', require('node:path').resolve('src-tauri/target/debug/titora-desktop')]
     : ['run', ...args], {

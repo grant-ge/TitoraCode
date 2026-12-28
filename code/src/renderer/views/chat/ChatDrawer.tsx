@@ -38,7 +38,7 @@ export function ChatDrawer({ onClose, onInstall }: Props) {
     creatingRef.current = true
     setError('')
     try {
-      if (window.api.cliVersions && !(await window.api.cli.getInfo(engine, false)).installed) {
+      if (!(await window.api.cli.getInfo(engine, false)).installed) {
         if (creatingRef.current) onInstall()
         return
       }

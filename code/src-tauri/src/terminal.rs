@@ -617,6 +617,8 @@ fn shell_environment(cmd: &mut CommandBuilder) {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    cli::desktop_session(|key, value| cmd.env(key, value));
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "TitoraCode");
@@ -625,6 +627,7 @@ fn shell_environment(cmd: &mut CommandBuilder) {
 fn start(
     cwd: PathBuf,
     engine: Option<Engine>,
+    resume: bool,
     history: Option<&History>,
     env: crate::network::Environment,
     on_exit: impl FnOnce(String, u32) + Send + 'static,
@@ -645,8 +648,19 @@ fn start(
     #[cfg(windows)]
     let mut cmd = CommandBuilder::new("powershell.exe");
     let executable = engine.map(Engine::executable).transpose()?;
+    if resume && engine.is_none() {
+        return Err("cli_missing".into());
+    }
     if let Some(path) = &executable {
         cmd = CommandBuilder::new(path);
+        if resume {
+            // Always open the CLI picker. Multiple tabs can share the same
+            // directory, so automatically resuming the latest session is unsafe.
+            cmd.arg(match engine {
+                Some(Engine::Claude) => "--resume",
+                _ => "resume",
+            });
+        }
         #[cfg(debug_assertions)]
         if std::env::var_os("TITORA_TAURI_SMOKE").is_some() {
             cmd.arg("--version");
@@ -752,15 +766,23 @@ pub async fn pty_create(
     history: State<'_, Arc<History>>,
     network: State<'_, Arc<crate::Network>>,
     engine: Option<Engine>,
+    resume: Option<bool>,
     cwd: PathBuf,
 ) -> Result<Metadata, String> {
     let generation = state.generation.load(std::sync::atomic::Ordering::Relaxed);
     let env = network.environment()?;
     let history = history.inner().clone();
     let session = tauri::async_runtime::spawn_blocking(move || {
-        start(cwd, engine, Some(&history), env, move |id, code| {
-            let _ = app.emit("pty-exit", serde_json::json!({"id":id,"exitCode":code}));
-        })
+        start(
+            cwd,
+            engine,
+            resume.unwrap_or(false),
+            Some(&history),
+            env,
+            move |id, code| {
+                let _ = app.emit("pty-exit", serde_json::json!({"id":id,"exitCode":code}));
+            },
+        )
     })
     .await
     .map_err(|e| e.to_string())??;

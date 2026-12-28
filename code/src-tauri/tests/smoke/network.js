@@ -43,6 +43,15 @@ window.checkNetwork = async waitFor => {
     await success(nodes.resume(), 'connect subscription')
     assert(await ip() === '198.51.100.1', 'first exit')
     assert((await network.state()).regional.timeZone === 'Asia/Tokyo', 'Linux exit time zone')
+    const checkTool = async (zone, expected) => {
+      if (window.testProjects) return
+      const info = await window.api.cli.getInfo('codex', false)
+      assert(info.source === 'auto' && info.path.includes('/titora-cli-fixture-'), 'isolated CLI fixture')
+      const result = await window.api.cli.diagnose('codex')
+      assert(result.proxied && result.timeZone === zone && result.loggedIn === expected, 'CLI environment ' + zone)
+      assert(!JSON.stringify(result).includes('127.0.0.1'), 'no proxy credentials in CLI report')
+    }
+    await checkTool('Asia/Tokyo', true)
     const checkMode = async mode => {
       document.querySelector('[data-testid="network-indicator"]').click()
       await waitFor(() => document.querySelector('[data-testid="active-routing"]')?.dataset.mode === mode, 'active routing ' + mode)
@@ -97,6 +106,7 @@ window.checkNetwork = async waitFor => {
       await success(nodes.select(choice(1), { version, mode: 'global' }), 'switch node and mode')
       await checkMode('global')
       assert((await network.state()).regional.timeZone === 'Asia/Singapore', 'Linux exit time zone changed')
+      await checkTool('Asia/Singapore', false)
       await check(2)
       assert(!(await nodes.select(choice(3), { version: (await network.state()).version, mode: 'rules' })).success, 'reject broken exit')
       await checkMode('global')

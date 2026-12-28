@@ -165,6 +165,8 @@ fn main() {
             updates::app_release,
             updates::cancel_release,
             cli::cli_info,
+            cli::local::cli_choose,
+            cli::diagnostics::cli_diagnose,
             versions::cli_versions,
             versions::cli_change,
             versions::cli_cancel_change,
@@ -232,6 +234,7 @@ fn main() {
                 root.clone(),
             )));
             app.manage(updates::Updates::new(root.join("updates-v1"), &app.config().identifier, app.package_info().version.clone()));
+            cli::initialize(root.join("local-tools-v1"));
             versions::initialize(root.join("cli-v1"));
             app.manage(Arc::new(Chats::new(root.join("chats"))));
             app.manage(Arc::new(History::new(root.join("recordings"))));

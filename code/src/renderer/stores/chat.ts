@@ -52,7 +52,8 @@ function errorMessageFor(code: string | undefined): string {
     case 'cancelled': return '✋ Cancelled.'
     case 'output_too_large': return 'CLI output exceeded the maximum event size.'
     case 'timeout':   return '⏱ Response timed out. Try again.'
-    case 'cli_missing': return 'CLI not found. Check your local installation and PATH.'
+    case 'cli_config':
+    case 'cli_missing': return getT()('cli.unavailable')
     case 'claude_failed': return 'Claude Code failed. Run claude in a terminal to check login and project access.'
     case 'codex_failed': return 'Codex failed. Run codex in a terminal to check login and project access.'
     case 'storage_error': return 'Could not save the conversation. Check disk space and permissions.'

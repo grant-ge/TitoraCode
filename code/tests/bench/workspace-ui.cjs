@@ -38,6 +38,7 @@ async function workspace(browser, compact, linux = false) {
       timeZone: 'Asia/Shanghai',
     }
     const chats = []
+    let custom = false
 
     const hist = { id: '1', cwd, title: 'studio', size: 2400, createdAt: Date.now(), closedAt: Date.now() }
     window.calls = []
@@ -52,6 +53,12 @@ async function workspace(browser, compact, linux = false) {
       api: {},
       async invoke(cmd, args = {}) {
         window.calls.push(cmd)
+        if (cmd === 'cli_choose') {
+          custom = !args.reset
+          return true
+        }
+        if (cmd === 'pty_create') window.created = args
+        const toolPath = custom && args.engine === 'codex' ? '/home/dev/.nvm/versions/node/v22.0.0/bin/codex' : '/usr/local/bin/' + args.engine
         if (cmd === 'network_service') {
           if (args.action === 'register') service = 'pending'
           if (args.action === 'settings') service = 'ready'
@@ -83,13 +90,13 @@ async function workspace(browser, compact, linux = false) {
             host_info: {
               mihomo: true,
               platform: linux ? 'linux' : 'darwin',
-              cliVersions: true,
+              cliVersions: !linux,
               appUpdates: true,
               homedir: '/Projects',
               tunnelCapable: linux,
               interrupted: false,
             },
-            pty_sessions: [session],
+            pty_sessions: [linux ? { ...session, engine: 'codex', environmentKey: 'proxy:cn' } : session],
             network_state: {
               profiles,
               hasProfile: true,
@@ -121,7 +128,9 @@ async function workspace(browser, compact, linux = false) {
             network_measure: nodes.map((name, i) => ({ name, delay: 36 + 17 * i })),
             desktop_login: 'off',
             app_release: { channel: 'stable', current: '1.0.0', cached: [], catalog: null },
-            cli_info: { engine: args.engine, installed: true, version: '1.2.3', path: '/bin/' + args.engine },
+            cli_info: { engine: args.engine, installed: true, version: args.engine === 'codex' ? 'codex-cli 0.180.0' : '2.1.222 (Claude Code)',
+              path: toolPath, configured: custom && args.engine === 'codex' ? toolPath : null, source: custom && args.engine === 'codex' ? 'custom' : 'auto' },
+            cli_diagnose: { version: 'codex-cli 0.180.0', path: toolPath, networkVersion: 1, loggedIn: true, proxied: true, timeZone: 'Asia/Tokyo' },
             cli_versions: {
               current: '1.2.3',
               previous: '1.1.0',
@@ -325,6 +334,24 @@ async function toolbar(browser, compact) {
   assert(await page.evaluate(() => !window.calls.some(cmd => ['network_tunnel','network_action','network_policy'].includes(cmd))))
   await id('open-browser').click()
   await page.waitForFunction(() => window.calls.includes('browser_open'))
+  await id('open-settings').click()
+  await id('settings-cli').click()
+  await expect(page.locator('.cli-target select')).toHaveCount(0)
+  await id('choose-codex').click()
+  await expect(id('versions-codex')).toContainText('.nvm/')
+  await id('check-codex').click()
+  await expect(id('report-codex')).toContainText('Asia/Tokyo')
+  assert(await page.locator('.settings-scroll:not([hidden])').last().evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  if (process.env.TITORA_TOOLS_SNAPSHOTS) await page.locator('.settings-panel').screenshot({
+    path: resolve(process.env.TITORA_TOOLS_SNAPSHOTS, compact ? 'tools-en.png' : 'tools-zh.png'),
+  })
+  await page.getByRole('button', { name: compact ? 'Use automatic' : '恢复自动查找' }).click()
+  await expect(id('versions-codex')).toContainText('/usr/local/bin/codex')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: compact ? 'Resume from history' : '选择历史会话' }).click()
+  await page.waitForFunction(() => window.created?.resume)
+  assert.deepEqual(await page.evaluate(() => window.created), { cwd: '/Projects/studio', engine: 'codex', resume: true })
+  assert(await page.evaluate(() => !window.calls.includes('pty_kill')))
   await page.close()
 }
 async function main() {

@@ -9,13 +9,12 @@ import { cliVersions } from './versions'
 import { login } from './login'
 import { session } from './session'
 import { onEvent } from './events'
-import type { Engine, TerminalOptions, TerminalSession } from '../../shared/terminal'
+import type { CliInfo, CliDiagnostic, Engine, TerminalOptions, TerminalSession } from '../../shared/terminal'
 
 type Preview = { kind: 'text'; text: string; next: number | null }
   | { kind: 'image'; bytes: Uint8Array; mime: string }
   | { kind: 'binary' | 'tooLarge' | 'unavailable' }
 type DirectoryPage = { entries: { name: string; path: string; isDirectory: boolean }[]; more: boolean }
-type CliInfo = { installed: boolean; path: string; version: string | null; engine: Engine }
 type Host = { interrupted: boolean; appUpdates: boolean; cliVersions: boolean; tunnelCapable: boolean; mihomo: boolean; platform: string; homedir: string }
 type Exit = { id: string; exitCode: number }
 
@@ -49,7 +48,7 @@ const send = (cmd: string, args: Record<string, unknown>) => {
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 const exitListeners = new Set<(exit: Exit) => void>()
 const pty = {
-  create: ({ cwd, engine }: TerminalOptions) => invoke<TerminalSession>('pty_create', { cwd, engine }).catch(error => ({ error: String(error) })),
+  create: ({ cwd, engine, resume }: TerminalOptions) => invoke<TerminalSession>('pty_create', { cwd, engine, resume }).catch(error => ({ error: String(error) })),
   sessions: () => invoke<TerminalSession[]>('pty_sessions'),
   cwd: (id: string) => invoke<string | null>('pty_cwd', { id }),
   write: (id: string, data: string) => send('pty_write', { id, data }),
@@ -96,6 +95,8 @@ const desktop = {
   chat,
   session,
   cli: {
+    choose: (engine: Engine, reset: boolean) => invoke<boolean>('cli_choose', { engine, reset }),
+    diagnose: (engine: Engine) => invoke<CliDiagnostic>('cli_diagnose', { engine }),
     getInfo: (engine: Engine = 'claude', probe = true) => invoke<CliInfo>('cli_info', { engine, probe }),
   },
   shell: {

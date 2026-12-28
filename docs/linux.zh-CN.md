@@ -6,7 +6,8 @@
 
 | 版本 | Linux 版变化 |
 | --- | --- |
-| 1.4.31 | 右上角常显出口延时，旁边可一键打开浏览器。网络面板可同时选择节点、范围和分流模式。「代理策略」并入「网络」。 |
+| 1.4.32 | 「AI 工具」可查找或手动选择本机 CLI，检查登录状态和会话环境。独立 Chat 跟随应用代理。切换地区后可在新标签中选择历史会话。 |
+| [1.4.31 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.31) | 右上角常显出口延时，旁边可一键打开浏览器。网络面板可同时选择节点、范围和分流模式。「代理策略」并入「网络」。 |
 | 1.4.30 | 取消 Linux 浏览器的六标签页上限。新建标签和外部链接都可继续打开。 |
 | 1.4.29 | 新增 Titora Browser 启动入口、默认网页浏览器设置和外部网址接收。工作台和浏览器共用一个网络服务。 |
 | 1.4.28 | 恢复已最小化的浏览器，传递桌面激活凭证。重复点击工作台浏览器图标保留当前标签。 |
@@ -20,19 +21,32 @@
 
 先保存任务并退出旧版。升级不必先卸载。如果 Ubuntu App Center 打开本地 DEB 时报错，可直接使用终端安装。
 
-**从 GitHub Actions 下载**　打开 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64)，从成功的构建中下载 `TitoraCode-Linux-amd64`，解压到空目录并进入该目录。保留原始文件名，校验成功后安装。以 1.4.31 为例，其他版本请替换文件名中的版本号。
+**从 GitHub Actions 下载**　打开 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64)，从成功的构建中下载 `TitoraCode-Linux-amd64`，解压到空目录并进入该目录。保留原始文件名，校验成功后安装。以 1.4.32 为例，其他版本请替换文件名中的版本号。
 
 ```sh
-sha256sum -c SHA256SUMS.txt && sudo apt install "./TitoraCode_1.4.31_amd64.deb"
+sha256sum -c SHA256SUMS.txt && sudo apt install "./TitoraCode_1.4.32_amd64.deb"
 ```
 
 **从共享目录安装**　如果收到的是已改名的单个 DEB，请按实际路径安装。例如文件放在 `~/MacShare` 时可执行以下命令。
 
 ```sh
-sudo apt install ~/MacShare/TitoraCode-1.4.31-linux-amd64.deb
+sudo apt install ~/MacShare/TitoraCode-1.4.32-linux-amd64.deb
 ```
 
 从 1.4.26 或更早版本升级时，APT 会提示用 `titora-code` 替换 `titora-code-preview`。应用沿用原来的用户数据目录和密钥环条目。安装后运行 `dpkg-query -W titora-code` 核对版本，再以普通用户运行 `titora-desktop`。如需从源码构建，请参照 [Linux 工作流](../.github/workflows/linux.yml) 的构建依赖，在 `code/` 目录运行 `npm ci` 和 `npm run pack`。
+
+## 使用本机的 Codex 和 Claude Code
+
+下列「AI 工具」界面从 1.4.32 起提供。1.4.31 正式包仍可从状态栏启动已在 PATH 上的工具，独立 Chat 的代理需在「网络 → 分流规则」单独开启。
+
+1. 以安装 CLI 的同一桌面用户启动 TitoraCode，打开「设置 → AI 工具」。工作台从系统 PATH、常用用户目录和 nvm、fnm 等 Node.js 安装位置查找工具。不会执行 shell 启动脚本来查找命令。
+2. 找不到程序时，在平时使用的终端运行 `command -v codex` 或 `command -v claude`。点「选择本机程序」选择对应的可执行文件。在 GNOME 文件选择器可按 Ctrl+L 输入绝对路径。选择时会执行 `--version`，请只选可信的安装。保存后如果该文件被删除，重新选择或点击「恢复自动查找」。
+3. 点击「检测登录与环境」。工作台调用 `codex login status` 或 `claude auth status --json`，显示 CLI 报告的登录状态和当前配置的代理、时区。检测不会发送模型请求，也不验证账号额度或网络可用性。旧版本不支持状态命令时，可能显示「无法确认登录状态」。
+4. 在项目中点击底部的 Codex 或 Claude Code 启动新会话。工作台沿用当前用户配置，包括启动工作台时可见的 `CODEX_HOME` 和 `CLAUDE_CONFIG_DIR`。只在某个 shell 中导出的变量可能无法从桌面菜单继承。手动指定的程序用于工作台启动的 CLI 和独立 Chat，普通 shell 中手动输入的命令仍由 shell 解析。
+
+新 CLI 会话和独立 Chat 的每次新请求都跟随应用网络。若需跟随出口时区，先在「AI 工具 → 语言与时区」选择「根据出口识别」并应用。工作台通过子进程的 `TZ` 传递时区，系统时钟不变。出口时区无法验证时沿用系统设置。
+
+切换网络范围或地区后，运行中的进程可能仍保留旧的环境变量。出现提示时，可以保留原任务、新建会话，或在新标签中打开 CLI 自带的历史选择器（`codex resume` 或 `claude --resume`）。请核对历史记录后选择要继续的会话。记录是否可用取决于 CLI 版本、项目和账号。避免在两个标签同时编辑同一项目。
 
 ## 连接与切换
 
@@ -44,7 +58,7 @@ sudo apt install ~/MacShare/TitoraCode-1.4.31-linux-amd64.deb
 
 | 模式 | 覆盖范围 | 权限与限制 |
 | --- | --- | --- |
-| 应用代理 | 内置浏览器、读取代理变量的新终端，可选独立 Chat | 无需管理员授权。切换后建议新建终端以应用地区设置。 |
+| 应用代理 | 内置浏览器、读取代理变量的新终端、独立 Chat 的新请求 | 无需管理员授权。切换后建议新建终端以应用地区设置。 |
 | 系统代理 | 遵循 GNOME HTTP 和 HTTPS 代理设置的应用 | 修改当前用户的桌面设置。本机其他程序也可访问临时回环代理端口。已有手动代理或 PAC 时会拒绝接管。 |
 | 全机 TUN | 通过虚拟网卡转发公网 IPv4、IPv6 流量，包括忽略系统代理的应用 | 每次通过系统授权窗口启动。保留常用私有网段直连，UDP 能力取决于节点。不要与其他 VPN 同时使用。 |
 

@@ -78,7 +78,7 @@ export function ProxySettings({ dirty, visible, page }: { page: Page; dirty: (ch
     }
   }
   const toggle = (name: 'extras' | 'fixed') => <button type="button" className="desktop-switch" role="switch"
-    aria-label={t(name === 'fixed' ? 'policy.fixed' : linux ? 'linux.chat' : 'policy.extras')} aria-checked={draft[name]}
+    aria-label={t(name === 'fixed' ? 'policy.fixed' : 'policy.extras')} aria-checked={draft[name]}
     onClick={() => update({ [name]: !draft[name] })} />
   return <div className="network-settings proxy-settings">
     <fieldset key={page} disabled={busy || !!confirmation} className="policy-body settings-scroll">
@@ -86,10 +86,10 @@ export function ProxySettings({ dirty, visible, page }: { page: Page; dirty: (ch
         <div className="policy-line">
           <div><strong>{t('policy.scope')}</strong><p>{t('policy.scopeHint')}</p></div>
         </div>
-        <div className="policy-line">
-          <div><strong>{t(linux ? 'linux.chat' : 'policy.extras')}</strong><p>{t(linux ? 'linux.chatHint' : 'policy.extraHint')}</p></div>
+        {window.api.platform === 'darwin' && <div className="policy-line">
+          <div><strong>{t('policy.extras')}</strong><p>{t('policy.extraHint')}</p></div>
           {toggle('extras')}
-        </div>
+        </div>}
         <div className="policy-line">
           <div><strong>{t('policy.mode')}</strong><p>{t(draft.mode === 'rules' ? 'policy.rulesHint' : 'policy.globalHint')}</p></div>
           <select className="settings-select" aria-label={t('policy.mode')} value={draft.mode}

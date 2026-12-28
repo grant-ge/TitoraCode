@@ -1,3 +1,6 @@
+pub mod diagnostics;
+pub mod local;
+pub use local::initialize;
 use serde::{Deserialize, Serialize};
 use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 use tokio::{io::AsyncReadExt, process::Command};
@@ -33,10 +36,11 @@ fn system_path() -> OsString {
         if let Some(home) = std::env::home_dir() {
             paths.push(home.join(".local/bin"));
             paths.push(home.join(".cargo/bin"));
+            local::additional_paths(&home, &mut paths);
         }
     }
     let mut seen = std::collections::HashSet::new();
-    paths.retain(|path| seen.insert(path.clone()));
+    paths.retain(|path| std::env::join_paths([path]).is_ok() && seen.insert(path.clone()));
     std::env::join_paths(paths).unwrap_or_default()
 }
 
@@ -55,28 +59,7 @@ impl Engine {
     }
 
     pub fn system_executable(self) -> Result<PathBuf, String> {
-        let name = if cfg!(windows) {
-            format!("{}.exe", self.name())
-        } else {
-            self.name().to_owned()
-        };
-        std::env::split_paths(&system_path())
-            .filter(|dir| dir.is_absolute())
-            .map(|dir| dir.join(&name))
-            .find(|path| {
-                let Ok(meta) = path.metadata() else {
-                    return false;
-                };
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    if meta.permissions().mode() & 0o111 == 0 {
-                        return false;
-                    }
-                }
-                meta.is_file()
-            })
-            .ok_or_else(|| "cli_missing".into())
+        local::resolve(self, local::choice(self)?)
     }
 }
 
@@ -105,6 +88,16 @@ pub fn launch_environment(
             }
         }
     }
+    // npm launchers need the Node runtime from the same installation.
+    #[cfg(unix)]
+    if let Some(bin) = executable
+        .filter(|path| !crate::versions::managed(path))
+        .and_then(|path| path.parent())
+    {
+        if bin.join("node").is_file() {
+            paths.push(bin.to_owned());
+        }
+    }
     let system = system_path();
     paths.extend(std::env::split_paths(&system));
     set("PATH", &std::env::join_paths(paths).unwrap_or(system));
@@ -113,6 +106,21 @@ pub fn launch_environment(
 // No shell, no project-local executable lookup. Only forward the CLI's own
 // configuration and the environment needed by the OS and the Node launcher.
 pub fn command(path: PathBuf) -> Command {
+    build_command(path, true)
+}
+
+// Linux CLI credentials can live in the current desktop's keyring. Keep
+// session bus access out of isolated version probes.
+#[cfg(target_os = "linux")]
+pub fn desktop_session(mut set: impl FnMut(&str, &std::ffi::OsStr)) {
+    for key in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
+        if let Some(value) = std::env::var_os(key) {
+            set(key, &value);
+        }
+    }
+}
+
+fn build_command(path: PathBuf, _user_profile: bool) -> Command {
     let mut cmd = Command::new(&path);
     cmd.env_clear();
     launch_environment(Some(&path), |k, v| {
@@ -123,6 +131,8 @@ pub fn command(path: PathBuf) -> Command {
         "USER",
         "LOGNAME",
         "LANG",
+        "TZ",
+        "LC_CTYPE",
         "LC_ALL",
         "TMPDIR",
         "SHELL",
@@ -138,6 +148,12 @@ pub fn command(path: PathBuf) -> Command {
         if let Some(value) = std::env::var_os(key) {
             cmd.env(key, value);
         }
+    }
+    #[cfg(target_os = "linux")]
+    if _user_profile {
+        desktop_session(|key, value| {
+            cmd.env(key, value);
+        });
     }
     #[cfg(unix)]
     cmd.process_group(0);
@@ -162,12 +178,24 @@ pub fn stop_group(pid: u32) {
 
 #[tauri::command]
 pub async fn cli_info(engine: Engine, probe: Option<bool>) -> serde_json::Value {
-    let path = engine.executable().ok();
+    let managed = crate::versions::selected(engine);
+    let choice = local::choice(engine);
+    let configured = choice.as_ref().ok().and_then(|v| v.as_ref()).cloned();
+    let source = if managed.is_some() {
+        "managed"
+    } else if choice.is_err() {
+        "invalid"
+    } else if configured.is_some() {
+        "custom"
+    } else {
+        "auto"
+    };
+    let path = managed.or_else(|| choice.and_then(|v| local::resolve(engine, v)).ok());
     let version = match path.as_ref() {
         Some(exe) if probe.unwrap_or(true) => probe_version(exe).await,
         _ => None,
     };
-    serde_json::json!({"engine":engine,"installed":path.is_some(),"path":path.unwrap_or_default(),"version":version})
+    serde_json::json!({"engine":engine,"installed":path.is_some(),"path":path.unwrap_or_default(),"version":version,"source":source,"configured":configured})
 }
 
 pub async fn probe_version(exe: &std::path::Path) -> Option<String> {
@@ -175,9 +203,11 @@ pub async fn probe_version(exe: &std::path::Path) -> Option<String> {
 }
 
 pub async fn probe_with_timeout(exe: &std::path::Path, deadline: Duration) -> Option<String> {
+    static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
+    let _permit = PROBES.try_acquire().ok()?;
     let mut version = None;
     let home = tempfile::tempdir().ok()?;
-    let mut cmd = command(exe.to_owned());
+    let mut cmd = build_command(exe.to_owned(), false);
     cmd.current_dir(home.path())
         .env("HOME", home.path())
         .env("CFFIXED_USER_HOME", home.path())

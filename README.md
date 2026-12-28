@@ -10,7 +10,7 @@ TitoraCode is a local terminal workspace built with Tauri 2, Rust and React. Ope
 
 On Apple Silicon Macs running macOS 13 or later, download the DMG from [GitHub Releases](https://github.com/grant-ge/TitoraCode/releases/latest) and drag TitoraCode into Applications. Save your work and quit the old app before upgrading. If you are upgrading from Electron or Tauri Preview, import your network profiles again. Use your existing CLI installations or install them in Settings.
 
-**Ubuntu / Debian (amd64)** · Version 1.4.31 puts exit latency, network controls and the browser in the top-right toolbar. Version 1.4.30 removes the six-tab limit. Version 1.4.29 adds a separate Titora Browser launcher. Choose Settings → Browser to make it the default for web links. Version 1.4.27 adds GNOME proxy recovery after an interrupted shutdown. Version 1.4.26 fixed browser startup on Ubuntu 26.04 when GTK 3 and GTK 4 coexist. Download `TitoraCode-Linux-amd64` from a successful [Linux workflow run](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64). See the [Linux guide in Chinese](docs/linux.zh-CN.md) for installation, upgrades and platform differences.
+**Ubuntu / Debian (amd64)** · Version 1.4.32 adds local CLI discovery, sign-in checks and a session history picker. Version 1.4.31 puts exit latency, network controls and the browser in the top-right toolbar. Version 1.4.30 removes the six-tab limit. Version 1.4.29 adds a separate Titora Browser launcher. Choose Settings → Browser to make it the default for web links. Version 1.4.27 adds GNOME proxy recovery after an interrupted shutdown. Version 1.4.26 fixed browser startup on Ubuntu 26.04 when GTK 3 and GTK 4 coexist. Download `TitoraCode-Linux-amd64` from a successful [Linux workflow run](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64). See the [Linux guide in Chinese](docs/linux.zh-CN.md) for installation, upgrades and platform differences.
 
 To run from source on macOS, install Node.js 22, stable Rust and Xcode Command Line Tools, then run the following from the repository root.
 
@@ -20,11 +20,11 @@ npm ci
 npm run dev
 ```
 
-- Open a project and run `claude` or `codex` in the terminal. Manage CLI versions in Settings on macOS. On Linux, install and sign in to each CLI separately.
+- In Settings → AI tools, check the detected executable, version and sign-in status or choose a trusted local installation. Launch Codex or Claude Code from the status bar. macOS also supports managed versions. On Linux, install and sign in to each CLI separately.
 - On macOS, closing the window keeps tasks running. Closing a tab ends its shell. Quitting the app ends all managed terminals.
 - **Built-in browser** · The macOS stable build starts Titora Browser (Molio) on demand. The app proxy takes priority. When disconnected, the browser follows manual macOS proxy settings and exceptions per site. For PAC or WPAD, configure an explicit app proxy. Its home page shows the browser language and time zone, plus the exit IP and estimated time zone from GeoJS. Regular windows keep site data. CLI sign-ins use isolated temporary sessions. Choose a region or detect it from the proxy exit for new browser sessions and terminals.
-- The workspace uses system networking by default. In Network settings, save named proxies and subscriptions, select a node, measure latency and verify the exit. Switch saved profiles from the toolbar. Refreshing a subscription leaves the saved copy intact until you save or apply it. The app proxy covers the built-in browser and new shells that honor proxy variables. Enable Chat separately under Network → Routing.
-- **Upgrading from 1.4.18 on macOS?** Turn on Other workspace tools under Settings → Network → Routing to route Chat, CLI sign-in, tool installation and app updates through your node.
+- The workspace uses system networking by default. In Network settings, save named proxies and subscriptions, select a node, measure latency and verify the exit. Switch saved profiles from the toolbar. Refreshing a subscription leaves the saved copy intact until you save or apply it. The app proxy covers the built-in browser, new Chat turns and proxy-aware programs in new terminals. After changing regions, open the CLI history picker in a new tab to resume a saved session with the new environment.
+- **Upgrading from 1.4.18 on macOS?** Turn on Other workspace tools under Settings → Network → Routing to route CLI sign-in, tool installation and app updates through your node.
 
 ## Proxy settings
 
