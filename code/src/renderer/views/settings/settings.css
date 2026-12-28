@@ -167,3 +167,10 @@
 .policy-footer p { flex: 1; }
 .policy-footer .node-error { color: var(--error-text); }
 .policy-body .device-tunnel { padding: 12px 0; border-block: 1px solid var(--border); }
+
+.browser-preferences { display: grid; justify-items: start; gap: 10px; }
+.browser-preferences h4 { font-size: 14px; color: var(--text-primary); }
+.browser-preferences h4:not(:first-child) { border-top: 1px solid var(--border); padding-top: 18px; margin-top: 8px; width: 100%; }
+.browser-preferences p { font-size: 13px; line-height: 1.55; color: var(--text-secondary); }
+.browser-preferences p:empty { display: none; }
+.browser-preferences [data-state="current"] { color: var(--success-text); }

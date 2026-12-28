@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Titora Browser
+GenericName=Web Browser
+GenericName[zh_CN]=网页浏览器
+Comment=Open web links with TitoraCode network settings
+Comment[zh_CN]=使用 TitoraCode 的网络设置打开网页
+Exec=/usr/bin/titora-desktop --browser %u
+TryExec=/usr/bin/titora-desktop
+Icon=web-browser
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=true
+StartupWMClass=titora-browser

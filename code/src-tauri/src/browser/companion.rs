@@ -90,6 +90,14 @@ pub fn active() -> bool {
         .is_some_and(|s| !s.tx.is_closed())
 }
 
+#[cfg(target_os = "linux")]
+pub(super) async fn closed() {
+    let tx = SESSION.lock().unwrap().as_ref().map(|s| s.tx.clone());
+    if let Some(tx) = tx {
+        tx.closed().await;
+    }
+}
+
 pub fn shutdown() {
     cancel();
 }

@@ -6,6 +6,8 @@
 
 | 版本 | Linux 版变化 |
 | --- | --- |
+| 1.4.29 | 新增 Titora Browser 启动入口、默认网页浏览器设置和外部网址接收。工作台和浏览器共用一个网络服务。 |
+| 1.4.28 | 恢复已最小化的浏览器，传递桌面激活凭证。重复点击工作台浏览器图标保留当前标签。 |
 | 1.4.27 | Ubuntu 应用名改为 TitoraCode。新增重启后的 GNOME 代理恢复，出口时区识别支持 Linux 时区库。 |
 | 1.4.26 预览版 | 修复 Ubuntu 26.04 同时安装 GTK 3 和 GTK 4 时浏览器无法启动的问题。网络菜单显示当前分流策略，浏览器启动失败时区分组件、显示会话和目录权限问题。 |
 | 1.4.25 预览版 | 增加独立 WebKitGTK 浏览器、GNOME 系统代理、全机 TUN 和打包前的跨平台功能检查。 |
@@ -16,16 +18,16 @@
 
 先保存任务并退出旧版。升级不必先卸载。如果 Ubuntu App Center 打开本地 DEB 时报错，可直接使用终端安装。
 
-**从 GitHub Actions 下载**　打开 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64)，从成功的构建中下载 `TitoraCode-Linux-amd64`，解压到空目录并进入该目录。保留原始文件名，校验成功后安装。以 1.4.27 为例，其他版本请替换文件名中的版本号。
+**从 GitHub Actions 下载**　打开 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64)，从成功的构建中下载 `TitoraCode-Linux-amd64`，解压到空目录并进入该目录。保留原始文件名，校验成功后安装。以 1.4.29 为例，其他版本请替换文件名中的版本号。
 
 ```sh
-sha256sum -c SHA256SUMS.txt && sudo apt install "./TitoraCode_1.4.27_amd64.deb"
+sha256sum -c SHA256SUMS.txt && sudo apt install "./TitoraCode_1.4.29_amd64.deb"
 ```
 
 **从共享目录安装**　如果收到的是已改名的单个 DEB，请按实际路径安装。例如文件放在 `~/MacShare` 时可执行以下命令。
 
 ```sh
-sudo apt install ~/MacShare/TitoraCode-1.4.27-linux-amd64.deb
+sudo apt install ~/MacShare/TitoraCode-1.4.29-linux-amd64.deb
 ```
 
 从 1.4.26 或更早版本升级时，APT 会提示用 `titora-code` 替换 `titora-code-preview`。应用沿用原来的用户数据目录和密钥环条目。安装后运行 `dpkg-query -W titora-code` 核对版本，再以普通用户运行 `titora-desktop`。如需从源码构建，请参照 [Linux 工作流](../.github/workflows/linux.yml) 的构建依赖，在 `code/` 目录运行 `npm ci` 和 `npm run pack`。
@@ -68,7 +70,19 @@ TUN 使用随包安装的 `/usr/lib/titora-code/route`，通过 pkexec 按需运
 
 ## 浏览器
 
-点底栏的浏览器图标或终端中的网页链接，按 Ctrl+L 输入网址，Ctrl+T 新建标签页，Ctrl+W 关闭。Linux 使用单独的 WebKitGTK 进程，最多同时打开六个标签页。它保留网站数据，禁用文件下载，未接入工作台原生接口。首页会向 GeoJS 查询出口 IP 和估计时区。更换节点时旧窗口会关闭。退出工作台也会结束浏览器。
+安装一个 DEB 后，应用菜单中会有 **TitoraCode** 和 **Titora Browser** 两个入口。可单独打开浏览器，或在工作台点底栏的浏览器图标。重复点击会请求桌面恢复窗口并保留当前标签页。窗口管理器仍决定是否切换工作区或授予焦点。
+
+- **设置默认浏览器**　在「设置 → 浏览器」点击「设为默认浏览器」。它只关联当前用户的 HTTP 和 HTTPS 网址。也可在 Ubuntu「设置 → 默认应用」中选择或更换浏览器。安装和升级程序不会主动修改默认应用。
+- **打开链接**　外部应用遵循系统默认浏览器时，网址会在已有窗口的新标签中打开。支持 Ctrl+L 输入网址、Ctrl+T 新建、Ctrl+W 关闭。最多六个标签页，满额后需先关掉一个并重新点击链接。拒绝本地文件、脚本协议和含账号密码的网址。
+- **选择网络**　已连接时共享当前应用代理、分流和生效的时区。独立启动时，若有保存的代理配置但尚未连接，会询问是否连接或使用系统网络。连接失败会提示重试，不会自动改用直连。独立启动不会开启系统代理或 TUN。
+- **退出和数据**　单独使用时，关闭最后一个标签会退出浏览器和后台宿主。工作台已打开时，关闭浏览器不影响终端。退出工作台会关闭浏览器。切换节点可能需要关闭旧窗口，请先保存网页中的工作。WebKitGTK 进程保存网站数据，禁用文件下载，不接入工作台原生接口。首页使用 GeoJS 检测出口 IP 与估计时区。
+
+遇到网页无法接管时，可运行以下只读命令。两个协议的默认程序均应为 `titora-browser.desktop`。
+
+```sh
+gio mime x-scheme-handler/http
+gio mime x-scheme-handler/https
+```
 
 ### 浏览器时区跟随节点
 

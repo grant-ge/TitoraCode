@@ -51,7 +51,7 @@ it.each(Object.values(targets))('checks the $platform desktop API against the sh
   })
   await import('../../src/renderer/tauri/entry')
   expect(invoke).toHaveBeenCalledWith('host_info')
-  const features = { ...shared, ...(network && withNetwork), ...(mac && macOnly) }
+  const features = { ...shared, ...(platform === 'linux' && { defaultBrowser: 'check set' }), ...(network && withNetwork), ...(mac && macOnly) }
   const methods = Object.entries(window.api).flatMap(([key, value]) => {
     if (typeof value === 'function') return [key]
     if (!value || typeof value !== 'object') return []
@@ -59,6 +59,12 @@ it.each(Object.values(targets))('checks the $platform desktop API against the sh
   })
   expect(methods.sort()).toEqual(Object.entries(features).flatMap(([key, names]) =>
     names ? names.split(' ').map(name => key + '.' + name) : [key]).sort())
+  if (platform === 'linux') {
+    await window.api.defaultBrowser!.check()
+    expect(invoke).toHaveBeenLastCalledWith('browser_default', { set: false })
+    await window.api.defaultBrowser!.set()
+    expect(invoke).toHaveBeenLastCalledWith('browser_default', { set: true })
+  }
   if (network) {
     expect(window.api.mihomo).toBe(true)
     for (const system of [true, false]) {
@@ -83,6 +89,9 @@ it('ships the proxy core, desktop dependencies and the matching privileged helpe
     'curl', 'ca-certificates', 'libsecret-tools', 'python3-gi',
     'gir1.2-gtk-3.0', 'gir1.2-webkit2-4.1', 'gsettings-desktop-schemas', 'pkexec', 'iproute2', 'tzdata',
   ]))
+  const launcher = readFileSync('src-tauri/' + deb.files['/usr/share/applications/titora-browser.desktop'], 'utf8')
+  expect(launcher).toContain('Exec=/usr/bin/titora-desktop --browser %u')
+  expect(launcher).toContain('MimeType=x-scheme-handler/http;x-scheme-handler/https;')
   const helper = deb.files['/usr/lib/titora-code/route']
   expect(readFileSync('src-tauri/' + helper, 'utf8')).toContain('DIGEST = "' + manifest['linux-amd64'] + '"')
 })

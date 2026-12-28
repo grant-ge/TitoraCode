@@ -2,7 +2,7 @@ import { reservesShortcut } from '../components/useDismiss'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { deviceTunnel, networkBridge } from './network'
 import { chat } from './chat'
-import { browser } from './browser'
+import { browser, defaultBrowser } from './browser'
 import { system } from './desktop'
 import { updates } from './updates'
 import { cliVersions } from './versions'
@@ -86,6 +86,7 @@ const desktop = {
   ...host,
   updates: host.appUpdates ? updates : undefined,
   cliVersions: host.cliVersions ? cliVersions : undefined,
+  defaultBrowser: host.platform === 'linux' ? defaultBrowser : undefined,
   browser: host.platform === 'darwin' || host.platform === 'linux' ? browser : undefined,
   ...(host.platform === 'darwin' ? { login, system } : {}),
   ...networkBridge,

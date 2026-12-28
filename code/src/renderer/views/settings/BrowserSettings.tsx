@@ -1,0 +1,39 @@
+import { useEffect, useState } from 'react'
+import { useI18n } from '../../i18n'
+
+export function BrowserSettings() {
+  const { t } = useI18n()
+  const [status, setStatus] = useState<'loading' | 'current' | 'other' | 'error'>('loading')
+  const defaults = window.api.defaultBrowser!
+
+  useEffect(() => {
+    let active = true
+    defaults.check().then(current => {
+      if (active) setStatus(current ? 'current' : 'other')
+    }).catch(() => { if (active) setStatus('error') })
+    return () => { active = false }
+  }, [defaults])
+
+  const update = async () => {
+    setStatus('loading')
+    try {
+      setStatus(await defaults.set() ? 'current' : 'error')
+    } catch { setStatus('error') }
+  }
+
+  return <div className="browser-preferences">
+    <h4>Titora Browser</h4>
+    <p>{t('browser.launchHint')}</p>
+    <button className="settings-action" onClick={() => void window.api.browser?.openEmpty()}>
+      {t('statusbar.openBrowser')}
+    </button>
+    <h4>{t('browser.default')}</h4>
+    <p>{t('browser.defaultHint')}</p>
+    {status !== 'current' && <button className="settings-action primary" data-testid="browser-set-default"
+      disabled={status === 'loading'} onClick={() => void update()}>{t('browser.setDefault')}</button>}
+    <p role="status" data-testid="browser-default-state" data-state={status}>
+      {status === 'current' ? t('browser.current') : status === 'error' ? t('browser.defaultError') : ''}
+    </p>
+    <p>{t('browser.changeHint')}</p>
+  </div>
+}

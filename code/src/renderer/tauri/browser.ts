@@ -31,3 +31,9 @@ export const browser = {
   hasWindows: () => invoke<boolean>('browser_has_windows'),
   closeAll: () => invoke<void>('browser_close_all'),
 }
+
+// Linux only. Reading the current handler must never change it.
+export const defaultBrowser = {
+  check: () => invoke<boolean>('browser_default', { set: false }),
+  set: () => invoke<boolean>('browser_default', { set: true }),
+}

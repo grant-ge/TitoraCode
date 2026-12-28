@@ -23,7 +23,10 @@ import gi
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import Gdk, GLib, Gtk, WebKit2 as WebKit
+from gi.repository import GLib
+GLib.set_prgname("titora-browser")
+GLib.set_application_name("Titora Browser")
+from gi.repository import Gdk, Gtk, WebKit2 as WebKit
 
 stage = b"displ\n"
 if Gdk.Display.get_default() is None:
@@ -230,6 +233,7 @@ if first["locale"]:
 context.get_cookie_manager().set_persistent_storage(root + "/cookies.sqlite", WebKit.CookiePersistentStorage.SQLITE)
 context.connect("download-started", lambda _, download: download.cancel())
 window = Gtk.Window(title="Titora Browser")
+window.set_icon_name("web-browser")
 window.set_default_size(1100, 760)
 window.connect("destroy", lambda *_: Gtk.main_quit())
 window.connect("key-press-event", keyboard)

@@ -40,6 +40,7 @@ jobs:
         run: |
           TITORA_MIHOMO_ARCHIVES="$PWD/dist/tauri-assets/.archives" npm test
           cargo test --locked --manifest-path src-tauri/Cargo.toml network::
+          cargo test --locked --manifest-path src-tauri/Cargo.toml browser::
       - name: Check encrypted profile recovery in a disposable keyring
         run: |
           dbus-run-session -- bash -euc '
@@ -164,7 +165,8 @@ jobs:
         run: |
           sha256sum -c SHA256SUMS.txt
           sudo apt-get update
-          sudo apt-get install -y ./*.deb xvfb xauth xdotool imagemagick
+          sudo apt-get install -y ./*.deb xvfb xauth xdotool imagemagick openbox libglib2.0-bin
+          desktop-file-validate /usr/share/applications/titora-browser.desktop
           timeout 60s xvfb-run -a dbus-run-session -- bash -euc '
             /usr/bin/titora-desktop &
             pid=$!
@@ -182,6 +184,8 @@ jobs:
             import -window "$window" workspace.png
             test "$(identify -format %k workspace.png)" -gt 32
           '
+      - name: Verify the default browser and focus existing windows
+        run: timeout 100s xvfb-run -a dbus-run-session -- /usr/bin/python3 -I code/tests/bench/linux-browser-launch.py
       - name: Verify installed TUN in a disposable network namespace
         run: |
           sudo modprobe tun

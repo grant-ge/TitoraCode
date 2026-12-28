@@ -18,10 +18,13 @@
     "targets": ["deb"],
     "linux": {
       "deb": {
-        "depends": ["curl", "ca-certificates", "libsecret-tools", "python3-gi", "gir1.2-gtk-3.0", "gir1.2-webkit2-4.1", "gsettings-desktop-schemas", "pkexec", "iproute2", "tzdata"],
+        "depends": ["curl", "ca-certificates", "libsecret-tools", "python3-gi", "gir1.2-gtk-3.0", "gir1.2-webkit2-4.1", "gsettings-desktop-schemas", "pkexec", "iproute2", "tzdata", "desktop-file-utils"],
         "conflicts": ["titora-code-preview"],
         "replaces": ["titora-code-preview"],
-        "files": { "/usr/lib/titora-code/route": "src/network/linux_route.py" },
+        "files": {
+          "/usr/lib/titora-code/route": "src/network/linux_route.py",
+          "/usr/share/applications/titora-browser.desktop": "src/browser/titora-browser.desktop"
+        },
         "recommends": ["gnome-keyring"]
       }
     },

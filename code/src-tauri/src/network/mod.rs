@@ -118,6 +118,17 @@ impl Network {
                         && std::path::Path::new(titora_tunnel::SERVICE).exists()))
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn browser_needs_choice(&self) -> bool {
+        let d = self.data.lock().unwrap();
+        d.live.is_none()
+            && d.error.is_none()
+            && d.stage.is_none()
+            && d.library
+                .as_ref()
+                .map_or_else(|| self.vault.exists(), |book| book.current().is_some())
+    }
+
     pub fn available(&self) -> bool {
         SUPPORTED && self.binary.is_file()
     }

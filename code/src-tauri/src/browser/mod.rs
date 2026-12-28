@@ -3,6 +3,8 @@
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod companion;
 #[cfg(target_os = "linux")]
+pub(crate) mod linux;
+#[cfg(target_os = "linux")]
 fn click_activation() -> Option<String> {
     use gtk::gio::{prelude::AppLaunchContextExt, AppInfo, AppInfoCreateFlags};
     // Request on the GTK thread of the focused application. On Wayland GDK

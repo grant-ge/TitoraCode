@@ -15,6 +15,8 @@ window.checkNetwork = async waitFor => {
   document.querySelector('[data-testid="open-settings"]').click()
   await waitFor(() => document.querySelector('.mihomo-settings .subscription-entry input'), 'network settings')
   if (window.api.platform === 'linux') {
+    document.querySelector('[data-testid="settings-browser"]').click()
+    await waitFor(() => ['current','other'].includes(document.querySelector('[data-testid="browser-default-state"]')?.dataset.state), 'read Linux browser defaults')
     document.querySelector('[data-testid="settings-policy"]').click()
     await waitFor(() => document.querySelector('[data-testid="policy-linux"]'), 'Linux proxy policy tab')
     document.querySelector('[data-testid="policy-linux"]').click()

@@ -93,6 +93,25 @@ fn detach_page(app: &tauri::AppHandle) {
     updates::cancel_current();
 }
 
+fn workspace_builder(
+    app: &tauri::AppHandle,
+) -> tauri::Result<WebviewWindowBuilder<'_, tauri::Wry, tauri::AppHandle>> {
+    Ok(
+        WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+            .on_navigation(|url| {
+                matches!(
+                    (url.scheme(), url.host_str()),
+                    ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
+                )
+            })
+            .on_page_load(|window, load| {
+                if load.event() == PageLoadEvent::Started {
+                    detach_page(window.app_handle());
+                }
+            }),
+    )
+}
+
 fn main() {
     if std::env::args_os().nth(1).as_deref() == Some(network::supervisor::FLAG.as_ref()) {
         std::process::exit(if network::supervisor::run().is_ok() {
@@ -101,6 +120,14 @@ fn main() {
             1
         });
     }
+    #[cfg(target_os = "linux")]
+    let owner = match browser::linux::Instance::acquire() {
+        Ok(instance) => instance,
+        Err(_) => {
+            eprintln!("TitoraCode could not accept this launch request.");
+            std::process::exit(1);
+        }
+    };
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.on_web_content_process_terminate(desktop::terminated);
@@ -116,6 +143,8 @@ fn main() {
             desktop::desktop_menu,
             #[cfg(target_os = "macos")]
             desktop::desktop_acknowledge,
+            #[cfg(target_os = "linux")]
+            browser::linux::browser_default,
             browser::browser_open,
             browser::browser_has_windows,
             browser::browser_close_all,
@@ -173,7 +202,7 @@ fn main() {
             pty_kill,
             pty_kill_all,
         ])
-        .setup(|app| {
+        .setup(move |app| {
             #[cfg(target_os = "linux")]
             network::recover_desktop();
             let root = app.path().app_local_data_dir()?.join("workspace-v1");
@@ -206,18 +235,13 @@ fn main() {
             versions::initialize(root.join("cli-v1"));
             app.manage(Arc::new(Chats::new(root.join("chats"))));
             app.manage(Arc::new(History::new(root.join("recordings"))));
-            let builder = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
-                .on_navigation(|url| {
-                    matches!(
-                        (url.scheme(), url.host_str()),
-                        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
-                    )
-                })
-                .on_page_load(|window, load| {
-                    if load.event() == PageLoadEvent::Started {
-                        detach_page(window.app_handle());
-                    }
-                });
+            #[cfg(target_os = "linux")]
+            if let Some(owner) = owner {
+                if owner.start(app.handle().clone()) {
+                    return Ok(());
+                }
+            }
+            let builder = workspace_builder(app.handle())?;
             #[cfg(debug_assertions)]
             let builder = if std::env::var_os("TITORA_TAURI_SMOKE").is_some() {
                 let handle = app.handle().clone();
