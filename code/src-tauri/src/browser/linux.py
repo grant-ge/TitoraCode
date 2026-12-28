@@ -108,6 +108,13 @@ def home(view):
 
 
 def present(activation=None):
+    # On Wayland GTK maps set_startup_id to xdg_activation_v1.activate.
+    # deiconify and present would add requests from the background client
+    # without the original input serial. Keep the fallback for older GTK.
+    if (activation and window.get_mapped() and Gtk.check_version(3, 24, 38) is None
+            and window.get_display().__gtype__.name == "GdkWaylandDisplay"):
+        window.set_startup_id(activation)
+        return
     window.deiconify()
     if activation:
         # GTK passes the launcher's token to the already mapped Wayland surface.

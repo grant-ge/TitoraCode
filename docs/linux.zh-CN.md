@@ -129,3 +129,13 @@ GitHub Actions 中的 `Linux-amd64-under-test` 是中间包。仅在网络测试
 | Ubuntu 26.04 容器 | 安装 DEB 并检查动态库。在 GTK 3 和 GTK 4 共存的虚拟显示环境下测试浏览器空白首页、代理认证、网页隔离、标签页上限和关闭。 |
 
 浏览器和节点测试使用本机模拟服务。实际桌面的授权弹窗、真实上游节点、VPN 共存及休眠恢复仍需在目标电脑上确认。
+
+## Linux 浏览器实现与验证（1.4.29）
+
+| 场景 | 对比和选择 |
+| --- | --- |
+| 已有窗口切到前台 | 只调用 `present()` 时，GNOME 可能只显示就绪通知。[GNOME 焦点机制](https://blogs.gnome.org/shell-dev/2024/09/20/understanding-gnome-shells-focus-stealing-prevention/)和 [Firefox 的 Wayland 实现讨论](https://bugzilla.mozilla.org/show_bug.cgi?id=1920385)说明了如何传递激活凭证。工作台通过 [GDK 的启动上下文](https://github.com/GNOME/gtk/blob/gtk-3-24/gdk/wayland/gdkapplaunchcontext-wayland.c)请求凭证。已映射的 Wayland 窗口在 GTK 3.24.38 及以上通过 [set_startup_id](https://github.com/GNOME/gtk/blob/gtk-3-24/gdk/wayland/gdkwindow-wayland.c)提交一次激活。X11 继续使用启动时间戳和窗口恢复接口。 |
+| 第二次启动 | [Tauri 单实例插件](https://v2.tauri.app/plugin/single-instance/)通过 D-Bus 转发参数。[Chromium 的 POSIX 单实例机制](https://chromium.googlesource.com/chromium/src/+/HEAD/chrome/browser/process_singleton_posix.cc)使用本地套接字，并会[传递启动凭证](https://chromium.googlesource.com/chromium/src/+/HEAD/base/nix/xdg_util.h)。本项目需要在创建工作台前识别浏览器入口，用用户私有目录、文件锁和 Unix 套接字转发请求。接收端校验网址和凭证长度，队列最多保留八条请求。 |
+| 系统默认浏览器 | [xdg-settings](https://portland.freedesktop.org/doc/xdg-settings.html) 可设置整个桌面的默认浏览器，涉及多项关联。这里按 [FreeDesktop 启动规范](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html) 传入单个网址，通过 [GIO](https://docs.gtk.org/gio/method.AppInfo.set_as_default_for_type.html) 分别设置和复查两个网页协议，保留本地 HTML 文件关联。 |
+
+`code/tests/bench/linux-browser-launch.py` 在临时用户目录和独立桌面会话中运行。它用本机 HTTP 服务检查冷启动、最小化后连续唤起七次、默认应用转交链接、标签切换、重新打开工作台和退出清理。CI 使用 Xvfb 与 Openbox。Wayland 焦点仍需要在目标桌面复核，尤其是多工作区和锁屏场景。
