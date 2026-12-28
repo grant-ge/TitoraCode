@@ -1,6 +1,33 @@
 # TitoraCode Linux 桌面版
 
-此分支生成 amd64 DEB，测试环境为 Debian 12、Ubuntu 24.04 和 Ubuntu 26.04 容器。应用菜单名称为 TitoraCode Preview，程序名为 `titora-desktop`。升级前请先保存任务并退出旧版。在安装包所在目录执行 `sudo apt install ./TitoraCode-1.4.26-linux-amd64.deb`，也可以把文件名换成实际下载的 DEB 路径。
+适用于 Ubuntu 和 Debian 的 Intel、AMD 64 位电脑。运行 `dpkg --print-architecture`，输出应为 `amd64`。启动菜单中的名称是 **TitoraCode Preview**。
+
+## 版本变化
+
+| 版本 | Linux 版变化 |
+| --- | --- |
+| 1.4.26 预览版 | 修复 Ubuntu 26.04 同时安装 GTK 3 和 GTK 4 时浏览器无法启动的问题。网络菜单显示当前分流策略，浏览器启动失败时区分组件、显示会话和目录权限问题。 |
+| 1.4.25 预览版 | 增加独立 WebKitGTK 浏览器、GNOME 系统代理、全机 TUN 和打包前的跨平台功能检查。 |
+| 1.4.24 预览版 | 随包提供 Mihomo 和分流规则，支持固定代理、订阅、节点切换和加密保存配置。 |
+| [1.4.23 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.23) | 首个 Linux amd64 DEB。需要上述网络和浏览器功能时请使用较新的预览包。 |
+
+## 安装或升级
+
+先保存任务并退出旧版。升级不必先卸载。如果 Ubuntu App Center 打开本地 DEB 时报错，可直接使用终端安装。
+
+**从 GitHub Actions 下载**　打开 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64)，从成功的构建中下载 `TitoraCode-Linux-amd64-preview`，解压到空目录并进入该目录。保留原始文件名，校验成功后安装。以 1.4.26 为例，其他版本请替换文件名中的版本号。
+
+```sh
+sha256sum -c SHA256SUMS.txt && sudo apt install "./TitoraCode Preview_1.4.26_amd64.deb"
+```
+
+**从共享目录安装**　如果收到的是已改名的单个 DEB，请按实际路径安装。例如文件放在 `~/MacShare` 时可执行以下命令。
+
+```sh
+sudo apt install ~/MacShare/TitoraCode-1.4.26-linux-amd64.deb
+```
+
+安装后运行 `dpkg-query -W titora-code-preview` 核对版本，再以普通用户运行 `titora-desktop`。如需从源码构建，请参照 [Linux 工作流](../.github/workflows/linux.yml) 的构建依赖，在 `code/` 目录运行 `npm ci` 和 `npm run pack`。
 
 ## 连接与切换
 
@@ -24,9 +51,27 @@ TUN 使用随包安装的 `/usr/lib/titora-code/route`，通过 pkexec 按需运
 
 两种方式都将请求交给本机规则引擎。按规则时，命中国内域名列表或已知国内 IP 的请求默认直连，未命中的公网请求走节点。域名列表无法覆盖所有网站，只有域名时不会为匹配 IP 规则额外发起 DNS 查询。可每行添加一条规则，例如 `direct *.example.cn` 或 `proxy *.example.org`。仅能看到 IP 的连接需要匹配 IP 或网段。
 
+如果国内网站也走了节点，先看左下角网络菜单是否显示「全局」。再检查「自定义规则」，其中的 `reject` 优先，其余按行匹配。没有自定义规则时，两种模式的默认去向如下。
+
+| 目的地 | 按规则 | 全局 |
+| --- | --- | --- |
+| 命中国内域名或国内 IP 列表的公网请求 | 直连 | 节点 |
+| 其他公网请求 | 节点 | 节点 |
+| 常用局域网私有地址 | 直连 | 直连 |
+
 ## 浏览器
 
 点底栏的浏览器图标或终端中的网页链接，按 Ctrl+L 输入网址，Ctrl+T 新建标签页，Ctrl+W 关闭。Linux 使用单独的 WebKitGTK 进程，最多同时打开六个标签页。它保留网站数据，禁用文件下载，未接入工作台原生接口。首页会向 GeoJS 查询出口 IP 和估计时区。更换节点时旧窗口会关闭。退出工作台也会结束浏览器。
+
+### Ubuntu 26.04 提示「无法打开内置浏览器」
+
+1.4.25 可能先加载 GDK 4，随后 GTK 3 因版本冲突而无法启动。1.4.26 会在导入图形组件前指定 GDK 3。升级后完全退出并重启工作台即可使用新版本，无需卸载 GTK 4。
+
+如果升级后仍然失败，请根据提示检查以下项目。
+
+- **组件加载失败**　运行 `dpkg-query -W python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1` 检查依赖。缺失时可运行 `sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1`。
+- **无法连接显示器**　从已登录的图形桌面启动工作台。
+- **数据目录不可写**　检查当前用户对应用数据目录下 `browser-webkit-v1` 的写入权限。请保留该目录中的登录状态和网站数据。
 
 ## 跨平台打包与功能差异
 
@@ -48,4 +93,12 @@ GitHub Actions 中的 `Linux-amd64-under-test` 是中间包。仅在网络测试
 
 ## 验证
 
-构建与测试命令见 [Linux 工作流](../.github/workflows/linux.yml)。浏览器测试只使用回环模拟代理，GNOME 代理测试使用独立配置。TUN 测试在没有物理网卡的独立网络命名空间中执行。系统授权窗口、真实上游、VPN 共存及休眠恢复仍需在目标桌面确认。
+[1.4.26 构建记录](https://github.com/grant-ge/TitoraCode/actions/runs/52224595598) 对应提交 `73ad3b0`。测试范围如下。
+
+| 环境 | 已验证的内容 |
+| --- | --- |
+| Debian 12 容器 | 构建和安装 DEB，检查架构、动态库、Mihomo、规则和 TUN 辅助程序。 |
+| Ubuntu 24.04 | 安装并启动工作台，检查浏览器入口、分流状态、节点切换与回滚、GNOME 代理恢复和密钥环。独立网络命名空间内验证 TUN 的 IPv4、IPv6 转发、局域网直连、取消授权和退出清理。 |
+| Ubuntu 26.04 容器 | 安装 DEB 并检查动态库。在 GTK 3 和 GTK 4 共存的虚拟显示环境下测试浏览器空白首页、代理认证、网页隔离、标签页上限和关闭。 |
+
+浏览器和节点测试使用本机模拟服务。实际桌面的授权弹窗、真实上游节点、VPN 共存及休眠恢复仍需在目标电脑上确认。

@@ -10,7 +10,9 @@ TitoraCode is a local terminal workspace built with Tauri 2, Rust and React. Ope
 
 On Apple Silicon Macs running macOS 13 or later, download the DMG from [GitHub Releases](https://github.com/grant-ge/TitoraCode/releases/latest) and drag TitoraCode into Applications. Save your work and quit the old app before upgrading. If you are upgrading from Electron or Tauri Preview, import your network profiles again. Use your existing CLI installations or install them in Settings.
 
-To run from source, install Node.js 22, stable Rust and Xcode Command Line Tools, then run the following from the repository root.
+**Ubuntu / Debian (amd64)** · Preview 1.4.26 fixes browser startup on Ubuntu 26.04 when GTK 3 and GTK 4 coexist. Download `TitoraCode-Linux-amd64-preview` from a successful [Linux workflow run](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64). See the [Linux guide in Chinese](docs/linux.zh-CN.md) for installation, upgrades and platform differences.
+
+To run from source on macOS, install Node.js 22, stable Rust and Xcode Command Line Tools, then run the following from the repository root.
 
 ```sh
 cd code
@@ -18,16 +20,17 @@ npm ci
 npm run dev
 ```
 
-- Open a project and run `claude` or `codex` in the terminal. Check CLI settings for available versions and installation options.
+- Open a project and run `claude` or `codex` in the terminal. Manage CLI versions in Settings on macOS. On Linux, install and sign in to each CLI separately.
 - On macOS, closing the window keeps tasks running. Closing a tab ends its shell. Quitting the app ends all managed terminals.
 - **Built-in browser** · The macOS stable build starts Titora Browser (Molio) on demand. The app proxy takes priority. When disconnected, the browser follows manual macOS proxy settings and exceptions per site. For PAC or WPAD, configure an explicit app proxy. Its home page shows the browser language and time zone, plus the exit IP and estimated time zone from GeoJS. Regular windows keep site data. CLI sign-ins use isolated temporary sessions. Choose a region or detect it from the proxy exit for new browser sessions and terminals.
-- The workspace uses system networking by default. In Network settings, save named proxies and subscriptions, select a node, measure latency and verify the exit. Switch saved profiles from the status bar. Refreshing a subscription leaves the saved copy intact until you save or apply it. The app proxy covers the built-in browser and new shells that honor proxy variables. Enable Chat, CLI sign-in and downloads separately in Proxy settings.
-- **Upgrading from 1.4.18?** Turn on Other workspace tools under Settings → Proxy settings to route Chat, CLI sign-in, tool installation and app updates through your node.
+- The workspace uses system networking by default. In Network settings, save named proxies and subscriptions, select a node, measure latency and verify the exit. Switch saved profiles from the status bar. Refreshing a subscription leaves the saved copy intact until you save or apply it. The app proxy covers the built-in browser and new shells that honor proxy variables. Enable Chat separately in Proxy settings.
+- **Upgrading from 1.4.18 on macOS?** Turn on Other workspace tools under Settings → Proxy settings to route Chat, CLI sign-in, tool installation and app updates through your node.
 
 ## Proxy settings
 
 - **Routing** sends mainland China domains and known mainland IP addresses directly in Rules mode. Global mode defaults public traffic to the selected node. Both modes honor custom rules for domains, suffixes, IPs and networks.
-- **Ports & LAN** provides an optional authenticated HTTP/SOCKS5 TCP proxy. Enable port 17897 or choose another available port such as 7897. LAN sharing requires separate confirmation. Only enable it on a trusted network.
+- **Linux** · For device-wide split routing, choose Rules under Settings → Proxy settings → Routing, save, then enable Device TUN under System proxy and TUN. Choose System proxy for apps that follow GNOME HTTP and HTTPS settings. Both use the saved routing policy. Quitting ends the session.
+- **Ports & LAN (macOS)** provides an optional authenticated HTTP/SOCKS5 TCP proxy. Enable port 17897 or choose another available port such as 7897. LAN sharing requires separate confirmation. Only enable it on a trusted network.
 - **This Mac** includes an experimental network service, off by default. Keep using app-only mode if you rely on Clash Verge or a VPN. Enable it in Proxy settings, approve background access, then confirm system proxy or TUN separately. See [network scope and validation](docs/reviews/network-scope.zh-CN.md).
 
 ![Proxy settings](docs/reviews/network-policy.png)
@@ -47,15 +50,16 @@ Development and CI previews default to WebKit. To test the [Titora Browser build
 | Command | Purpose |
 | --- | --- |
 | `npm test`, `npx tsc --noEmit` | Run frontend tests and check types |
+| `npm run test:features` | Check desktop APIs and packaging dependencies and report known platform differences |
 | `npm run tauri:test`, `npm run tauri:check:tunnel` | Test the Rust host and tunnel service |
 | `npm run tauri:test:ui` | Check control alignment, keyboard handling, drafts and confirmations in WebKit and Chrome |
 | `npm run test:e2e` | Check window recovery and PTY continuity on a visible macOS desktop |
 | `npm run tauri:smoke:network` | Exercise the workspace, offline login and local proxy fixtures |
 | `npm run build` | Compile React and the Rust release binary |
-| `npm run pack` | Package the desktop app, including Mihomo on Apple Silicon macOS |
+| `npm run pack` | Package the app with Mihomo on macOS arm64 and Linux amd64 |
 | `npm run dist` | Run release checks and build a local macOS arm64 preview DMG in `code/release/` |
 
-The first development or packaging run on Apple Silicon downloads pinned Mihomo resources and verifies their SHA-256 hashes. For offline builds, set `TITORA_MIHOMO_ARCHIVES` to a directory containing the [expected archives and rules](code/build/bundle-mihomo.js).
+The first development or packaging run on macOS arm64 or Linux amd64 downloads pinned Mihomo resources and verifies their SHA-256 hashes. For offline builds, set `TITORA_MIHOMO_ARCHIVES` to a directory containing the [expected archives and rules](code/build/bundle-mihomo.js).
 
 The [build workflow](.github/workflows/build.yml) checks Windows compilation and produces an ad hoc signed, unnotarized macOS test image. It does not publish releases. See [architecture and validation results in Chinese](docs/tauri-preview.zh-CN.md).
 

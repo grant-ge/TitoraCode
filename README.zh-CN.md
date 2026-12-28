@@ -10,7 +10,9 @@ TitoraCode 是用 Tauri 2、Rust 和 React 开发的本地终端工作台。打�
 
 在装有 macOS 13 或更高版本的 Apple Silicon Mac 上，从 [GitHub Releases](https://github.com/grant-ge/TitoraCode/releases/latest) 下载正式版 DMG，打开后将 TitoraCode 拖入「应用程序」。升级前请保存工作并退出旧版。从 Electron 版或 Tauri 预览版升级时，需要重新导入网络配置。可使用本机已有 CLI，或在设置中安装。
 
-从源码运行时，准备 Node.js 22、Rust stable 和 Xcode 命令行工具，在仓库根目录执行以下命令。
+**Ubuntu / Debian（amd64）**　1.4.26 预览版修复了 Ubuntu 26.04 上 GTK 3 和 GTK 4 共存时的浏览器启动问题。请从 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64) 选择通过验证的 `TitoraCode-Linux-amd64-preview`。安装、升级和各平台功能差异见 [Linux 桌面版指南](docs/linux.zh-CN.md)。
+
+在 macOS 上从源码运行时，准备 Node.js 22、Rust stable 和 Xcode 命令行工具，在仓库根目录执行以下命令。
 
 ```sh
 cd code
@@ -18,16 +20,17 @@ npm ci
 npm run dev
 ```
 
-- 打开项目后可在终端执行 `claude` 或 `codex`。可用版本和安装选项见设置中的 CLI 页面。
+- 打开项目后可在终端执行 `claude` 或 `codex`。macOS 可在设置中管理 CLI 版本，Linux 需自行安装并登录。
 - 在 macOS 上关闭工作台窗口会保留任务，重新打开可继续操作。关闭标签会结束对应 Shell，退出应用会清理受管终端。
 - 默认使用系统网络。在网络设置中可保存多条固定代理和订阅，选节点、测速并核对出口。底部状态栏可快速切换已保存的配置。更新订阅后，点击保存或应用才会替换原配置。连接后，默认代理内置浏览器和新终端中读取代理变量的程序。已有任务可继续运行，需要新环境时请新建终端。
 - **内置浏览器**　macOS 正式版构建按需启动基于 Molio 的 Titora Browser。连接应用代理时优先使用该线路。断开后按网址遵循 macOS 手动代理与例外规则。使用 PAC 或 WPAD 时请在应用内指定代理。首页显示语言、时区和通过 GeoJS 检测的出口 IP 与估算时区。普通窗口会保留网站数据，CLI 登录窗口单独隔离。在订阅与代理中可让浏览器和新终端跟随出口地区，或手动选择。详见[浏览器与终端](docs/tauri-preview.zh-CN.md)。
-- **升级提醒**　如需沿用 Chat、CLI 登录、工具安装和应用更新的代理，请在「设置 → 代理策略」打开「其他工作台功能」。
+- **macOS 升级提醒**　如需沿用 Chat、CLI 登录、工具安装和应用更新的代理，请在「设置 → 代理策略」打开「其他工作台功能」。
 
 ## 代理策略
 
 - **分流与范围**　按规则模式默认直连中国大陆域名和已知国内 IP。全局模式让公网流量默认走节点。两种模式都保留自定义规则，支持域名、后缀、IP 和网段。
-- **端口与共享**　固定端口默认关闭，开启后默认为 17897，可改为 7897 等空闲端口。外部工具通过 HTTP 或 SOCKS5 使用代理。局域网共享需要单独确认，只应在可信网络中使用。
+- **Linux 整机分流**　在「设置 → 代理策略 → 分流与范围」选「按规则」，保存后在「系统代理与 TUN」开启「全机 TUN」。只需接管遵循 GNOME 代理设置的应用时可选「系统代理」。两种方式共用分流规则，退出工作台后结束接管。
+- **端口与共享（macOS）**　固定端口默认关闭，开启后默认为 17897，可改为 7897 等空闲端口。外部工具通过 HTTP 或 SOCKS5 使用代理。局域网共享需要单独确认，只应在可信网络中使用。
 - **整台 Mac**　应用内置网络服务。整机代理处于实验阶段，默认关闭。已使用 Clash Verge 或 VPN 时请保持应用内代理模式。可在「代理策略 → 整台 Mac」启用服务、批准后台运行，再单独确认系统代理或 TUN。详见[网络策略与验收范围](docs/reviews/network-scope.zh-CN.md)。
 
 ![代理策略设置](docs/reviews/network-policy.png)
@@ -47,12 +50,13 @@ npm run dev
 | 命令 | 用途 |
 | --- | --- |
 | `npm test`、`npx tsc --noEmit` | 前端测试和严格类型检查 |
+| `npm run test:features` | 检查三平台的前端接口和打包依赖，列出已知差异 |
 | `npm run tauri:test`、`npm run tauri:check:tunnel` | Rust 主程序和隧道服务测试 |
 | `npm run tauri:test:ui` | 在 WebKit 和 Chrome 中验证控件尺寸、快捷键、草稿和删除确认 |
 | `npm run test:e2e` | 在可见的 macOS 桌面验证窗口恢复和终端连续性 |
 | `npm run tauri:smoke:network` | 真实工作台、离线登录和本地模拟出口回归 |
 | `npm run build` | 编译 React 与 Rust 可执行文件 |
-| `npm run pack` | 生成平台应用包，Apple Silicon Mac 包含 Mihomo |
+| `npm run pack` | 生成平台应用包，macOS arm64 和 Linux amd64 包含 Mihomo |
 | `npm run dist` | 执行检查并在 `code/release/` 生成 macOS arm64 本地预览 DMG |
 
 首次开发或打包会获取固定版本的 Mihomo 及规则文件并核对 SHA-256。可设置 `TITORA_MIHOMO_ARCHIVES` 指向离线归档目录。具体文件和校验值见[资源脚本](code/build/bundle-mihomo.js)。
