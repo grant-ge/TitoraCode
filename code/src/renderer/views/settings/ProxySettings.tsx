@@ -2,13 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import type { NetworkAccess, NetworkPolicy } from '../../../shared/network'
 import { useI18n } from '../../i18n'
 import { useNetworkStore } from '../../stores/network'
-import { DeviceTunnel } from './DeviceTunnel'
 import { MacNetworkService } from './MacNetworkService'
 
-type Page = 'routing' | 'ports' | 'mac' | 'linux'
+type Page = 'routing' | 'ports' | 'mac'
 type Confirmation = 'share' | 'rotate' | 'apply' | 'secret' | 'lanKey'
 
-export function ProxySettings({ dirty, visible }: { dirty: (changed: boolean) => void; visible: boolean }) {
+export function ProxySettings({ dirty, visible, page }: { page: Page; dirty: (changed: boolean) => void; visible: boolean }) {
   const { t } = useI18n()
   const environment = useNetworkStore(s => s.environment)
   const { access } = environment.appProxy ?? {}
@@ -16,7 +15,6 @@ export function ProxySettings({ dirty, visible }: { dirty: (changed: boolean) =>
   const api = window.api.network
   const [saved, setSaved] = useState<NetworkAccess>()
   const [draft, setDraft] = useState<NetworkPolicy>()
-  const [page, setPage] = useState<Page>('routing')
   const [ip, setIp] = useState('')
   const [confirmation, confirm] = useState<Confirmation>()
   const [pending, setPending] = useState(false)
@@ -83,10 +81,6 @@ export function ProxySettings({ dirty, visible }: { dirty: (changed: boolean) =>
     aria-label={t(name === 'fixed' ? 'policy.fixed' : linux ? 'linux.chat' : 'policy.extras')} aria-checked={draft[name]}
     onClick={() => update({ [name]: !draft[name] })} />
   return <div className="network-settings proxy-settings">
-    <div className="policy-tabs">
-      {(linux ? ['routing', 'linux'] as const : ['routing', 'ports', 'mac'] as const).map(key => <button key={key} aria-pressed={page === key}
-        data-testid={'policy-' + key} onClick={() => { setPage(key); setMessage(''); setError('') }}>{t(`policy.${key}`)}</button>)}
-    </div>
     <fieldset key={page} disabled={busy || !!confirmation} className="policy-body settings-scroll">
       {page === 'routing' && <>
         <div className="policy-line">
@@ -141,14 +135,9 @@ export function ProxySettings({ dirty, visible }: { dirty: (changed: boolean) =>
           {!access.lan && <button className="settings-action" disabled={changed} onClick={() => void run(() => load(true))}>{t('policy.refresh')}</button>}
         </> : <p>{t('policy.inactive')}</p>}
       </>}
-      {page === 'linux' && visible && <>
-        <strong>{t('policy.linux')}</strong>
-        <DeviceTunnel expanded />
-        <p>{t('linux.lease')}</p>
-      </>}
       {page === 'mac' && visible && <MacNetworkService />}
     </fieldset>
-    {((page !== 'mac' && page !== 'linux') || changed || error) && <div className="policy-footer">
+    {(page !== 'mac' || changed || error) && <div className="policy-footer">
       <p role="status" className={error ? 'node-error' : ''}>{error || (confirmation ?
         t(confirmation === 'share' ? 'policy.shareWarn' : confirmation === 'apply' ? (linux ? 'linux.apply' : 'policy.applyWarn')
           : confirmation === 'rotate' ? 'policy.rotateWarn' : 'policy.secretWarn') : message || (changed ? t('policy.pending') : t('policy.all')))}</p>

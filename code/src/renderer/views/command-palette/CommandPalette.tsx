@@ -14,10 +14,11 @@ interface Command {
   action: () => void
 }
 
-export function CommandPalette({ onClose, onNewTab, onSettings, onToggleTheme }: {
+export function CommandPalette({ onClose, onNewTab, onSettings, onNetwork, onToggleTheme }: {
   onClose: () => void
   onNewTab: () => void
   onSettings: () => void
+  onNetwork: () => void
   onToggleTheme: () => void
 }) {
   const [query, setQuery] = useState('')
@@ -33,6 +34,13 @@ export function CommandPalette({ onClose, onNewTab, onSettings, onToggleTheme }:
     { id: 'settings', label: t('cmdPalette.settings'), category: 'TitoraCode', action: onSettings },
     { id: 'toggle-theme', label: t('cmdPalette.toggleTheme'), category: 'TitoraCode', action: onToggleTheme },
   ]
+  if (window.api.browser) commands.push({
+    id: 'browser', label: t('statusbar.openBrowser'), category: 'TitoraCode', action: () => void window.api.browser?.openEmpty(),
+  })
+  if (window.api.mihomo) commands.push(
+    { id: 'nodes', label: t('net.switch'), category: t('settings.network'), action: onNetwork },
+    { id: 'network', label: t('net.manage'), category: t('settings.network'), action: onSettings },
+  )
   // Even a CLI-launched tab may now be waiting at an interactive prompt.
   // Insert only, never send Return or write to a newly selected terminal.
   if (tab?.engine === 'claude' && !tab.isExited && tab.ptyId) {

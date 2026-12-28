@@ -2,6 +2,12 @@ window.checkNetwork = async waitFor => {
   const { pty, network, nodes } = window.api
   const assert = (ok, label) => { if (!ok) throw Error(label) }
   const id = () => crypto.randomUUID()
+  const field = name => document.querySelector('[data-testid="' + name + '"]')
+  const click = name => field(name).click()
+  const apply = async () => {
+    await waitFor(() => field('apply-route') && !field('apply-route').disabled, 'route draft')
+    click('apply-route')
+  }
   const profile = { proxyUrl: window.testSubscription + '/subscription', tunnelUrl: '', region: 'jp', exitIp: '' }
   const ip = async () => (await network.state()).appProxy.actualIp
   const success = async (op, label) => {
@@ -10,19 +16,17 @@ window.checkNetwork = async waitFor => {
   }
   assert(window.api.mihomo, 'Missing Mihomo bundle')
   for (const name of ['open-browser', 'network-indicator']) {
-    assert(document.querySelector('[data-testid="' + name + '"]')?.getClientRects().length, 'Missing status bar action ' + name)
+    assert(document.querySelector('[data-testid="' + name + '"]')?.getClientRects().length, 'Missing toolbar action ' + name)
   }
   document.querySelector('[data-testid="open-settings"]').click()
   await waitFor(() => document.querySelector('.mihomo-settings .subscription-entry input'), 'network settings')
   if (window.api.platform === 'linux') {
     document.querySelector('[data-testid="settings-browser"]').click()
     await waitFor(() => ['current','other'].includes(document.querySelector('[data-testid="browser-default-state"]')?.dataset.state), 'read Linux browser defaults')
-    document.querySelector('[data-testid="settings-policy"]').click()
-    await waitFor(() => document.querySelector('[data-testid="policy-linux"]'), 'Linux proxy policy tab')
-    document.querySelector('[data-testid="policy-linux"]').click()
-    const chooser = () => document.querySelector('.policy-body .device-tunnel select')
-    await waitFor(() => chooser()?.getClientRects().length, 'visible Linux proxy modes')
-    assert([...chooser().options].map(option => option.value).sort().join() === 'system,tun', 'Both desktop proxy modes')
+    click('settings-network')
+    await waitFor(() => field('settings-policy') && !field('settings-policy').disabled, 'network pages')
+    click('settings-policy')
+    await waitFor(() => document.querySelector('.policy-body textarea'), 'Linux routing rules')
   }
   document.querySelector('.settings-close').click()
   const saved = window.testProjects && sessionStorage.getItem('projects') && await network.profile()
@@ -46,10 +50,22 @@ window.checkNetwork = async waitFor => {
       await waitFor(() => !document.querySelector('.node-menu'), 'close menu')
     }
     await checkMode('rules')
+    const ms = field('network-latency')
+    assert(ms?.textContent.endsWith(' ms') && ms.getBoundingClientRect().right <= field('open-browser').getBoundingClientRect().left, 'toolbar latency visible')
+    click('network-indicator')
+    await waitFor(() => field('scope-system') && field('scope-tun'), 'Linux scope controls')
+    click('scope-system')
+    await apply()
+    await waitFor(() => field('active-scope')?.dataset.scope === 'system', 'system proxy enabled')
+    await waitFor(() => !field('scope-app').disabled, 'scope control ready')
+    click('scope-app')
+    await apply()
+    await waitFor(() => field('active-scope')?.dataset.scope === 'app', 'system proxy released')
+    click('network-indicator')
     document.querySelector('[data-testid="open-browser"]').click()
     const untilOpen = performance.now() + 5000
     while (!await window.api.browser.hasWindows()) {
-      assert(performance.now() < untilOpen, 'Linux status bar opens the browser')
+      assert(performance.now() < untilOpen, 'Linux toolbar opens the browser')
       await new Promise(resolve => setTimeout(resolve, 25))
     }
     // A second request must reach the same process after the home page.
@@ -76,10 +92,14 @@ window.checkNetwork = async waitFor => {
     }
     try {
       await check(1)
-      await success(nodes.select(choice(1)), 'switch')
+      const version = (await network.state()).version
+      assert(!(await nodes.select(choice(1), { version: version + 1, mode: 'global' })).success, 'reject stale draft')
+      await success(nodes.select(choice(1), { version, mode: 'global' }), 'switch node and mode')
+      await checkMode('global')
       assert((await network.state()).regional.timeZone === 'Asia/Singapore', 'Linux exit time zone changed')
       await check(2)
-      assert(!(await nodes.select(choice(3))).success, 'reject broken exit')
+      assert(!(await nodes.select(choice(3), { version: (await network.state()).version, mode: 'rules' })).success, 'reject broken exit')
+      await checkMode('global')
       assert(await ip() === '198.51.100.2', 'preserve working exit')
       await check(2)
       const saved = await network.access()
@@ -121,7 +141,7 @@ window.checkNetwork = async waitFor => {
   document.querySelector('[data-testid="open-browser"]').click()
   const opened = performance.now() + 3000
   while (!await browser.hasWindows()) {
-    assert(performance.now() < opened, 'status bar opens browser')
+    assert(performance.now() < opened, 'toolbar opens browser')
     await new Promise(resolve => setTimeout(resolve, 25))
   }
   await browser.closeAll()
@@ -190,9 +210,10 @@ window.checkNetwork = async waitFor => {
   assert(await rejected(network.copy('secret', effective.version)), 'stale credential rejected')
   assert(!await browser.hasWindows(), 'session closed on route activation')
   await checkPage('http://exit.test/browser', 2)
-  const click = selector => document.querySelector('[data-testid="' + selector + '"]').click()
   // Drive the real picker, including the failed candidate and rollback paths.
   click('network-indicator')
+  await waitFor(() => field('pick-node'), 'node selector')
+  click('pick-node')
   const row = name => [...document.querySelectorAll('.node-menu .node-row')].find(el => el.title === name)
   const selected = name => row(name)?.getAttribute('aria-pressed') === 'true' && !row(name).disabled
   const search = async name => {
@@ -211,6 +232,8 @@ window.checkNetwork = async waitFor => {
   click('node-auto')
   await waitFor(() => document.querySelector('.node-menu .node-saved')?.textContent.includes(choice(1).nodes), 'confirm automatic selection')
   assert(await ip() === '198.51.100.1' && await browser.hasWindows(), 'hold until confirmation')
+  await apply()
+  await waitFor(() => field('confirm-node-switch'), 'browser warning')
   click('confirm-node-switch')
   await waitFor(() => selected(choice(1).nodes), 'pick matching node')
   assert(await ip() === '198.51.100.2', 'verified automatic exit')
@@ -221,9 +244,11 @@ window.checkNetwork = async waitFor => {
   filter.click()
   await waitFor(() => row(choice(3).nodes), 'show unavailable')
   row(choice(3).nodes).click()
+  await apply()
   await waitFor(() => document.querySelector('.node-kept')?.textContent.includes(choice(1).nodes), 'rollback message')
   assert(await ip() === '198.51.100.2', 'kept previous exit')
   row(choice(0).nodes).click()
+  await apply()
   await waitFor(() => selected(choice(0).nodes), 'restore initial exit')
   assert(!document.querySelector('.node-kept'), 'old error cleared')
   click('network-indicator')
@@ -237,7 +262,6 @@ window.checkNetwork = async waitFor => {
   await waitFor(() => document.querySelector('.mihomo-settings .node-row[aria-pressed=true]')?.title === choice(1).nodes, 'pick draft')
   assert(await ip() === '198.51.100.1' && (await network.profile()).choice.nodes === choice(0).nodes, 'draft is isolated')
   // Discard the unsaved node selection, then add a second encrypted profile.
-  const field = name => document.querySelector('[data-testid="' + name + '"]')
   const enter = (input, value) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -277,6 +301,7 @@ window.checkNetwork = async waitFor => {
     const picker = field('profile-switch')
     picker.value = entry.key.id
     picker.dispatchEvent(new Event('change', { bubbles: true }))
+    await apply()
     try {
       await waitFor(() => field('profile-switch')?.value === entry.key.id && !field('profile-switch').disabled &&
         document.querySelector('.node-exit')?.textContent.includes(expected), 'quick switch ' + entry.name)
@@ -342,16 +367,16 @@ window.checkNetwork = async waitFor => {
   await checkPage('http://exit.test/browser', 2)
   document.querySelector('[data-testid="network-indicator"]').click()
   await waitFor(() => document.querySelector('.node-exit')?.textContent.includes('198.51.100.1'), 'verified indicator')
-  const toggle = () => document.querySelector('[data-testid="toggle-device-tunnel"]')
-  await waitFor(toggle, 'device tunnel action')
-  toggle().click()
+  await waitFor(() => field('scope-tun'), 'device tunnel action')
+  click('scope-tun')
   assert((await network.state()).appProxy.tunnel.phase === 'off', 'confirm before device change')
-  await waitFor(() => toggle()?.textContent.includes('Confirm'), 'TUN confirmation')
-  toggle().click()
-  await waitFor(() => document.querySelector('.device-tunnel[data-phase="on"]'), 'lease confirmed')
+  await apply()
+  await waitFor(() => field('active-scope')?.dataset.scope === 'tun', 'lease confirmed')
   assert(!(await window.api.deviceTunnel(true)).success, 'no duplicate owner')
-  toggle().click()
-  await waitFor(() => document.querySelector('.device-tunnel[data-phase="off"]'), 'lease released')
+  await waitFor(() => !field('scope-app').disabled, 'scope control ready')
+  click('scope-app')
+  await apply()
+  await waitFor(() => field('active-scope')?.dataset.scope === 'app', 'lease released')
   assert(await ip() === '198.51.100.1', 'app proxy preserved')
   document.querySelector('[data-testid="network-indicator"]').click()
   const shell = await pty.create({ cwd: window.testProject })

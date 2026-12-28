@@ -783,6 +783,15 @@ pub enum Action {
     Test,
 }
 
+// A node and routing change from the toolbar must be verified together.
+// The revision of the live session guards against applying an old draft.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteEdit {
+    version: u64,
+    mode: Option<policy::Mode>,
+}
+
 #[tauri::command]
 pub async fn network_action(
     app: AppHandle,
@@ -791,9 +800,13 @@ pub async fn network_action(
     profile: Option<Profile>,
     choice: Option<Choice>,
     key: Option<Key>,
+    route: Option<RouteEdit>,
 ) -> Result<Option<Key>, String> {
     let mut written = None;
     let job = host.work.begin(Uuid::new_v4())?;
+    if route.is_some() && !matches!(action, Action::Select | Action::Switch) {
+        return Err("invalid_address".into());
+    }
     if !matches!(action, Action::Stop) && host.data.lock().unwrap().power.paused() {
         return Err("network_busy".into());
     }
@@ -880,11 +893,26 @@ pub async fn network_action(
         }
         _ => {
             let mut book = host.library().await?;
+            if let Some(edit) = &route {
+                let d = host.data.lock().unwrap();
+                if d.version != edit.version || d.live.is_none() {
+                    return Err("stale_profile".into());
+                }
+                drop(d);
+                if let Some(mode) = edit.mode {
+                    let settings = &mut Arc::make_mut(&mut book).settings;
+                    settings.policy.mode = mode;
+                    settings.policy.compile()?;
+                    settings.revision = Uuid::new_v4();
+                }
+            }
             match action {
                 Action::Enable => {
                     let saved = host.resolve(profile.ok_or("invalid_address")?)?;
                     Arc::make_mut(&mut book).put(saved, true)?;
                 }
+                Action::Select
+                    if choice.is_none() && route.as_ref().and_then(|r| r.mode).is_some() => {}
                 Action::Select => {
                     let mut saved = host
                         .data

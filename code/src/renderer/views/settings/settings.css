@@ -149,10 +149,14 @@
 .desktop-switch[aria-checked="mixed"] { background: var(--warning); justify-content: center; }
 .desktop-switch:disabled { opacity: .6; cursor: default; }
 
-.policy-tabs, .policy-footer, .policy-line, .policy-tools { display: flex; gap: 8px; align-items: center; }
-.policy-tabs { margin: 14px 24px 0; padding: 3px; gap: 3px; border-radius: 8px; background: var(--bg-secondary); }
-.policy-tabs button { flex: 1; padding: 7px 4px; font-size: 13px; border-radius: 6px; cursor: pointer; color: var(--text-secondary); }
-.policy-tabs button[aria-pressed="true"] { font-weight: 600; background: var(--bg-primary); color: var(--text-primary); box-shadow: 0 1px 3px #0002; }
+.network-pages, .policy-footer, .policy-line, .policy-tools { display: flex; gap: 8px; align-items: center; }
+.settings-heading:has(.network-pages) { padding: 13px 12px; }
+.network-pages { flex: 1; gap: 1px; margin-right: 6px; }
+.network-pages button { flex: auto; padding: 7px 4px; font-size: 12px; border-radius: 6px; cursor: pointer; color: var(--text-secondary); white-space: nowrap; }
+.network-pages button:hover { background: var(--bg-hover); }
+.network-pages button[aria-pressed=true] { font-weight: 600; color: var(--button-fill); background: var(--accent-subtle); }
+.settings-network-page .quick-menu { flex: 1; --control-height: 30px; --control-font: 12px; }
+.settings-network-page .quick-body { flex: 1; }
 .policy-body { min-inline-size: 0; flex: 1; border: none; margin: 0; font-size: 13px; }
 .policy-body > * + * { margin-top: 12px; }
 .policy-line, .policy-footer { justify-content: space-between; min-height: 34px; }

@@ -5,7 +5,7 @@ const { webkit, chromium, expect } = require('@playwright/test')
 const { resolve } = require('node:path')
 const assert = require('node:assert/strict')
 const errors = []
-async function workspace(browser, compact) {
+async function workspace(browser, compact, linux = false) {
   const p = await browser.newPage({
     viewport: compact ? { width: 720, height: 480 } : { width: 1180, height: 780 },
     locale: compact ? 'en-US' : 'zh-CN',
@@ -20,13 +20,13 @@ async function workspace(browser, compact) {
       path: resolve(__dirname, '../../dist/tauri', path === '/' ? 'index.html' : path.slice(1)),
     })
   })
-  await p.addInitScript((small) => {
+  await p.addInitScript(([small, linux]) => {
     localStorage.setItem(
       'titora-settings',
       JSON.stringify({ theme: small ? 'dark' : 'light', language: small ? 'en' : 'zh' })
     )
     const nodes = ['东京 · 01', '新加坡 · 02', '香港 · 03', '洛杉矶 · 04', '法兰克福 · 05', '首尔 · 06']
-    const choice = { id: 'catalog', nodes: nodes[0] }
+    const choice = { id: 'catalog', nodes: linux && small ? 'Very long node '.repeat(8) : nodes[0] }
     const items = ['工作线路', '备用线路'].map((name, i) => ({ name, key: { id: String(i), revision: '1' } }))
     const profiles = { items, selected: '0' }
     const cwd = '/Projects/studio'
@@ -82,11 +82,11 @@ async function workspace(browser, compact) {
           {
             host_info: {
               mihomo: true,
-              platform: 'darwin',
+              platform: linux ? 'linux' : 'darwin',
               cliVersions: true,
               appUpdates: true,
               homedir: '/Projects',
-              tunnelCapable: false,
+              tunnelCapable: linux,
               interrupted: false,
             },
             pty_sessions: [session],
@@ -97,9 +97,12 @@ async function workspace(browser, compact) {
               phase: 'on',
               enabled: true,
               error: '',
-              regional: { source: 'system' },
+              regional: linux ? { source: 'zone', timeZone: 'Asia/Tokyo' } : { source: 'system' },
               version: 1,
-              appProxy: { key: 'system', actualIp: '198.51.100.1', latencyMs: 81 },
+              appProxy: {
+                key: 'system', actualIp: '198.51.100.1', latencyMs: small ? 1234 : 81, mode: 'rules',
+                tunnel: { phase: linux ? 'on' : 'off', system: linux, error: '' },
+              },
             },
             network_access: {
               policy: { mode: 'rules', extras: false, fixed: false, port: 17897, rules: '' },
@@ -146,7 +149,7 @@ async function workspace(browser, compact) {
         )
       },
     }
-  }, compact)
+  }, [compact, linux])
   await p.goto('http://localhost/')
   await p.waitForSelector('.xterm-screen')
   return p
@@ -198,7 +201,7 @@ async function check(browser, compact) {
   const policy = page.locator('.proxy-settings')
   await expect(policy.locator('textarea')).toBeVisible()
   for (const index of [0, 1, 2]) {
-    await policy.locator('.policy-tabs button').nth(index).click()
+    await id(['settings-policy', 'network-ports', 'network-mac'][index]).click()
     assert(await policy.evaluate(el => [el, ...el.querySelectorAll('.policy-body, .policy-footer')].every(v => v.scrollWidth <= v.clientWidth + 1)))
     if (index === 1) {
       const input = policy.locator('input')
@@ -284,11 +287,54 @@ async function check(browser, compact) {
   assert.deepEqual(await effects(), ['session_delete'])
   await page.close()
 }
+async function toolbar(browser, compact) {
+  const page = await workspace(browser, compact, true)
+  const id = name => page.getByTestId(name)
+  const latency = id('network-latency')
+  await expect(latency).toHaveText(compact ? '1234 ms' : '81 ms')
+  const checkBounds = async () => {
+    assert(await latency.evaluate(el => {
+      const bounds = s => document.querySelector(s).getBoundingClientRect()
+      const ms = el.getBoundingClientRect()
+      const network = bounds('[data-testid="network-indicator"]')
+      const browser = bounds('[data-testid="open-browser"]')
+      return ms.width > 0 && ms.left >= network.left && ms.right <= network.right && network.right <= browser.left &&
+        browser.right <= innerWidth && ms.bottom <= bounds('.titlebar-drag').bottom && el.scrollWidth <= el.clientWidth + 1
+    }))
+  }
+  await checkBounds()
+  await id('network-indicator').click()
+  await expect(id('scope-system')).toHaveAttribute('aria-pressed', 'true')
+  if (process.env.TITORA_NETWORK_SNAPSHOTS) await page.screenshot({
+    path: resolve(process.env.TITORA_NETWORK_SNAPSHOTS, compact ? 'compact.png' : 'network.png'),
+  })
+  await id('mode-global').click()
+  await id('scope-tun').click()
+  await expect(id('active-routing')).toHaveAttribute('data-mode', 'rules')
+  await expect(id('apply-route')).toBeInViewport()
+  await checkBounds()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.network-panel')).toHaveCount(0)
+  await page.mouse.move(2, 2)
+  await page.keyboard.press('Control+k')
+  await page.locator('.command-dialog input').fill(compact ? 'Switch node' : '切换节点')
+  await expect(page.locator('.command-dialog span').filter({ hasText: compact ? 'Switch node' : '切换节点' })).toHaveCount(1)
+  await page.locator('.command-dialog input').press('Enter')
+  await expect(page.locator('.network-panel .node-list')).toBeVisible()
+  await page.keyboard.press('Escape')
+  assert(await page.evaluate(() => !window.calls.some(cmd => ['network_tunnel','network_action','network_policy'].includes(cmd))))
+  await id('open-browser').click()
+  await page.waitForFunction(() => window.calls.includes('browser_open'))
+  await page.close()
+}
 async function main() {
   for (const engine of ['webkit', 'chrome']) {
     const browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' })
     try {
-      for (const compact of [false, true]) await check(browser, compact)
+      for (const compact of [false, true]) {
+        await toolbar(browser, compact)
+        await check(browser, compact)
+      }
       assert.deepEqual(errors, [])
       console.log('PASS', engine, 'workspace layout, modal focus, shortcuts, confirmations and drafts')
     } finally {

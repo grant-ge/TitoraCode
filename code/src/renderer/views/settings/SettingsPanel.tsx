@@ -8,7 +8,7 @@ import { CliVersions } from './CliVersions'
 import { useSettingsStore } from '../../stores/settings'
 import { useProfileEditor } from './useProfileEditor'
 import { ProxySettings } from './ProxySettings'
-import { DeviceTunnel } from './DeviceTunnel'
+import { NodeMenu } from '../network/NodeMenu'
 import { NodePicker } from './NodePicker'
 import regions from '../../../shared/regions.json'
 import { isSubscription } from '../../../shared/network'
@@ -33,10 +33,13 @@ interface SettingsPanelProps {
 }
 
 export function SettingsPanel({ onClose, openCli }: SettingsPanelProps) {
-  const [activeSection, setActiveSection] = useState<'network' | 'policy' | 'appearance' | 'language' | 'about' | 'cli' | 'desktop' | 'browser'>(openCli && window.api.cliVersions ? 'cli' : !window.api.mihomo ? 'appearance' : 'network')
+  const [activeSection, setActiveSection] = useState<'network' | 'appearance' | 'language' | 'about' | 'cli' | 'desktop' | 'browser'>(openCli && window.api.cliVersions ? 'cli' : !window.api.mihomo ? 'appearance' : 'network')
   const { fontSize, language, theme, setFontSize, setLanguage, setTheme } = useSettingsStore()
   const { t } = useI18n()
 
+  const [page, setPage] = useState<'overview' | 'profiles' | 'region' | 'routing' | 'ports' | 'mac'>('profiles')
+  const policy = page === 'routing' || page === 'ports' || page === 'mac'
+  const network = activeSection === 'network'
   const [visited, setVisited] = useState(activeSection === 'network')
   const [policyDirty, setPolicyDirty] = useState(false)
   const [policyVisited, visitPolicy] = useState(false)
@@ -52,12 +55,12 @@ export function SettingsPanel({ onClose, openCli }: SettingsPanelProps) {
   }
   const resume = () => {
     setLeaving(false)
-    setActiveSection(policyDirty ? 'policy' : 'network')
+    setActiveSection('network')
+    setPage(policyDirty ? 'routing' : 'profiles')
   }
 
   const sections = [
     ...(window.api.mihomo ? [{ id: 'network' as const, label: t('settings.network'), icon: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z' }] : []),
-    ...(window.api.mihomo ? [{ id: 'policy' as const, label: t('policy.title'), icon: 'M3 6h4m4 0h10M3 18h10m4 0h4M3 12h12m4 0h2M7 4h4v4H7zM13 16h4v4h-4zM15 10h4v4h-4z' }] : []),
     ...(window.api.defaultBrowser ? [{ id: 'browser' as const, label: t('browser.title'), icon: 'M3 4h18v16H3zM3 9h18M6 6.5h1m2 0h1' }] : []),
     ...(window.api.cliVersions ? [{ id: 'cli' as const, label: t('versions.title'), icon: 'M3 4h18v16H3z M6 9l3 3-3 3m6 0h5' }] : []),
     ...(window.api.system ? [{ id: 'desktop' as const, label: t('desktop.title'), icon: 'M3 4h18v13H3z M12 17v4m-5 0h10 M3 8h18' }] : []),
@@ -79,7 +82,6 @@ export function SettingsPanel({ onClose, openCli }: SettingsPanelProps) {
               data-testid={'settings-' + s.id}
               aria-current={activeSection === s.id ? 'page' : undefined}
               onClick={() => {
-                if (s.id === 'policy') visitPolicy(true)
                 if (s.id === 'network') setVisited(true)
                 if (s.id !== activeSection) editor.cancel()
                 setActiveSection(s.id)
@@ -94,19 +96,39 @@ export function SettingsPanel({ onClose, openCli }: SettingsPanelProps) {
         {/* Content */}
         <div className="settings-content">
           <div className="settings-heading">
-            <h3 style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-primary)' }}>
+            {network ? <div className="network-pages" role="group" aria-label={t('settings.network')}>
+              {(['overview', 'profiles', 'region', 'routing', 'ports', 'mac'] as const).map(key => {
+                if ((key === 'ports' || key === 'mac') && window.api.platform !== 'darwin') return null
+                return <button key={key} data-testid={key === 'routing' ? 'settings-policy' : 'network-' + key}
+                  aria-pressed={page === key} disabled={editor.loading || editor.working || editor.measuring}
+                  onClick={() => {
+                    editor.cancel()
+                    if (key === 'routing' || key === 'ports' || key === 'mac') visitPolicy(true)
+                    if (page === 'overview' && !editor.dirty) void editor.open()
+                    setPage(key)
+                  }}>
+                  {t(key === 'routing' ? 'net.rules' : key === 'ports' ? 'policy.ports' : key === 'mac' ? 'policy.mac' : `net.${key}`)}
+                </button>
+              })}
+            </div> : <h3 style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-primary)' }}>
               {sections.find(s => s.id === activeSection)?.label}
-            </h3>
+            </h3>}
             <button className="settings-close" onClick={close} aria-label={t('settings.close')}>×</button>
           </div>
 
-          {visited && <div className="settings-network-page" hidden={activeSection !== 'network'}>
-            <MihomoSection editor={editor} />
+          {network && page === 'overview' && <div className="settings-network-page">
+            <NodeMenu onSettings={() => {
+              if (!editor.dirty) void editor.open()
+              setPage('profiles')
+            }} />
           </div>}
-          {policyVisited && <div className="settings-network-page" hidden={activeSection !== 'policy'}>
-            <ProxySettings dirty={setPolicyDirty} visible={activeSection === 'policy'} />
+          {visited && <div className="settings-network-page" hidden={!network || policy || page === 'overview'}>
+            <MihomoSection editor={editor} regionOnly={page === 'region'} />
           </div>}
-          <div className="settings-scroll" hidden={activeSection === 'network' || activeSection === 'policy'}>
+          {policyVisited && <div className="settings-network-page" hidden={!network || !policy}>
+            <ProxySettings dirty={setPolicyDirty} visible={network && policy} page={policy ? page : 'routing'} />
+          </div>}
+          <div className="settings-scroll" hidden={network}>
             {activeSection === 'browser' && <BrowserSettings />}
             {activeSection === 'desktop' && <DesktopSettings />}
             {activeSection === 'cli' && <CliVersions />}
@@ -158,7 +180,7 @@ function RegionSelect({ value, change }: { value: string; change: (id: string) =
   </select>
 }
 
-function MihomoSection({ editor }: { editor: ReturnType<typeof useProfileEditor> }) {
+function MihomoSection({ editor, regionOnly }: { regionOnly: boolean; editor: ReturnType<typeof useProfileEditor> }) {
   const { t } = useI18n()
   const {
     environment, list, draft: profile, connected, active, busy, locked, blocked, working, loading,
@@ -190,7 +212,7 @@ function MihomoSection({ editor }: { editor: ReturnType<typeof useProfileEditor>
               {item.name}{item.key.id === list.selected ? ' · ' + t(connected ? 'profiles.live' : 'profiles.default') : ''}
             </option>)}
           </select>
-          {profile.key && <>
+          {profile.key && !regionOnly && <>
             <button data-testid="profile-add" className="settings-action" disabled={blocked}
               onClick={() => select('')}>＋ {t('profiles.add')}</button>
             <button className="settings-action" disabled={blocked} aria-expanded={manage}
@@ -198,19 +220,28 @@ function MihomoSection({ editor }: { editor: ReturnType<typeof useProfileEditor>
           </>}
         </div>
       </div>}
-      {(!profile.key || manage) && <div>
-        <label className="node-caption" htmlFor="profile-name">{t('profiles.name')}</label>
-        <div className="profile-tools">
-          <input id="profile-name" className="settings-input" data-testid="profile-name" maxLength={64} autoComplete="off"
-            value={profile.name ?? ''} placeholder={t('profiles.placeholder')} disabled={loading}
-            onChange={e => update({ name: e.target.value })} />
-          {profile.key && <>
-            <button className="settings-action" disabled={blocked}
-              onClick={() => select(profile.key!.id)}>{t('profiles.reload')}</button>
-            <button data-testid="profile-remove" className="settings-action profile-delete"
-              disabled={blocked || active} title={active ? t('profiles.active') : undefined}
-              onClick={() => void apply('remove')}>{t('profiles.delete')}</button>
-          </>}
+      {regionOnly ? <>
+        <SettingsGroup title={t('settings.proxyRegion')}>
+          <RegionSelect value={profile.region} change={region => update({ region })} />
+        </SettingsGroup>
+        {profile.region !== 'auto' && <p className="network-region-hint">
+          {profile.region === 'exit' && <>{t(window.api.platform === 'linux' ? 'linux.lookup' : 'region.lookup')} </>}
+          {t('region.scope')}
+        </p>}
+      </> : <>
+        {(!profile.key || manage) && <div>
+          <label className="node-caption" htmlFor="profile-name">{t('profiles.name')}</label>
+          <div className="profile-tools">
+            <input id="profile-name" className="settings-input" data-testid="profile-name" maxLength={64} autoComplete="off"
+              value={profile.name ?? ''} placeholder={t('profiles.placeholder')} disabled={loading}
+              onChange={e => update({ name: e.target.value })} />
+            {profile.key && <>
+              <button className="settings-action" disabled={blocked}
+                onClick={() => select(profile.key!.id)}>{t('profiles.reload')}</button>
+              <button data-testid="profile-remove" className="settings-action profile-delete"
+                disabled={blocked || active} title={active ? t('profiles.active') : undefined}
+                onClick={() => void apply('remove')}>{t('profiles.delete')}</button>
+            </>}
         </div>
       </div>}
       <div>
@@ -227,7 +258,6 @@ function MihomoSection({ editor }: { editor: ReturnType<typeof useProfileEditor>
         onMeasuring={setMeasuring} onChange={choice => update({ choice })} />}
       <details className="node-advanced" open={advanced} onToggle={e => setAdvanced(e.currentTarget.open)}>
         <summary>{t('nodes.advanced')}</summary>
-        {!window.api.deviceTunnel && <DeviceTunnel />}
         <fieldset disabled={loading}>
           <SettingsGroup title={t('network.tunnelUrl')}>
             <ProxyUrlInput label={t('network.tunnelUrl')} value={profile.tunnelUrl}
@@ -238,16 +268,10 @@ function MihomoSection({ editor }: { editor: ReturnType<typeof useProfileEditor>
               <input className="settings-input" aria-label={t('network.expectedExit')} value={profile.exitIp}
                 onChange={e => update({ exitIp: e.target.value })} placeholder="203.0.113.1" />
             </SettingsGroup>
-            <SettingsGroup title={t('settings.proxyRegion')}>
-              <RegionSelect value={profile.region} change={region => update({ region })} />
-            </SettingsGroup>
           </div>
-          {profile.region !== 'auto' && <p className="network-region-hint">
-            {profile.region === 'exit' && <>{t(window.api.platform === 'linux' ? 'linux.lookup' : 'region.lookup')} </>}
-            {t('region.scope')}
-          </p>}
         </fieldset>
       </details>
+      </>}
     </fieldset>
     <div className="network-footer">
       <div className="network-summary">
@@ -264,7 +288,6 @@ function MihomoSection({ editor }: { editor: ReturnType<typeof useProfileEditor>
             : t('profiles.unsaved'))}
         </p>}
       </div>
-      {window.api.deviceTunnel && <DeviceTunnel />}
       {confirmation ? <>
         <p className="network-region-hint">{confirmation.type === 'remove' && <strong>{saved?.name} · </strong>}{t(confirmation.type === 'remove' ? 'profiles.deleteConfirm'
           : confirmation.type === 'discard' ? 'profiles.discardConfirm' : 'network.browserWarning')}</p>

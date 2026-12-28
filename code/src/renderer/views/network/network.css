@@ -1,0 +1,106 @@
+.workspace-tools, .network-tools, .browser-launch, .network-indicator {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+}
+.workspace-tools { margin-left: 14px; }
+.network-tools { padding-right: 7px; margin-right: 4px; border-right: 1px solid var(--border); }
+.network-indicator, .browser-launch {
+  height: 28px;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  padding: 0 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.network-indicator:hover, .network-indicator[aria-expanded=true], .browser-launch:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.network-light { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }
+.network-light[data-status=connected] { background: var(--success); }
+.network-light[data-status=warning] { background: var(--warning); }
+.network-light[data-status=error] { background: var(--error); }
+.network-warning { color: var(--error-text); }
+.network-state { max-width: 16vw; overflow: hidden; text-overflow: ellipsis; }
+/* Keep the measurement separate from every truncatable label. */
+.network-latency {
+  flex: none;
+  min-width: 6ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+@media (max-width: 960px) {
+  .browser-launch span { display: none; }
+  .browser-launch { padding: 0 6px; }
+}
+@media (max-width: 840px) {
+  .network-mode { display: none; }
+  .network-state { max-width: 108px; }
+}
+.node-popover.network-panel:has(> .node-menu) {
+  width: min(398px, calc(100vw - 16px));
+  max-height: calc(100vh - 54px);
+  background: var(--bg-primary);
+  padding: 0;
+  box-shadow: 0 9px 32px #2218031f, 0 1px 5px #0001;
+  overscroll-behavior: contain;
+}
+.node-menu.quick-menu {
+  display: flex;
+  gap: 0;
+  flex-direction: column;
+  min-height: 0;
+  max-height: inherit;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.quick-head, .quick-row, .quick-footer, .quick-title, .node-exit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.quick-head, .quick-footer { padding: 11px 17px; flex: none; }
+.quick-head { border-bottom: 1px solid var(--border); }
+.quick-title { justify-content: flex-start; font-size: 15px; }
+.quick-title .network-status[data-phase=on] { color: var(--success-text); }
+.node-exit { flex-wrap: wrap; font-size: 12px; gap: 2px 9px; margin-top: 3px; justify-content: flex-start; }
+.node-exit span { overflow-wrap: anywhere; }
+.quick-body { padding: 14px 17px; overflow-y: auto; min-height: 0; }
+.quick-body:empty { display: none; }
+.quick-body > * + * { margin-top: 13px; }
+.quick-row > :last-child { width: 62%; min-width: 0; }
+.quick-row .quick-pick { justify-content: space-between; font-weight: 400; }
+.quick-pick span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.quick-field small { color: var(--text-secondary); font-size: 12px; margin-left: 5px; }
+.quick-options { display: flex; margin: 6px 0; padding: 3px; gap: 2px; border-radius: 8px; background: var(--bg-secondary); }
+.quick-options button { flex: 1; padding: 5px 0; font-size: 12px; color: var(--text-secondary); border-radius: 6px; cursor: pointer; }
+.quick-options button[aria-pressed=true] {
+  color: var(--button-fill);
+  background: var(--bg-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #0002;
+}
+.quick-options button:hover:enabled { color: var(--text-primary); }
+.node-menu.quick-menu button:disabled { cursor: default; opacity: .58; }
+.node-menu.quick-menu p, .node-exit { line-height: 1.5; font-size: 12px; color: var(--text-secondary); }
+.node-menu.quick-menu .node-error { color: var(--error-text); }
+.quick-footer { border-top: 1px solid var(--border); flex-wrap: wrap; }
+.quick-footer p { width: 100%; overflow-wrap: anywhere; }
+.quick-footer p span { display: block; }
+.quick-footer .quick-preview { padding: 7px 10px; border-radius: 6px; background: var(--accent-subtle); }
+.quick-preview .node-saved { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-manage { font-weight: 600; color: var(--button-fill); cursor: pointer; }
+.quick-manage:hover:enabled { text-decoration: underline; }
+@media (max-height: 590px) {
+  .quick-head, .quick-footer { padding-block: 8px; }
+  .quick-body { padding-block: 9px; }
+  .quick-body > * + * { margin-top: 8px; }
+  .quick-options { margin: 4px 0; }
+}

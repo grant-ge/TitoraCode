@@ -2,16 +2,12 @@ import { WorkspaceActions } from './WorkspaceActions'
 import type { Engine } from '../../../shared/terminal'
 import { useEffect } from 'react'
 import { useTerminalStore } from '../../stores/terminal'
-import { useI18n } from '../../i18n'
-import { NetworkIndicator } from './NetworkIndicator'
 
-export function StatusBar({ onSettings, onHistory, onLaunch }: {
-  onSettings: () => void
+export function StatusBar({ onHistory, onLaunch }: {
   onHistory: () => void
   onLaunch: (engine: Engine) => Promise<void>
 }) {
   const { tabs, activeTabId, updateTab } = useTerminalStore()
-  const { t } = useI18n()
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
 
@@ -38,9 +34,6 @@ export function StatusBar({ onSettings, onHistory, onLaunch }: {
       alignItems: 'center', padding: '0 12px', borderTop: '1px solid var(--border)',
       fontSize: 12, color: 'var(--text-muted)', flexShrink: 0, gap: 8
     }}>
-      {/* Network indicator — colored dot + latency, click for detail popover */}
-      {window.api.mihomo ? <NetworkIndicator onSettings={onSettings} /> : <span>Tauri · {t('network.phase.off')}</span>}
-
       {/* Git branch — SVG icon */}
       {activeTab?.gitBranch && (
         <div className="status-branch" title={activeTab.gitBranch}>
@@ -50,25 +43,6 @@ export function StatusBar({ onSettings, onHistory, onLaunch }: {
           {truncateBranch(activeTab.gitBranch)}
         </div>
       )}
-
-      {/* Browser button */}
-      {window.api.browser && <button
-        data-testid="open-browser"
-        onClick={() => void window.api.browser?.openEmpty()}
-        style={{
-          display: 'flex', alignItems: 'center',
-          cursor: 'pointer', opacity: 0.7,
-        }}
-        title={t('statusbar.openBrowser')}
-        onMouseEnter={e => (e.currentTarget.style.opacity = '1')}
-        onMouseLeave={e => (e.currentTarget.style.opacity = '0.7')}
-      >
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="12" cy="12" r="10" />
-          <line x1="2" y1="12" x2="22" y2="12" />
-          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-        </svg>
-      </button>}
 
       <div style={{ flex: 1 }} />
 

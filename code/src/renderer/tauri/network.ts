@@ -45,9 +45,11 @@ function decode(raw: NetworkEnvironment): NetworkEnvironment {
   return { ...raw, choice: raw.choice ?? undefined, stage: raw.stage ?? undefined, error: raw.error ? message(raw.error) : '' }
 }
 
-async function action(action: 'enable' | 'stop' | 'save' | 'resume' | 'test' | 'select' | 'switch' | 'remove', profile?: NetworkProfile, choice?: NodeChoice, key?: ProfileKey) {
+type RouteEdit = { version: number; mode?: NetworkPolicy['mode'] }
+
+async function action(action: 'enable' | 'stop' | 'save' | 'resume' | 'test' | 'select' | 'switch' | 'remove', profile?: NetworkProfile, choice?: NodeChoice, key?: ProfileKey, route?: RouteEdit) {
   try {
-    const written = await invoke<ProfileKey | null>('network_action', { action, profile, choice, ...(key && { key }) })
+    const written = await invoke<ProfileKey | null>('network_action', { action, profile, choice, ...(key && { key }), ...(route && { route }) })
     return { success: true, key: written ?? undefined }
   } catch (error) {
     return { success: false, error: message(error) }
@@ -68,7 +70,7 @@ const network = {
   testConnectivity: () => action('test'),
   state: () => invoke<NetworkEnvironment>('network_state').then(decode),
   profiles: () => invoke<ProfileList>('network_profiles').catch(code => { throw new Error(message(code)) }),
-  switchProfile: (key: ProfileKey) => action('switch', undefined, undefined, key),
+  switchProfile: (key: ProfileKey, route?: RouteEdit) => action('switch', undefined, undefined, key, route),
   remove: (key: ProfileKey) => action('remove', undefined, undefined, key),
   profile: (id?: string) => invoke<NetworkProfile | null>('network_profile', { id }).catch(code => { throw new Error(message(code)) }),
   enable: (profile: NetworkProfile) => action('enable', profile),
@@ -90,7 +92,7 @@ const nodes = {
   measure: (job: string, id: string, group: NodeGroup, relay: string | undefined, onProgress: (completed: number) => void) =>
     invoke<NodeDelay[]>('network_measure', { job, id, group, relay, progress: new Channel<number>(onProgress) }),
   cancel: (job: string) => cancel(job),
-  select: (choice: NodeChoice) => action('select', undefined, choice),
+  select: (choice: NodeChoice | undefined, route?: RouteEdit) => action('select', undefined, choice, undefined, route),
   resume: () => action('resume'),
 }
 

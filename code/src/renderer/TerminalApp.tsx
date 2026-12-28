@@ -8,6 +8,7 @@ import { useNetworkStore } from './stores/network'
 import { TerminalView } from './views/terminal/TerminalView'
 import { Sidebar } from './views/sidebar/Sidebar'
 import { SettingsPanel } from './views/settings/SettingsPanel'
+import { NetworkIndicator, type NetworkPanel } from './views/network/NetworkIndicator'
 import { StatusBar } from './views/statusbar/StatusBar'
 import { CommandPalette } from './views/command-palette/CommandPalette'
 import { HistoryView } from './views/history/HistoryView'
@@ -42,6 +43,7 @@ export function TerminalApp() {
   const activeTab = tabs.find(tab => tab.id === activeTabId)
   const [showSettings, setShowSettings] = useState<boolean | 'cli'>(false)
   const [pendingCloseTabId, setPendingCloseTabId] = useState<string | null>(null)
+  const [networkPanel, setNetworkPanel] = useState<NetworkPanel>(null)
   const [showCommandPalette, setShowCommandPalette] = useState(false)
   const pendingCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const { t, language } = useI18n()
@@ -81,7 +83,11 @@ export function TerminalApp() {
   useEffect(() => {
     const show = (event: Event) => setNetworkAlert({ type: 'error', message: (event as CustomEvent<string>).detail })
     window.addEventListener('browser-error', show)
-    return () => window.removeEventListener('browser-error', show)
+    window.addEventListener('network-error', show)
+    return () => {
+      window.removeEventListener('browser-error', show)
+      window.removeEventListener('network-error', show)
+    }
   }, [])
   const chatDrawerOpen = useSettingsStore(s => s.chatDrawerOpen)
   const setChatDrawerOpen = useSettingsStore(s => s.setChatDrawerOpen)
@@ -338,6 +344,7 @@ export function TerminalApp() {
         </div>
       )}
       <TitleTabBar
+        networkPanel={networkPanel} setNetworkPanel={setNetworkPanel}
         tabs={tabs}
         activeTabId={activeTabId}
         pendingCloseTabId={pendingCloseTabId}
@@ -438,7 +445,7 @@ export function TerminalApp() {
         )}
       </div>
 
-      <StatusBar onSettings={() => setShowSettings(true)}
+      <StatusBar
         onHistory={() => setShowHistory(value => !value)}
         onLaunch={async engine => {
           if (window.api.cliVersions && !(await window.api.cli.getInfo(engine, false)).installed) {
@@ -454,6 +461,7 @@ export function TerminalApp() {
       {showCommandPalette && (
         <CommandPalette
           onClose={() => setShowCommandPalette(false)}
+          onNetwork={() => setNetworkPanel('nodes')}
           onNewTab={handleSelectDirectory}
           onSettings={() => { setShowCommandPalette(false); setShowSettings(true) }}
           onToggleTheme={() => {
@@ -502,12 +510,13 @@ export function getRecentProjects(): string[] {
 
 import type { TerminalTab } from './stores/terminal'
 
-function TitleTabBar({ tabs, environmentKey, onShowEnvironment, activeTabId, onSelect, onClose, onNew, onNewHere, pendingCloseTabId, onCommandPalette, onSettings, onToggleChat, chatDrawerOpen }: {
+function TitleTabBar({ networkPanel, setNetworkPanel, tabs, environmentKey, onShowEnvironment, activeTabId, onSelect, onClose, onNew, onNewHere, pendingCloseTabId, onCommandPalette, onSettings, onToggleChat, chatDrawerOpen }: {
+  networkPanel: NetworkPanel; setNetworkPanel: (value: NetworkPanel) => void
   onNewHere: (tab: TerminalTab) => void
   environmentKey?: string; onShowEnvironment: (id: string) => void
   tabs: TerminalTab[]; activeTabId: string | null; pendingCloseTabId: string | null
   onSelect: (id: string) => void; onClose: (id: string) => void; onNew: () => void
-  onCommandPalette?: () => void; onSettings?: () => void
+  onCommandPalette?: () => void; onSettings: () => void
   onToggleChat?: () => void; chatDrawerOpen?: boolean
 }) {
   const listRef = useRef<HTMLDivElement>(null)
@@ -604,7 +613,17 @@ function TitleTabBar({ tabs, environmentKey, onShowEnvironment, activeTabId, onS
       </div>
       <button className="titlebar-no-drag workspace-icon" onClick={onNew} title={t('cmdPalette.newTab')}>+</button>
       <div style={{ flex: 1 }} />
-      <div className="titlebar-no-drag" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+      <div className="titlebar-no-drag workspace-tools">
+        {(window.api.mihomo || window.api.browser) && <div className="network-tools">
+          {window.api.mihomo && <NetworkIndicator panel={networkPanel} setPanel={setNetworkPanel} onSettings={onSettings} />}
+          {window.api.browser && <button className="browser-launch" data-testid="open-browser"
+            onClick={() => void window.api.browser?.openEmpty()} title={t('statusbar.openBrowser')} aria-label={t('statusbar.openBrowser')}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" /><path d="M2 12h20M12 2a15.3 15.3 0 0 1 0 20 15.3 15.3 0 0 1 0-20Z" />
+            </svg>
+            <span>{t('browser.title')}</span>
+          </button>}
+        </div>}
         <button className="workspace-icon" onClick={onCommandPalette}
           title={t('sidebar.commands') + (isMac ? ' (⌘K)' : ' (Ctrl+K)')}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">

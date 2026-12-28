@@ -367,6 +367,7 @@ async fn dispatch(app: &AppHandle, req: Request) -> Result<(), String> {
                     None,
                     None,
                     None,
+                    None,
                 )
                 .await
                 .map_err(|_| "network_unavailable")?;
