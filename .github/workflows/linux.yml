@@ -94,8 +94,11 @@ jobs:
           cd output
           dpkg-deb -I ./*.deb
           apt-get install -y ./*.deb
-          engine=$(dpkg -L titora-code-preview | grep '/mihomo/mihomo$')
+          engine=$(dpkg -L titora-code | grep '/mihomo/mihomo$')
+          test "$engine" = /usr/lib/TitoraCode/mihomo/mihomo
           test -x "$engine"
+          grep -Fx "Name=TitoraCode" /usr/share/applications/TitoraCode.desktop
+          test "$(dpkg-deb -f ./*.deb Package)" = titora-code
           "$engine" -v | grep -F 'Mihomo Meta v1.19.35 linux amd64'
           for resource in mihomo geoip-cn.mrs geosite-cn.mrs LICENSE sources.txt; do
             cmp "../code/dist/tauri-assets/mihomo/$resource" "$(dirname "$engine")/$resource"
@@ -131,12 +134,20 @@ jobs:
         run: |
           sha256sum -c SHA256SUMS.txt
           apt-get update
-          apt-get install -y --no-install-recommends ./*.deb gir1.2-gtk-4.0 xvfb xauth dbus-daemon
-          dpkg-query -W titora-code-preview python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-webkit2-4.1
+          # Exercise the package rename with the old launcher and binary paths.
+          mkdir -p /tmp/legacy/DEBIAN /tmp/legacy/usr/share/applications /tmp/legacy/usr/bin
+          printf '%s\n' 'Package: titora-code-preview' 'Version: 1.4.26' 'Architecture: amd64' 'Maintainer: CI <ci@example.org>' 'Description: Upgrade fixture' > /tmp/legacy/DEBIAN/control
+          touch "/tmp/legacy/usr/share/applications/TitoraCode Preview.desktop" /tmp/legacy/usr/bin/titora-desktop
+          dpkg-deb --build /tmp/legacy /tmp/legacy.deb
+          dpkg -i /tmp/legacy.deb
+          apt-get install -y --no-install-recommends ./*.deb gir1.2-gtk-4.0 xvfb xauth dbus-daemon libglib2.0-bin
+          test ! -e "/usr/share/applications/TitoraCode Preview.desktop"
+          grep -Fx 'Name=TitoraCode' /usr/share/applications/TitoraCode.desktop
+          dpkg-query -W titora-code python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-webkit2-4.1
           ldd /usr/bin/titora-desktop > /tmp/libraries
           if grep 'not found' /tmp/libraries; then exit 1; fi
           useradd -m verifier
-          runuser -u verifier -- xvfb-run -a dbus-run-session -- /usr/bin/python3 -I code/tests/bench/linux-desktop.py browser
+          runuser -u verifier -- env GSETTINGS_BACKEND=keyfile xvfb-run -a dbus-run-session -- /usr/bin/python3 -I code/tests/bench/linux-desktop.py
 
   smoke:
     needs: [package, network, ubuntu26]
@@ -165,6 +176,7 @@ jobs:
               sleep 0.5
             done
             test -n "$window"
+            test "$(xdotool getwindowname "$window")" = TitoraCode
             sleep 6
             kill -0 "$pid"
             import -window "$window" workspace.png
@@ -177,7 +189,7 @@ jobs:
       - name: Publish the verified preview
         uses: actions/upload-artifact@v4
         with:
-          name: TitoraCode-Linux-amd64-preview
+          name: TitoraCode-Linux-amd64
           path: |
             *.deb
             SHA256SUMS.txt

@@ -75,9 +75,13 @@ it('ships the proxy core, desktop dependencies and the matching privileged helpe
     expect(config.bundle.resources['../dist/tauri-assets/mihomo/']).toBe('mihomo/')
   }
   const deb = linux.bundle.linux.deb
+  expect(linux.productName).toBe('TitoraCode')
+  expect(linux.app.windows[0].title).toBe('TitoraCode')
+  expect(deb.conflicts).toContain('titora-code-preview')
+  expect(deb.replaces).toContain('titora-code-preview')
   expect(deb.depends).toEqual(expect.arrayContaining([
     'curl', 'ca-certificates', 'libsecret-tools', 'python3-gi',
-    'gir1.2-gtk-3.0', 'gir1.2-webkit2-4.1', 'gsettings-desktop-schemas', 'pkexec', 'iproute2',
+    'gir1.2-gtk-3.0', 'gir1.2-webkit2-4.1', 'gsettings-desktop-schemas', 'pkexec', 'iproute2', 'tzdata',
   ]))
   const helper = deb.files['/usr/lib/titora-code/route']
   expect(readFileSync('src-tauri/' + helper, 'utf8')).toContain('DIGEST = "' + manifest['linux-amd64'] + '"')

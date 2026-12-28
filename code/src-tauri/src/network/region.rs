@@ -29,7 +29,32 @@ pub(crate) enum Regional {
     System,
     Manual(&'static Definition),
     Exit(&'static Definition),
+    #[cfg(target_os = "linux")]
+    Zone {
+        #[serde(rename = "timeZone")]
+        time_zone: &'static str,
+    },
     Unresolved,
+}
+
+// The remote response can only select a name from the system tzdata catalog.
+// Do not use a network-supplied path or intern arbitrary strings.
+#[cfg(target_os = "linux")]
+fn linux_zone(name: &str) -> Option<&'static str> {
+    use std::collections::HashSet;
+    static ZONES: OnceLock<HashSet<String>> = OnceLock::new();
+    ZONES
+        .get_or_init(|| {
+            std::fs::read_to_string("/usr/share/zoneinfo/zone.tab")
+                .unwrap_or_default()
+                .lines()
+                .filter(|line| !line.starts_with('#'))
+                .filter_map(|line| line.split('\t').nth(2))
+                .map(str::to_owned)
+                .collect()
+        })
+        .get(name)
+        .map(String::as_str)
 }
 
 impl Regional {
@@ -37,10 +62,19 @@ impl Regional {
         // The existing "auto" choice inherits the system locale.
         match setting {
             "auto" => Self::System,
-            "exit" => catalog()
-                .iter()
-                .find(|r| Some(r.time_zone.as_str()) == zone)
-                .map_or(Self::Unresolved, Self::Exit),
+            "exit" => {
+                if let Some(r) = catalog()
+                    .iter()
+                    .find(|r| Some(r.time_zone.as_str()) == zone)
+                {
+                    return Self::Exit(r);
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(time_zone) = zone.and_then(linux_zone) {
+                    return Self::Zone { time_zone };
+                }
+                Self::Unresolved
+            }
             _ => catalog()
                 .iter()
                 .find(|r| r.id == setting)
@@ -56,6 +90,10 @@ impl Regional {
     }
 
     pub(crate) fn id(self) -> &'static str {
+        #[cfg(target_os = "linux")]
+        if let Self::Zone { time_zone } = self {
+            return time_zone;
+        }
         self.definition().map_or("auto", |r| &r.id)
     }
 
@@ -65,6 +103,10 @@ impl Regional {
     }
 
     pub(crate) fn timezone(self) -> &'static str {
+        #[cfg(target_os = "linux")]
+        if let Self::Zone { time_zone } = self {
+            return time_zone;
+        }
         self.definition().map_or("", |r| &r.time_zone)
     }
 
@@ -77,8 +119,10 @@ impl Regional {
     }
 
     pub(super) fn apply(self, mut set: impl FnMut(&str, &str)) {
-        if let Some(r) = self.definition() {
+        if !self.timezone().is_empty() {
             set("TZ", self.timezone());
+        }
+        if let Some(r) = self.definition() {
             let posix = format!("{}.UTF-8", r.locale.replace('-', "_"));
             for key in ["LANG", "LC_ALL", "LC_CTYPE"] {
                 set(key, &posix)

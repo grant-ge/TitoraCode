@@ -10,7 +10,7 @@ TitoraCode 是用 Tauri 2、Rust 和 React 开发的本地终端工作台。打�
 
 在装有 macOS 13 或更高版本的 Apple Silicon Mac 上，从 [GitHub Releases](https://github.com/grant-ge/TitoraCode/releases/latest) 下载正式版 DMG，打开后将 TitoraCode 拖入「应用程序」。升级前请保存工作并退出旧版。从 Electron 版或 Tauri 预览版升级时，需要重新导入网络配置。可使用本机已有 CLI，或在设置中安装。
 
-**Ubuntu / Debian（amd64）**　1.4.26 预览版修复了 Ubuntu 26.04 上 GTK 3 和 GTK 4 共存时的浏览器启动问题。请从 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64) 选择通过验证的 `TitoraCode-Linux-amd64-preview`。安装、升级和各平台功能差异见 [Linux 桌面版指南](docs/linux.zh-CN.md)。
+**Ubuntu / Debian（amd64）**　1.4.27 支持在意外关机后恢复 GNOME 代理设置。1.4.26 修复了 Ubuntu 26.04 上 GTK 3 和 GTK 4 共存时的浏览器启动问题。请从 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64) 选择通过验证的 `TitoraCode-Linux-amd64`。安装、升级和各平台功能差异见 [Linux 桌面版指南](docs/linux.zh-CN.md)。
 
 在 macOS 上从源码运行时，准备 Node.js 22、Rust stable 和 Xcode 命令行工具，在仓库根目录执行以下命令。
 

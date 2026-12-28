@@ -240,7 +240,7 @@ function MihomoSection({ editor }: { editor: ReturnType<typeof useProfileEditor>
             </SettingsGroup>
           </div>
           {profile.region !== 'auto' && <p className="network-region-hint">
-            {profile.region === 'exit' && <>{t('region.lookup')} </>}
+            {profile.region === 'exit' && <>{t(window.api.platform === 'linux' ? 'linux.lookup' : 'region.lookup')} </>}
             {t('region.scope')}
           </p>}
         </fieldset>

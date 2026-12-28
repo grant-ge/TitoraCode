@@ -11,6 +11,25 @@ vi.mock('../../src/renderer/i18n', () => ({ getT: () => (key: string) => key }))
 const { network, nodes } = networkBridge
 afterEach(() => vi.resetAllMocks())
 
+it('requires a valid legacy port for a confirmed GNOME takeover and never passes it to TUN', async () => {
+  vi.stubGlobal('window', { api: { platform: 'linux' } })
+  try {
+    for (const [error, port] of [['desktop_stale:43123', 43123], ['desktop_stale:70000', undefined],
+      ['desktop_stale:80', undefined], ['desktop_conflict', undefined]] as const) {
+      vi.mocked(invoke).mockResolvedValueOnce({ ...systemEnvironment, appProxy: { tunnel: { phase: 'error', system: true, error } } })
+      const tunnel = (await network.state()).appProxy?.tunnel
+      expect(tunnel?.stalePort).toBe(port)
+      if (port) expect(tunnel?.error).toBe('linux.stale')
+    }
+    await deviceTunnel(true, true, 43123)
+    expect(invoke).toHaveBeenLastCalledWith('network_tunnel', { enabled: true, system: true, recoverPort: 43123 })
+    await deviceTunnel(true, false, 43123)
+    expect(invoke).toHaveBeenLastCalledWith('network_tunnel', { enabled: true, system: false })
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('points Linux users to the desktop keyring and app proxy', async () => {
   vi.stubGlobal('window', { api: { platform: 'linux' } })
   try {

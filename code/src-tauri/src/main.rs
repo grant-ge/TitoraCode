@@ -174,6 +174,8 @@ fn main() {
             pty_kill_all,
         ])
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            network::recover_desktop();
             let root = app.path().app_local_data_dir()?.join("workspace-v1");
             #[cfg(debug_assertions)]
             let root = if std::env::var_os("TITORA_TAURI_SMOKE").is_some() {

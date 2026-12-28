@@ -195,6 +195,7 @@ impl Network {
         app: &AppHandle,
         cancel: &CancellationToken,
         system: bool,
+        recover_port: Option<u16>,
     ) -> Result<()> {
         let (version, ip) = self.verified()?;
         let frame = self
@@ -221,7 +222,13 @@ impl Network {
             } else {
                 frame
             };
-            let mut stream = Transport::open(&frame, cancel).await?;
+            #[cfg(target_os = "linux")]
+            let mut stream = Transport::open(&frame, cancel, recover_port).await?;
+            #[cfg(not(target_os = "linux"))]
+            let mut stream = {
+                let _ = recover_port;
+                Transport::open(&frame, cancel).await?
+            };
             let check = tokio::select! {
                 _ = cancel.cancelled() => Err("cancelled".into()),
                 result = self.system_probe(&ip,web.as_ref()) => result,
@@ -340,7 +347,7 @@ async fn track(
 
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
-mod linux;
+pub(super) mod linux;
 #[cfg(target_os = "linux")]
 use linux::Transport;
 

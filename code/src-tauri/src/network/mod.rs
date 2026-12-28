@@ -11,6 +11,8 @@ pub mod service;
 pub(crate) mod supervisor;
 mod system;
 mod tunnel;
+#[cfg(target_os = "linux")]
+pub(crate) use tunnel::linux::recover_desktop;
 mod vault;
 
 use self::library::{Key, Library};
@@ -740,11 +742,15 @@ pub async fn network_tunnel(
     host: Host<'_>,
     enabled: bool,
     system: Option<bool>,
+    recover_port: Option<u16>,
 ) -> Result<(), String> {
+    if recover_port.is_some() && (!cfg!(target_os = "linux") || !enabled || system != Some(true)) {
+        return Err("invalid_address".into());
+    }
     let job = host.work.begin(Uuid::new_v4())?;
     let result = if enabled {
         host.inner()
-            .start_tunnel(&app, &job.1, system.unwrap_or(false))
+            .start_tunnel(&app, &job.1, system.unwrap_or(false), recover_port)
             .await
     } else {
         host.tunnel.release().await

@@ -67,6 +67,7 @@ export interface NetworkAccess {
 // Only the effective settings are public. The expected mode lives on the profile.
 export type RegionalEnvironment =
   | { source: 'system' | 'unresolved' }
+  | { source: 'zone'; timeZone: string }
   | { source: 'manual' | 'exit'; id: string; locale: string; timeZone: string }
 
 export interface NetworkEnvironment {
@@ -78,7 +79,7 @@ export interface NetworkEnvironment {
     access?: { port: number | null; lan: string | null }
     mode?: NetworkPolicy['mode']
     extras?: boolean
-    tunnel?: { cleanupPending?: boolean; system?: boolean; phase: 'off' | 'on' | 'starting' | 'stopping' | 'error'; error: string }
+    tunnel?: { cleanupPending?: boolean; system?: boolean; stalePort?: number; phase: 'off' | 'on' | 'starting' | 'stopping' | 'error'; error: string }
   }
   hasProfile?: boolean
   profiles?: ProfileList | null

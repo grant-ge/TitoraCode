@@ -6,7 +6,7 @@ export function DeviceTunnel({ expanded = false, verified = false }: { expanded?
   const { t } = useI18n()
   const environment = useNetworkStore(s => s.environment)
   const tunnel = environment.appProxy?.tunnel
-  const [confirmation, setConfirmation] = useState<number>()
+  const [confirmation, setConfirmation] = useState<{ version: number; port?: number }>()
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState('')
   const linux = window.api.platform === 'linux'
@@ -39,13 +39,14 @@ export function DeviceTunnel({ expanded = false, verified = false }: { expanded?
   if (tunnel.cleanupPending || (!linux && !verified && !enabled && !on && !busy)) {
     return failure || tunnel.error ? <p role="alert" className="node-error">{tunnel.error || failure}</p> : null
   }
-  const confirm = confirmation === environment.version && !on && !busy
+  const stale = linux && system && tunnel.system && tunnel.phase === 'error' ? tunnel.stalePort : undefined
+  const confirm = confirmation?.version === environment.version && confirmation?.port === stale && !on && !busy
   const submit = async (enable: boolean) => {
     setPending(true)
     setFailure('')
     setConfirmation(undefined)
     try {
-      const result = await change(enable, system)
+      const result = await change(enable, system, confirm ? stale : undefined)
       if (!result.success) setFailure(result.error || t('network.error'))
     } catch { setFailure(t('network.error')) }
     finally { setPending(false) }
@@ -71,8 +72,8 @@ export function DeviceTunnel({ expanded = false, verified = false }: { expanded?
       {starting ? <button className="settings-action" onClick={() => void window.api.network.cancel()}>{t('network.cancel')}</button>
         : (on || environment.phase === 'on') && <button data-testid="toggle-device-tunnel" className="settings-action"
           disabled={busy || !!environment.stage || (!on && !environment.appProxy?.actualIp)}
-          onClick={() => on || confirm ? void submit(!on) : setConfirmation(environment.version)}>
-          {t(on ? tunnel.system ? 'policy.systemStop' : 'nodes.deviceStop' : confirm ? 'nodes.deviceConfirm' : system ? 'policy.systemStart' : 'nodes.deviceStart')}
+          onClick={() => on || confirm ? void submit(!on) : setConfirmation({ version: environment.version, port: stale })}>
+          {t(on ? tunnel.system ? 'policy.systemStop' : 'nodes.deviceStop' : confirm ? 'nodes.deviceConfirm' : stale ? 'linux.recover' : system ? 'policy.systemStart' : 'nodes.deviceStart')}
         </button>}
     </div>
   </div>

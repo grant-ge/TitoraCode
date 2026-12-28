@@ -44,13 +44,16 @@ def browser():
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
-            self.wfile.write(b'<script>if (!window.api && !window.__TAURI_INTERNALS__) fetch("/isolated")</script>')
+            self.wfile.write(b'<script>if (!window.api && !window.__TAURI_INTERNALS__ && '
+                             b'Intl.DateTimeFormat().resolvedOptions().timeZone === "America/Chicago") '
+                             b'fetch("/isolated")</script>')
 
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy) as server, tempfile.TemporaryDirectory() as profile:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         root = ROOT / "browser"
         proc = subprocess.Popen(["/usr/bin/python3", "-I", str(root / "linux.py"),
-                                 (root / "home.html").read_text()], stdin=-1, stdout=-1)
+                                 (root / "home.html").read_text()], stdin=-1, stdout=-1,
+                                env=dict(os.environ, TZ="America/Chicago"))
         request = dict(port=server.server_port, password="fixture", chinese=False,
                        profile=profile, locale="en-US", url="http://browser.test/")
         # A non-directory profile must be reported without exposing its path.
@@ -59,7 +62,7 @@ def browser():
                              stdout=-1, timeout=12)
         assert bad.returncode != 0 and bad.stdout == b"store\n", bad.stdout
         exchange(proc, json.dumps(request).encode() + b"\n", b"ready\n")
-        assert passed.wait(12), "No authenticated WebKit request from isolated page"
+        assert passed.wait(12), "Check isolated WebKit page, authenticated proxy and JS time zone"
         for _ in range(5):
             exchange(proc, b'{"url":"http://browser.test/"}\n', b"ready\n")
         exchange(proc, b'{"url":"http://browser.test/"}\n', b"limit\n")
@@ -84,9 +87,11 @@ def desktop():
             args.append(value)
         return subprocess.check_output(args, text=True).strip()
 
-    def start(expect):
-        proc = subprocess.Popen(["/usr/bin/python3", "-I", str(ROOT / "network/linux_route.py"), "desktop"],
-                                stdin=-1, stdout=-1)
+    helper = ["/usr/bin/python3", "-I", str(ROOT / "network/linux_route.py")]
+    state = Path(os.environ["XDG_STATE_HOME"]) / "titoracode/gnome-proxy-v1.json"
+
+    def start(expect, *args):
+        proc = subprocess.Popen([*helper, "desktop", *args], stdin=-1, stdout=-1)
         exchange(proc, b"TTP2" + (43123).to_bytes(2, "big") + bytes(32), expect)
         return proc
 
@@ -100,10 +105,54 @@ def desktop():
     close(proc)
     assert setting("", "mode") == "'none'"
     assert setting(".http", "port") == "41234"
+    assert not state.exists()
+    # SIGKILL denies the helper any chance to run finally, just like power loss.
+    proc = start(b"+")
+    assert state.stat().st_mode & 0o077 == 0
+    proc.kill()
+    proc.wait(timeout=5)
+    assert setting("", "mode") == "'manual'"
+    subprocess.run([*helper, "recover"], timeout=5, check=True)
+    assert setting("", "mode") == "'none'" and not state.exists()
+    assert setting(".http", "port") == "41234"
+    proc = start(b"+")
+    proc.kill()
+    proc.wait(timeout=5)
+    close(start(b"+"))
+    assert setting("", "mode") == "'none'"
+    # Simulate a legacy installation. Never take over an untracked port
+    # automatically, with stale consent, or when a listener has reappeared.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        old = listener.getsockname()[1]
+        for name in (".http", ".https"):
+            setting(name, "host", "127.0.0.1")
+            setting(name, "port", str(old))
+        setting("", "mode", "manual")
+        stale = b"L" + old.to_bytes(2, "big")
+        close(start(stale))
+        close(start(stale, "1024"))
+        assert setting("", "mode") == "'manual'"
+        listener.listen()
+        close(start(b"#", str(old)))
+        assert setting(".https", "port") == str(old)
+    close(start(b"+", str(old)))
+    assert setting("", "mode") == "'none'"
+    proc = start(b"+")
+    proc.kill()
+    proc.wait(timeout=5)
+    setting(".http", "host", "other.example")
+    subprocess.run([*helper, "recover"], timeout=5, check=True)
+    assert setting(".http", "host") == "'other.example'"
+    assert setting("", "mode") == "'manual'"
+    close(start(b"#"))
+    setting("", "mode", "none")
+    state.write_text("corrupt")
     proc = start(b"+")
     setting("", "mode", "auto")
     close(proc)
     assert setting("", "mode") == "'auto'"
+    close(start(b"#"))
 
 
 class TestGateway(socketserver.StreamRequestHandler):
@@ -183,5 +232,7 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["browser"]:
         browser()
     else:
-        desktop()
+        with tempfile.TemporaryDirectory() as state:
+            os.environ["XDG_STATE_HOME"] = state
+            desktop()
         browser()

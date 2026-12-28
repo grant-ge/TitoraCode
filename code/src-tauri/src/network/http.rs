@@ -150,6 +150,15 @@ pub(super) async fn verify_route(
     let (mut probe, location) = tokio::try_join!(verify(Some(proxy), expected), async {
         Ok::<_, String>(lookup.await)
     })?;
+    #[cfg(target_os = "linux")]
+    if setting == "exit" {
+        let ip = probe.ip.clone();
+        probe.regional =
+            tokio::task::spawn_blocking(move || resolve_region("exit", &ip, location.as_deref()))
+                .await
+                .unwrap_or(Regional::Unresolved);
+        return Ok(probe);
+    }
     probe.regional = resolve_region(setting, &probe.ip, location.as_deref());
     Ok(probe)
 }
@@ -188,9 +197,26 @@ mod tests {
             Some("[]"),
             Some(r#"{"ip":"192.0.2.5","timezone":"../etc"}"#),
             Some(r#"{"ip":"192.0.2.5","timezone":"Asia/Tokyo","timezone":"Asia/Seoul"}"#),
-            Some(r#"{"ip":"192.0.2.5","timezone":"America/Chicago"}"#),
+            Some(r#"{"ip":"192.0.2.5","timezone":"Invalid/City"}"#),
         ] {
             assert_eq!(resolve_region("exit", ip, value), Regional::Unresolved);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn verified_exit_can_choose_a_tzdata_zone_without_guessing_locale() {
+        let data = r#"{"ip":"192.0.2.5","timezone":"America/Chicago"}"#;
+        let region = resolve_region("exit", "192.0.2.5", Some(data));
+        assert_eq!(region.timezone(), "America/Chicago");
+        assert_eq!(region.locale(), "");
+        assert_eq!(region.key(true), "proxy:America/Chicago");
+        let mut env = Vec::new();
+        region.apply(|k, v| env.push((k.to_owned(), v.to_owned())));
+        assert_eq!(env, vec![("TZ".to_owned(), "America/Chicago".to_owned())]);
+        assert_eq!(
+            resolve_region("exit", "192.0.2.6", Some(data)),
+            Regional::Unresolved
+        );
     }
 }

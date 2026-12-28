@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 
-CORE = Path("/usr/lib/TitoraCode Preview/mihomo/mihomo")
+CORE = Path("/usr/lib/TitoraCode/mihomo/mihomo")
 DIGEST = "183f7f842cd7cd5d545e663c83dfa40af50dd82ed1984670157297ad1f3aa6d4"
 DEVICE = "titora0"
 TABLE = 20542
@@ -26,60 +26,185 @@ class Conflict(Exception):
     pass
 
 
+class StaleProxy(Exception):
+    def __init__(self, port):
+        self.port = port
+
+
 class Desktop:
-    """Do not overwrite an existing proxy or undo edits made by another app."""
-    def __init__(self):
+    """Keep an on-disk undo record across logout, power loss and SIGKILL."""
+    keys = ((".http", "host"), (".http", "port"), (".https", "host"),
+            (".https", "port"), ("", "mode"))
+
+    def __init__(self, confirmed=None):
         from gi.repository import Gio, GLib
         self.gio = Gio
         self.loop = GLib.MainContext.default()
-        self.saved = []
         self.settings = {name: Gio.Settings.new("org.gnome.system.proxy" + name)
                          for name in ("", ".http", ".https", ".ftp", ".socks")}
+        self.confirmed = confirmed
+        self.saved = None
+        self.lock = None
+        self.directory = Path(GLib.get_user_state_dir()) / "titoracode"
+        self.record = self.directory / "gnome-proxy-v1.json"
+
+    def acquire(self):
+        os.umask(0o077)
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.lock = os.open(self.directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+        info = os.fstat(self.lock)
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise RuntimeError()
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Conflict()
+
+    def read(self, user=False):
+        while self.loop.pending():
+            self.loop.iteration(False)
+        values = []
+        for group, key in self.keys:
+            item = self.settings[group]
+            val = item.get_user_value(key) if user else item.get_value(key)
+            values.append(None if val is None else val.unpack())
+        return values
+
+    @staticmethod
+    def target(port):
+        return ["127.0.0.1", port, "127.0.0.1", port, "manual"]
+
+    def write(self, index, value):
+        from gi.repository import GLib
+        group, key = self.keys[index]
+        item = self.settings[group]
+        if not item.is_writable(key):
+            raise RuntimeError()
+        if value is None:
+            item.reset(key)
+        elif not item.set_value(key, GLib.Variant("i" if key == "port" else "s", value)):
+            raise RuntimeError()
+
+    def remember(self, port, before):
+        data = json.dumps([port, before], ensure_ascii=False).encode()
+        if len(data) > 8192:
+            raise RuntimeError()
+        with tempfile.NamedTemporaryFile(dir=self.directory, delete=False) as f:
+            try:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+                os.replace(f.name, self.record)
+                os.fsync(self.lock)
+            finally:
+                Path(f.name).unlink(missing_ok=True)
+        self.saved = port, before
+
+    def forget(self):
+        self.record.unlink(missing_ok=True)
+        os.fsync(self.lock)
+        self.saved = None
+
+    def extra_proxy(self):
+        return (self.settings[".http"].get_boolean("use-authentication")
+                or any(self.settings[name].get_string("host") for name in (".ftp", ".socks")))
+
+    @staticmethod
+    def unused(port):
+        # Only an explicit refusal qualifies. A timeout might be a busy owner.
+        import errno
+        import socket
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.3)
+            return sock.connect_ex(("127.0.0.1", port)) == errno.ECONNREFUSED
+
+    def recover(self):
+        if not self.record.exists():
+            return
+        try:
+            with open(self.record, "rb") as f:
+                data = f.read(8193)
+            port, before = json.loads(data)
+            if not (len(data) <= 8192 and type(port) is int and 1024 <= port <= 65535
+                    and isinstance(before, list) and len(before) == 5 and before[4] in (None, "none")
+                    and all(before[i] is None or isinstance(before[i], str) for i in (0, 2))
+                    and all(before[i] is None or (type(before[i]) is int and 0 <= before[i] <= 65535)
+                            for i in (1, 3))):
+                raise ValueError()
+        except (ValueError, TypeError):
+            # Invalid records never supply values for a settings write.
+            self.forget()
+            return
+        current = self.read()
+        target = self.target(port)
+        # A different manual proxy or PAC belongs to someone else. Never
+        # restore over it. Disabled mode can also be an interrupted write.
+        if current[4] != "none" and (current != target or self.extra_proxy()):
+            self.forget()
+            return
+        if current[4] == "manual" and not self.unused(port):
+            raise Conflict()
+        self.saved = port, before
+        if not self.close():
+            raise RuntimeError()
 
     def start(self, port, _):
-        base = self.settings[""]
-        if (base.get_string("mode") != "none" or self.settings[".http"].get_boolean("use-authentication")
-                or any(self.settings[name].get_string("host") for name in (".ftp", ".socks"))):
+        self.acquire()
+        self.recover()
+        current = self.read()
+        if self.extra_proxy():
             raise Conflict()
-        for group in (".http", ".https"):
-            self.set(group, "host", "127.0.0.1")
-            self.set(group, "port", port)
-        self.set("", "mode", "manual")
+        if current[4] != "none":
+            old = current[1]
+            if old < 1024 or current != self.target(old) or not self.unused(old):
+                raise Conflict()
+            # Older releases left no proof of ownership. Only a matching
+            # second, explicit user action can retire a dead loopback proxy.
+            if self.confirmed != old:
+                raise StaleProxy(old)
+            if self.read() != current or not self.unused(old):
+                raise Conflict()
+            self.write(4, "none")
+            self.gio.Settings.sync()
+        before = self.read(user=True)
+        if self.read()[4] != "none" or before[4] not in (None, "none"):
+            raise Conflict()
+        if select.select([0], [], [], 0)[0]:
+            raise RuntimeError()
+        self.remember(port, before)
+        if self.read(user=True) != before:
+            self.forget()
+            raise Conflict()
+        for index, value in enumerate(self.target(port)):
+            self.write(index, value)
         self.gio.Settings.sync()
         if not self.healthy():
             raise RuntimeError()
 
-    def set(self, group, key, value):
-        from gi.repository import GLib
-        item = self.settings[group]
-        previous = item.get_user_value(key)
-        new = GLib.Variant("s" if isinstance(value, str) else "i", value)
-        if not item.is_writable(key) or not item.set_value(key, new):
-            raise RuntimeError()
-        self.saved.append((item, key, previous, value))
-
     def healthy(self):
-        while self.loop.pending():
-            self.loop.iteration(False)
-        return all(item.get_value(key).unpack() == value for item, key, _, value in self.saved)
+        return self.read() == self.target(self.saved[0])
 
     def close(self):
-        self.healthy()
-        # A new owner may have taken over manual mode. Do not turn it off.
-        replaced = any(k == "host" and obj.get_string(k) != wanted
-                       or k == "port" and obj.get_int(k) != wanted
-                       for obj, k, _, wanted in self.saved)
+        if self.saved is None:
+            return True
+        port, before = self.saved
+        current = self.read()
+        target = self.target(port)
+        if current[4] != "none" and current != target:
+            self.forget()
+            return True
+        # Disable first. Only undo values still matching this lease.
         restored = []
-        for item, key, previous, value in reversed(self.saved):
-            if (replaced and key == "mode") or item.get_value(key).unpack() != value:
-                continue
-            if previous is None:
-                item.reset(key)
-            else:
-                item.set_value(key, previous)
-            restored.append((item, key, previous))
+        for index in reversed(range(len(self.keys))):
+            if current[index] == target[index]:
+                self.write(index, before[index])
+                restored.append(index)
         self.gio.Settings.sync()
-        return all(obj.get_user_value(k) == prior for obj, k, prior in restored)
+        check = self.read(user=True)
+        if any(check[i] != before[i] for i in restored):
+            return False
+        self.forget()
+        return True
 
 
 def ip(*args):
@@ -231,6 +356,8 @@ def lease(owner, desktop):
             if not owner.healthy():
                 break
             os.write(1, b"+")
+    except StaleProxy as exc:
+        status = b"L" + exc.port.to_bytes(2, "big")
     except Conflict:
         status = b"#"
     except Exception:
@@ -253,7 +380,12 @@ def valid(frame, desktop):
 if __name__ == "__main__":
     if len(sys.argv) == 1 and os.geteuid() == 0:
         lease(Tunnel(), False)
-    elif sys.argv[1:] == ["desktop"] and os.geteuid() != 0:
-        lease(Desktop(), True)
+    elif sys.argv[1:] == ["recover"] and os.geteuid() != 0:
+        desktop = Desktop()
+        if desktop.record.exists():
+            desktop.acquire()
+            desktop.recover()
+    elif len(sys.argv) in (2, 3) and sys.argv[1] == "desktop" and os.geteuid() != 0:
+        lease(Desktop(int(sys.argv[2]) if len(sys.argv) == 3 else None), True)
     else:
         sys.exit(1)

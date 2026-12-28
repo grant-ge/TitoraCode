@@ -30,11 +30,13 @@ window.checkNetwork = async waitFor => {
   profile.choice = choice(0)
   if (window.api.platform === 'linux') {
     assert(window.api.deviceTunnel && window.api.browser, 'Linux desktop capabilities')
+    profile.region = 'exit'
     const delays = await nodes.measure(id(), catalog.id, 'nodes', undefined, () => {})
     assert(delays.some(n => n.name === choice(0).nodes && n.delay != null), 'Linux latency check')
     await success(network.save(profile), 'save subscription')
     await success(nodes.resume(), 'connect subscription')
     assert(await ip() === '198.51.100.1', 'first exit')
+    assert((await network.state()).regional.timeZone === 'Asia/Tokyo', 'Linux exit time zone')
     const checkMode = async mode => {
       document.querySelector('[data-testid="network-indicator"]').click()
       await waitFor(() => document.querySelector('[data-testid="active-routing"]')?.dataset.mode === mode, 'active routing ' + mode)
@@ -73,6 +75,7 @@ window.checkNetwork = async waitFor => {
     try {
       await check(1)
       await success(nodes.select(choice(1)), 'switch')
+      assert((await network.state()).regional.timeZone === 'Asia/Singapore', 'Linux exit time zone changed')
       await check(2)
       assert(!(await nodes.select(choice(3))).success, 'reject broken exit')
       assert(await ip() === '198.51.100.2', 'preserve working exit')

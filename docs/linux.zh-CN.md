@@ -1,11 +1,12 @@
 # TitoraCode Linux 桌面版
 
-适用于 Ubuntu 和 Debian 的 Intel、AMD 64 位电脑。运行 `dpkg --print-architecture`，输出应为 `amd64`。启动菜单中的名称是 **TitoraCode Preview**。
+适用于 Ubuntu 和 Debian 的 Intel、AMD 64 位电脑。运行 `dpkg --print-architecture`，输出应为 `amd64`。启动菜单中的名称是 **TitoraCode**。
 
 ## 版本变化
 
 | 版本 | Linux 版变化 |
 | --- | --- |
+| 1.4.27 | Ubuntu 应用名改为 TitoraCode。新增重启后的 GNOME 代理恢复，出口时区识别支持 Linux 时区库。 |
 | 1.4.26 预览版 | 修复 Ubuntu 26.04 同时安装 GTK 3 和 GTK 4 时浏览器无法启动的问题。网络菜单显示当前分流策略，浏览器启动失败时区分组件、显示会话和目录权限问题。 |
 | 1.4.25 预览版 | 增加独立 WebKitGTK 浏览器、GNOME 系统代理、全机 TUN 和打包前的跨平台功能检查。 |
 | 1.4.24 预览版 | 随包提供 Mihomo 和分流规则，支持固定代理、订阅、节点切换和加密保存配置。 |
@@ -15,19 +16,19 @@
 
 先保存任务并退出旧版。升级不必先卸载。如果 Ubuntu App Center 打开本地 DEB 时报错，可直接使用终端安装。
 
-**从 GitHub Actions 下载**　打开 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64)，从成功的构建中下载 `TitoraCode-Linux-amd64-preview`，解压到空目录并进入该目录。保留原始文件名，校验成功后安装。以 1.4.26 为例，其他版本请替换文件名中的版本号。
+**从 GitHub Actions 下载**　打开 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64)，从成功的构建中下载 `TitoraCode-Linux-amd64`，解压到空目录并进入该目录。保留原始文件名，校验成功后安装。以 1.4.27 为例，其他版本请替换文件名中的版本号。
 
 ```sh
-sha256sum -c SHA256SUMS.txt && sudo apt install "./TitoraCode Preview_1.4.26_amd64.deb"
+sha256sum -c SHA256SUMS.txt && sudo apt install "./TitoraCode_1.4.27_amd64.deb"
 ```
 
 **从共享目录安装**　如果收到的是已改名的单个 DEB，请按实际路径安装。例如文件放在 `~/MacShare` 时可执行以下命令。
 
 ```sh
-sudo apt install ~/MacShare/TitoraCode-1.4.26-linux-amd64.deb
+sudo apt install ~/MacShare/TitoraCode-1.4.27-linux-amd64.deb
 ```
 
-安装后运行 `dpkg-query -W titora-code-preview` 核对版本，再以普通用户运行 `titora-desktop`。如需从源码构建，请参照 [Linux 工作流](../.github/workflows/linux.yml) 的构建依赖，在 `code/` 目录运行 `npm ci` 和 `npm run pack`。
+从 1.4.26 或更早版本升级时，APT 会提示用 `titora-code` 替换 `titora-code-preview`。应用沿用原来的用户数据目录和密钥环条目。安装后运行 `dpkg-query -W titora-code` 核对版本，再以普通用户运行 `titora-desktop`。如需从源码构建，请参照 [Linux 工作流](../.github/workflows/linux.yml) 的构建依赖，在 `code/` 目录运行 `npm ci` 和 `npm run pack`。
 
 ## 连接与切换
 
@@ -42,6 +43,12 @@ sudo apt install ~/MacShare/TitoraCode-1.4.26-linux-amd64.deb
 点击左下角网络状态，或打开「设置 → 代理策略 → 系统代理与 TUN」。选择模式，点击开启并确认。先关闭当前模式再切换到另一种。关闭系统代理或 TUN 后仍保留应用代理。断开节点或退出应用会结束本次接管。TUN 可能中断现有连接，首次使用应在本机桌面操作，避免仅依靠远程连接管理电脑。
 
 TUN 使用随包安装的 `/usr/lib/titora-code/route`，通过 pkexec 按需运行。它只接收本机网关端口和临时令牌。订阅文件和节点配置由普通用户的 Mihomo 进程解析。隧道内的 DNS 请求使用 223.5.5.5 和 1.1.1.1 的 DNS over HTTPS 服务。此模式不保证覆盖局域网解析器或应用自带的 DNS。若系统提示清理未确认，请检查桌面代理设置和路由，勿重复开启。切勿用 sudo 运行整个工作台。
+
+### 重启后开启系统代理时提示冲突
+
+1.4.27 在修改 GNOME 设置前保存原始代理模式、HTTP 和 HTTPS 主机及端口。重启工作台或再次开启系统代理时，如果没有其他实例占用，配置仍与记录匹配且旧端口已停止监听，工作台会恢复原来的设置。恢复操作不会自动开启代理。
+
+旧版没有保存恢复记录。如果 HTTP 和 HTTPS 都指向同一个已停止监听的回环端口，请核对提示中的端口。仅在确认该设置由旧版 TitoraCode 留下时，点击「停用旧端口并开启系统代理」并确认。也可以退出旧版，在 Ubuntu「设置 → 网络 → 网络代理」中关闭遗留的手动代理。其他代理、自动配置脚本或正在运行的端口需要先查明用途。
 
 ## 国内直连，其他公网请求走节点
 
@@ -62,6 +69,12 @@ TUN 使用随包安装的 `/usr/lib/titora-code/route`，通过 pkexec 按需运
 ## 浏览器
 
 点底栏的浏览器图标或终端中的网页链接，按 Ctrl+L 输入网址，Ctrl+T 新建标签页，Ctrl+W 关闭。Linux 使用单独的 WebKitGTK 进程，最多同时打开六个标签页。它保留网站数据，禁用文件下载，未接入工作台原生接口。首页会向 GeoJS 查询出口 IP 和估计时区。更换节点时旧窗口会关闭。退出工作台也会结束浏览器。
+
+### 浏览器时区跟随节点
+
+打开「设置 → 网络 → 高级设置 → 浏览器与终端语言和时区」，选择「根据出口识别」，应用更改后重新打开所有内置浏览器窗口和需要新时区的终端。默认的「跟随系统」会保留电脑时区。此设置不会更改 Ubuntu 的系统时区。
+
+根据出口识别时，连接和复测会通过代理查询 GeoJS。只有查询 IP 与已验证的出口一致才会应用识别结果。1.4.27 支持系统 tzdata 的 zone.tab 中列出的时区。遇到预设地区以外的时区时，保留系统语言。查询失败或出口不匹配时，可手动选择地区。首页的「当前时区」来自网页环境，「出口 IP 时区」是本次 GeoJS 查询的估计值。
 
 ### Ubuntu 26.04 提示「无法打开内置浏览器」
 
@@ -89,7 +102,7 @@ TUN 使用随包安装的 `/usr/lib/titora-code/route`，通过 pkexec 按需运
 | 应用内更新、CLI 安装与版本管理、一键登录 | 支持 | 通过系统或 CLI 操作 | 通过系统或 CLI 操作 |
 | 桌面常驻与登录时启动 | 支持 | 未接入 | 未接入 |
 
-GitHub Actions 中的 `Linux-amd64-under-test` 是中间包。仅在网络测试、安装启动与 TUN 验证通过后才会生成 `TitoraCode-Linux-amd64-preview`。
+GitHub Actions 中的 `Linux-amd64-under-test` 是中间包。仅在网络测试、安装启动与 TUN 验证通过后才会生成 `TitoraCode-Linux-amd64`。
 
 ## 验证
 

@@ -95,7 +95,8 @@ export function NodeMenu({ onSettings }: { onSettings: () => void }) {
     </div>}
     {active && actualIp && regional.source !== 'system' &&
       <div className="network-region-hint" data-testid="active-region">
-        {'locale' in regional ? t('region.active', { locale: regional.locale, zone: regional.timeZone }) : t('region.unknown')}
+        {'locale' in regional ? t('region.active', { locale: regional.locale, zone: regional.timeZone })
+          : regional.source === 'zone' ? t('linux.zone', { zone: regional.timeZone }) : t('region.unknown')}
       </div>}
     {choice && (active || busy) && <NodePicker immediate choice={choice} disabled={locked} onMeasuring={setMeasuring}
       onChange={next => {

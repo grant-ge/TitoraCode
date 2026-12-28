@@ -16,8 +16,15 @@ const errors: Record<string, TranslationKey> = {
   invalid_port: 'policy.badPort', port_unavailable: 'policy.occupied', rule_limit: 'policy.limit', lan_invalid: 'policy.badLan',
   invalid_address: 'nodes.hint', cancelled: 'nodes.cancelled',
 }
+function stalePort(code: unknown) {
+  const port = Number(/^desktop_stale:(\d{4,5})$/.exec(String(code))?.[1])
+  return port >= 1024 && port <= 65535 ? port : undefined
+}
 function message(code: unknown) {
   if (typeof window !== 'undefined' && window.api?.platform === 'linux') {
+    const port = stalePort(code)
+    if (port) return getT()('linux.stale', { port: String(port) })
+    if (code === 'desktop_conflict') return getT()('linux.desktopConflict')
     if (code === 'tunnel_unavailable') return getT()('linux.auth')
     if (code === 'tunnel_conflict') return getT()('linux.conflict')
     if (code === 'tunnel_failed') return getT()('linux.failed')
@@ -31,7 +38,10 @@ function message(code: unknown) {
 
 function decode(raw: NetworkEnvironment): NetworkEnvironment {
   const tunnel = raw.appProxy?.tunnel
-  if (tunnel?.error) tunnel.error = message(tunnel.error)
+  if (tunnel?.error) {
+    tunnel.stalePort = stalePort(tunnel.error)
+    tunnel.error = message(tunnel.error)
+  }
   return { ...raw, choice: raw.choice ?? undefined, stage: raw.stage ?? undefined, error: raw.error ? message(raw.error) : '' }
 }
 
@@ -84,9 +94,9 @@ const nodes = {
   resume: () => action('resume'),
 }
 
-export const deviceTunnel = async (enabled: boolean, system = false) => {
+export const deviceTunnel = async (enabled: boolean, system = false, recoverPort?: number) => {
   try {
-    await invoke('network_tunnel', { enabled, system })
+    await invoke('network_tunnel', { enabled, system, ...(enabled && system && recoverPort && { recoverPort }) })
     return { success: true }
   } catch (error) {
     return { success: false, error: message(error) }

@@ -200,7 +200,11 @@ manager = WebKit.WebsiteDataManager(base_data_directory=root, base_cache_directo
 if port:
     proxy = WebKit.NetworkProxySettings.new("http://127.0.0.1:" + str(port), None)
     manager.set_network_proxy_settings(WebKit.NetworkProxyMode.CUSTOM, proxy)
-context = WebKit.WebContext.new_with_website_data_manager(manager)
+zone = os.getenv("TZ") if port else None
+if zone and WebKit.WebContext.find_property("time-zone-override"):
+    context = WebKit.WebContext(website_data_manager=manager, time_zone_override=zone)
+else:
+    context = WebKit.WebContext.new_with_website_data_manager(manager)
 if first["locale"]:
     context.set_preferred_languages([first["locale"]])
 context.get_cookie_manager().set_persistent_storage(root + "/cookies.sqlite", WebKit.CookiePersistentStorage.SQLITE)
