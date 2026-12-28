@@ -56,11 +56,16 @@ def test(base):
             run(APP, '--browser')
         wait_for('^Local-first', win)
         assert run('xdotool', 'getactivewindow') == win
-        run('gio', 'open', base + 'second')
-        wait_for('^Local-second', win)
+        # Confirm each handoff, including tabs seven and eight. Closing them
+        # must reveal the previous pages in order, all in the same window.
+        pages = ['first', 'second', 'third', 'second', 'third', 'second', 'third', 'second']
+        for page in pages[1:]:
+            run('gio', 'open', base + page)
+            wait_for('^Local-' + page, win)
         assert windows('Titora Browser') == [win]
-        run('xdotool', 'key', 'ctrl+w')
-        wait_for('^Local-first', win)
+        for page in reversed(pages[:-1]):
+            run('xdotool', 'key', 'ctrl+w')
+            wait_for('^Local-' + page, win)
         run(APP)
         wait_for('^TitoraCode$')
         run(APP, '--browser', base + 'third')

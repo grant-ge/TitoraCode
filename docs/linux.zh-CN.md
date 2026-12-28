@@ -6,6 +6,7 @@
 
 | 版本 | Linux 版变化 |
 | --- | --- |
+| 1.4.30 | 取消 Linux 浏览器的六标签页上限。新建标签和外部链接都可继续打开。 |
 | 1.4.29 | 新增 Titora Browser 启动入口、默认网页浏览器设置和外部网址接收。工作台和浏览器共用一个网络服务。 |
 | 1.4.28 | 恢复已最小化的浏览器，传递桌面激活凭证。重复点击工作台浏览器图标保留当前标签。 |
 | 1.4.27 | Ubuntu 应用名改为 TitoraCode。新增重启后的 GNOME 代理恢复，出口时区识别支持 Linux 时区库。 |
@@ -18,16 +19,16 @@
 
 先保存任务并退出旧版。升级不必先卸载。如果 Ubuntu App Center 打开本地 DEB 时报错，可直接使用终端安装。
 
-**从 GitHub Actions 下载**　打开 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64)，从成功的构建中下载 `TitoraCode-Linux-amd64`，解压到空目录并进入该目录。保留原始文件名，校验成功后安装。以 1.4.29 为例，其他版本请替换文件名中的版本号。
+**从 GitHub Actions 下载**　打开 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64)，从成功的构建中下载 `TitoraCode-Linux-amd64`，解压到空目录并进入该目录。保留原始文件名，校验成功后安装。以 1.4.30 为例，其他版本请替换文件名中的版本号。
 
 ```sh
-sha256sum -c SHA256SUMS.txt && sudo apt install "./TitoraCode_1.4.29_amd64.deb"
+sha256sum -c SHA256SUMS.txt && sudo apt install "./TitoraCode_1.4.30_amd64.deb"
 ```
 
 **从共享目录安装**　如果收到的是已改名的单个 DEB，请按实际路径安装。例如文件放在 `~/MacShare` 时可执行以下命令。
 
 ```sh
-sudo apt install ~/MacShare/TitoraCode-1.4.29-linux-amd64.deb
+sudo apt install ~/MacShare/TitoraCode-1.4.30-linux-amd64.deb
 ```
 
 从 1.4.26 或更早版本升级时，APT 会提示用 `titora-code` 替换 `titora-code-preview`。应用沿用原来的用户数据目录和密钥环条目。安装后运行 `dpkg-query -W titora-code` 核对版本，再以普通用户运行 `titora-desktop`。如需从源码构建，请参照 [Linux 工作流](../.github/workflows/linux.yml) 的构建依赖，在 `code/` 目录运行 `npm ci` 和 `npm run pack`。
@@ -73,7 +74,7 @@ TUN 使用随包安装的 `/usr/lib/titora-code/route`，通过 pkexec 按需运
 安装一个 DEB 后，应用菜单中会有 **TitoraCode** 和 **Titora Browser** 两个入口。可单独打开浏览器，或在工作台点底栏的浏览器图标。重复点击会请求桌面恢复窗口并保留当前标签页。窗口管理器仍决定是否切换工作区或授予焦点。
 
 - **设置默认浏览器**　在「设置 → 浏览器」点击「设为默认浏览器」。它只关联当前用户的 HTTP 和 HTTPS 网址。也可在 Ubuntu「设置 → 默认应用」中选择或更换浏览器。安装和升级程序不会主动修改默认应用。
-- **打开链接**　外部应用遵循系统默认浏览器时，网址会在已有窗口的新标签中打开。支持 Ctrl+L 输入网址、Ctrl+T 新建、Ctrl+W 关闭。最多六个标签页，满额后需先关掉一个并重新点击链接。拒绝本地文件、脚本协议和含账号密码的网址。
+- **打开链接**　外部应用遵循系统默认浏览器时，网址会在已有窗口的新标签中打开。支持 Ctrl+L 输入网址、Ctrl+T 新建、Ctrl+W 关闭。标签页不设固定数量上限。打开的网页越多，可能占用的内存也越多。拒绝本地文件、脚本协议和含账号密码的网址。
 - **选择网络**　已连接时共享当前应用代理、分流和生效的时区。独立启动时，若有保存的代理配置但尚未连接，会询问是否连接或使用系统网络。连接失败会提示重试，不会自动改用直连。独立启动不会开启系统代理或 TUN。
 - **退出和数据**　单独使用时，关闭最后一个标签会退出浏览器和后台宿主。工作台已打开时，关闭浏览器不影响终端。退出工作台会关闭浏览器。切换节点可能需要关闭旧窗口，请先保存网页中的工作。WebKitGTK 进程保存网站数据，禁用文件下载，不接入工作台原生接口。首页使用 GeoJS 检测出口 IP 与估计时区。
 
@@ -130,7 +131,7 @@ GitHub Actions 中的 `Linux-amd64-under-test` 是中间包。仅在网络测试
 
 浏览器和节点测试使用本机模拟服务。实际桌面的授权弹窗、真实上游节点、VPN 共存及休眠恢复仍需在目标电脑上确认。
 
-## Linux 浏览器实现与验证（1.4.29）
+## Linux 浏览器实现与验证（1.4.30）
 
 | 场景 | 对比和选择 |
 | --- | --- |
@@ -138,4 +139,4 @@ GitHub Actions 中的 `Linux-amd64-under-test` 是中间包。仅在网络测试
 | 第二次启动 | [Tauri 单实例插件](https://v2.tauri.app/plugin/single-instance/)通过 D-Bus 转发参数。[Chromium 的 POSIX 单实例机制](https://chromium.googlesource.com/chromium/src/+/HEAD/chrome/browser/process_singleton_posix.cc)使用本地套接字，并会[传递启动凭证](https://chromium.googlesource.com/chromium/src/+/HEAD/base/nix/xdg_util.h)。本项目需要在创建工作台前识别浏览器入口，用用户私有目录、文件锁和 Unix 套接字转发请求。接收端校验网址和凭证长度，队列最多保留八条请求。 |
 | 系统默认浏览器 | [xdg-settings](https://portland.freedesktop.org/doc/xdg-settings.html) 可设置整个桌面的默认浏览器，涉及多项关联。这里按 [FreeDesktop 启动规范](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html) 传入单个网址，通过 [GIO](https://docs.gtk.org/gio/method.AppInfo.set_as_default_for_type.html) 分别设置和复查两个网页协议，保留本地 HTML 文件关联。 |
 
-`code/tests/bench/linux-browser-launch.py` 在临时用户目录和独立桌面会话中运行。它用本机 HTTP 服务检查冷启动、最小化后连续唤起七次、默认应用转交链接、标签切换、重新打开工作台和退出清理。CI 使用 Xvfb 与 Openbox。Wayland 焦点仍需要在目标桌面复核，尤其是多工作区和锁屏场景。
+`code/tests/bench/linux-browser-launch.py` 在临时用户目录和独立桌面会话中运行。它用本机 HTTP 服务检查冷启动、最小化后连续唤起七次、默认应用转交链接、连续打开八个标签并逐一关闭、重新打开工作台和退出清理。CI 使用 Xvfb 与 Openbox。Wayland 焦点仍需要在目标桌面复核，尤其是多工作区和锁屏场景。

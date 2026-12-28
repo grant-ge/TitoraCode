@@ -65,9 +65,9 @@ def browser():
         assert passed.wait(12), "Check isolated WebKit page, authenticated proxy and JS time zone"
         for _ in range(8):
             exchange(proc, b'{"url":"","activation":"_TIME0"}\n', b"ready\n")
-        for _ in range(5):
+        # Open past the old six-tab limit on the authenticated route.
+        for _ in range(7):
             exchange(proc, b'{"url":"http://browser.test/"}\n', b"ready\n")
-        exchange(proc, b'{"url":"http://browser.test/"}\n', b"limit\n")
         exchange(proc, b'{"url":""}\n', b"ready\n")
         close(proc)
         # The status bar sends no URL. Test that path without any proxy or

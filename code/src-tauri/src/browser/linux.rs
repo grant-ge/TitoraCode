@@ -282,10 +282,6 @@ async fn prompt(
             "已保存代理配置。要通过哪个网络打开浏览器？",
             "A proxy profile is saved. Which connection should the browser use?",
         ),
-        Some("browser_limit") => text(
-            "已打开六个标签页。请先关闭一个，再重新打开链接。",
-            "Close one of the six tabs and open the link again.",
-        ),
         Some("network_unavailable" | "network_busy" | "browser_proxy") => text(
             "代理尚未就绪。请在 TitoraCode 中检查连接，再重新打开链接。",
             "Check your proxy connection in TitoraCode and open the link again.",

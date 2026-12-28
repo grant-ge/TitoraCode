@@ -128,9 +128,6 @@ def present(activation=None):
 
 
 def add_tab(url="", activation=None):
-    if tabs.get_n_pages() >= 6:
-        present(activation)
-        return False
     view = WebKit.WebView.new_with_context(context)
     view.connect("authenticate", authenticate)
     view.connect("decide-policy", policy)
@@ -156,7 +153,6 @@ def add_tab(url="", activation=None):
     present(activation)
     view.grab_focus()
     refresh(view)
-    return True
 
 
 def navigate(entry):
@@ -204,11 +200,10 @@ def incoming(fd, condition):
             # An empty launch is a request to show this window. Only Ctrl+T
             # and the plus button should create another home page.
             if request["url"]:
-                ok = add_tab(request["url"], request.get("activation"))
+                add_tab(request["url"], request.get("activation"))
             else:
                 present(request.get("activation"))
-                ok = True
-            print("ready" if ok else "limit", flush=True)
+            print("ready", flush=True)
         return True
     except Exception:
         window.destroy()
