@@ -1,0 +1,94 @@
+name: Linux DEB preview
+
+on:
+  push:
+    branches: [preview/linux-amd64]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-deb-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    # Keep the glibc baseline compatible with Debian 12.
+    container: debian:bookworm
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config file \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.21.1
+      - name: Build the Linux preview
+        working-directory: code
+        run: |
+          npm ci --registry=https://registry.npmjs.org
+          cp src-tauri/Cargo.lock /tmp/Cargo.lock
+          npm run pack
+          cmp /tmp/Cargo.lock src-tauri/Cargo.lock
+      - name: Verify the Debian package
+        run: |
+          packages=(code/src-tauri/target/release/bundle/deb/*.deb)
+          test "${#packages[@]}" -eq 1
+          test "$(dpkg-deb -f "${packages[0]}" Architecture)" = amd64
+          mkdir output
+          cp "${packages[0]}" output/
+          cd output
+          dpkg-deb -I ./*.deb
+          apt-get install -y ./*.deb
+          ldd /usr/bin/titora-desktop | tee /tmp/libraries
+          if grep -q "not found" /tmp/libraries; then exit 1; fi
+          sha256sum ./*.deb > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TitoraCode-Linux-amd64-preview
+          path: output/
+          if-no-files-found: error
+          retention-days: 14
+
+  smoke:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TitoraCode-Linux-amd64-preview
+      - name: Install and launch on Ubuntu
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          sudo apt-get update
+          sudo apt-get install -y ./*.deb xvfb xauth xdotool imagemagick
+          timeout 60s xvfb-run -a dbus-run-session -- bash -euc '
+            /usr/bin/titora-desktop &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            window=$(xdotool search --sync --onlyvisible --pid "$pid" --name "TitoraCode" | head -1)
+            sleep 6
+            kill -0 "$pid"
+            import -window "$window" workspace.png
+            test "$(identify -format %k workspace.png)" -gt 32
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Ubuntu-workspace
+          path: workspace.png
+          retention-days: 14
