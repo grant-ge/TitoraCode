@@ -338,6 +338,12 @@ async fn track(
     }
 }
 
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::Transport;
+
 #[cfg(target_os = "macos")]
 struct Transport {
     socket: tokio::net::UnixStream,
@@ -482,9 +488,9 @@ impl Transport {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 struct Transport;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 impl Transport {
     async fn open(_: &[u8; wire::LEN], _: &CancellationToken) -> Result<Self> {
         Err(UNAVAILABLE.into())

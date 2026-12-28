@@ -30,7 +30,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
-            libsecret-tools gnome-keyring xvfb xauth
+            libsecret-tools gnome-keyring xvfb xauth python3-gi gir1.2-webkit2-4.1 gsettings-desktop-schemas
           npm ci --registry=https://registry.npmjs.org
           npm run tauri:assets
           npm run tauri:ui
@@ -45,6 +45,10 @@ jobs:
             printf "%s" test | gnome-keyring-daemon --unlock --components=secrets
             cargo test --locked --manifest-path src-tauri/Cargo.toml linux_keyring_round_trip -- --ignored
           '
+      - name: Verify browser isolation, proxy authentication and GNOME rollback
+        run: |
+          export XDG_CONFIG_HOME=$(mktemp -d)
+          GSETTINGS_BACKEND=keyfile xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/bench/linux-desktop.py
       - name: Test subscription, switching, rollback and shell traffic with local exits
         run: TITORA_NETWORK_ONLY=1 xvfb-run -a dbus-run-session -- node tests/bench/tauri-network.cjs
 
@@ -94,6 +98,7 @@ jobs:
           for resource in mihomo geoip-cn.mrs geosite-cn.mrs LICENSE sources.txt; do
             cmp "../code/dist/tauri-assets/mihomo/$resource" "$(dirname "$engine")/$resource"
           done
+          test -x /usr/lib/titora-code/route
           test -x /usr/bin/secret-tool
           test -x /usr/bin/curl
           ldd /usr/bin/titora-desktop | tee /tmp/libraries
@@ -111,6 +116,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: TitoraCode-Linux-amd64-preview
@@ -123,12 +131,22 @@ jobs:
             /usr/bin/titora-desktop &
             pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
-            window=$(xdotool search --sync --onlyvisible --pid "$pid" --name "TitoraCode" | head -1)
+            for i in {1..40}; do
+              kill -0 "$pid"
+              window=$(xdotool search --all --onlyvisible --pid "$pid" --name "TitoraCode" 2>/dev/null | head -1)
+              if test -n "$window"; then break; fi
+              sleep 0.5
+            done
+            test -n "$window"
             sleep 6
             kill -0 "$pid"
             import -window "$window" workspace.png
             test "$(identify -format %k workspace.png)" -gt 32
           '
+      - name: Verify installed TUN in a disposable network namespace
+        run: |
+          sudo modprobe tun
+          sudo timeout 55s unshare --net /usr/bin/python3 -I code/tests/bench/linux-desktop.py tun
       - uses: actions/upload-artifact@v4
         if: always()
         with:

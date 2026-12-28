@@ -14,7 +14,8 @@ async function open(url?: string) {
     await invoke('browser_open', { url, chinese: getLanguage() === 'zh' })
     return { success: true }
   } catch (code) {
-    const error = getT()(errors[String(code)] || 'browser.unavailable')
+    const error = getT()(code === 'browser_proxy' && window.api.platform === 'linux'
+      ? 'linux.unavailable' : errors[String(code)] || 'browser.unavailable')
     window.dispatchEvent(new CustomEvent('browser-error', { detail: error }))
     return { error }
   }

@@ -9,11 +9,12 @@ export function DeviceTunnel({ expanded = false, verified = false }: { expanded?
   const [confirmation, setConfirmation] = useState<number>()
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState('')
-  const [system, setSystem] = useState(false)
+  const linux = window.api.platform === 'linux'
+  const [system, setSystem] = useState(linux)
   const change = expanded ? window.api.deviceRoute : window.api.deviceTunnel
   const [enabled, setEnabled] = useState(false)
   useEffect(() => {
-    if (!change || verified) return
+    if (linux || !change || verified) return
     let current = 0
     const inspect = () => {
       const id = ++current
@@ -29,12 +30,12 @@ export function DeviceTunnel({ expanded = false, verified = false }: { expanded?
       window.removeEventListener('focus', inspect)
       window.removeEventListener('network-service-change', inspect)
     }
-  }, [change, verified])
-  if (!change || !tunnel) return <p className="network-region-hint">{t(window.api.platform === 'linux' ? 'linux.scope' : 'nodes.previewScope')}</p>
+  }, [change, verified, linux])
+  if (!change || !tunnel) return <p className="network-region-hint">{t('nodes.previewScope')}</p>
   const on = tunnel.phase === 'on'
   const starting = tunnel.phase === 'starting'
   const busy = starting || tunnel.phase === 'stopping' || pending
-  if (tunnel.cleanupPending || (!verified && !enabled && !on && !busy)) {
+  if (tunnel.cleanupPending || (!linux && !verified && !enabled && !on && !busy)) {
     return failure || tunnel.error ? <p role="alert" className="node-error">{tunnel.error || failure}</p> : null
   }
   const confirm = confirmation === environment.version && !on && !busy
@@ -49,12 +50,14 @@ export function DeviceTunnel({ expanded = false, verified = false }: { expanded?
     finally { setPending(false) }
   }
   return <div className="device-tunnel" data-phase={tunnel.phase}>
-    {expanded && !busy && !on && !confirm && <select className="settings-select" aria-label={t('policy.mac')}
+    {(expanded || linux) && !busy && !on && !confirm && <select className="settings-select" aria-label={t(linux ? 'policy.linux' : 'policy.mac')}
       value={system ? 'system' : 'tun'} onChange={e => setSystem(e.target.value === 'system')}>
-      <option value="tun">{t('nodes.deviceStart')}</option>
+      <option value="tun">{t(linux ? 'linux.tun' : 'nodes.deviceStart')}</option>
       <option value="system">{t('policy.system')}</option>
     </select>}
-    <p className="network-region-hint">{t(on ? tunnel.system ? 'policy.systemOn' : 'nodes.deviceOn'
+    <p className="network-region-hint">{linux && !on && !busy
+      ? t(environment.phase !== 'on' ? 'linux.connectFirst' : confirm ? system ? 'linux.systemConsent' : 'linux.tunConsent' : system ? 'linux.systemHint' : 'linux.tunHint')
+      : t(on ? tunnel.system ? 'policy.systemOn' : linux ? 'linux.tunOn' : 'nodes.deviceOn'
       : confirm ? system ? 'policy.systemConsent' : 'nodes.deviceConsent'
       : busy ? 'nodes.deviceBusy' : environment.appProxy?.extras ? 'policy.extraHint' : 'nodes.appScope')}</p>
     {(failure || tunnel.error) && <p role="alert" className="node-error">{failure || tunnel.error}</p>}

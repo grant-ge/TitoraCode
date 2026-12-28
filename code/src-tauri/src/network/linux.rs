@@ -1,0 +1,126 @@
+//! The child owns changes for exactly as long as the host pipe stays open.
+//! pkexec prompts only for a TUN lease, never for desktop proxy settings.
+use super::{wire, Result, LOST, UNAVAILABLE, UNCONFIRMED};
+use std::{process::Stdio, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::{Child, Command},
+    time::timeout,
+};
+use tokio_util::sync::CancellationToken;
+
+const HELPER: &str = "/usr/lib/titora-code/route";
+pub(super) struct Transport {
+    child: Child,
+    released: bool,
+}
+
+impl Transport {
+    pub(super) async fn open(frame: &[u8; wire::LEN], cancel: &CancellationToken) -> Result<Self> {
+        let mut cmd = if wire::system_port(frame).is_some() {
+            let mut cmd = Command::new("/usr/bin/python3");
+            cmd.args(["-I", "-c", include_str!("linux_route.py"), "desktop"]);
+            if super::super::isolated() {
+                cmd.env("GSETTINGS_BACKEND", "memory");
+            } else if !std::env::var("XDG_CURRENT_DESKTOP")
+                .unwrap_or_default()
+                .split(':')
+                .any(|v| v.eq_ignore_ascii_case("gnome"))
+            {
+                return Err(UNAVAILABLE.into());
+            }
+            cmd
+        } else {
+            if super::super::isolated() || wire::decode(frame).is_none() {
+                return Err(UNAVAILABLE.into());
+            }
+            let mut cmd = Command::new("/usr/bin/pkexec");
+            cmd.args(["--disable-internal-agent", HELPER]);
+            cmd
+        };
+        // Do not SIGKILL on drop. EOF lets the owner restore its settings.
+        let child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| UNAVAILABLE)?;
+        let mut owner = Self {
+            child,
+            released: false,
+        };
+        let start = async {
+            owner
+                .child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(frame)
+                .await
+                .map_err(|_| UNAVAILABLE)?;
+            owner
+                .child
+                .stdout
+                .as_mut()
+                .unwrap()
+                .read_u8()
+                .await
+                .map_err(|_| UNAVAILABLE)
+        };
+        let result = tokio::select! {
+            _ = cancel.cancelled() => return Err("cancelled".into()),
+            result = timeout(Duration::from_secs(60), start) => result.map_err(|_| UNAVAILABLE)??,
+        };
+        match result {
+            wire::READY => Ok(owner),
+            wire::CONFLICT => Err("tunnel_conflict".into()),
+            wire::CLEANUP_UNKNOWN => Err(UNCONFIRMED.into()),
+            _ => Err("tunnel_failed".into()),
+        }
+    }
+
+    pub(super) async fn ping(&mut self) -> Result<bool> {
+        timeout(Duration::from_secs(3), async {
+            let _ = self
+                .child
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_u8(wire::PING)
+                .await;
+            match self.child.stdout.as_mut().unwrap().read_u8().await {
+                Ok(wire::READY) => Ok(false),
+                Ok(wire::RELEASED) => {
+                    self.released = true;
+                    Err(LOST.into())
+                }
+                _ => Err(LOST.into()),
+            }
+        })
+        .await
+        .map_err(|_| LOST)?
+    }
+
+    pub(super) async fn close(&mut self) -> Result<()> {
+        timeout(Duration::from_secs(7), async {
+            drop(self.child.stdin.take());
+            // A cancelled heartbeat may have left a READY in the pipe.
+            for _ in 0..2 {
+                if self.released {
+                    break;
+                }
+                match self.child.stdout.as_mut().unwrap().read_u8().await {
+                    Ok(wire::STOPPED | wire::RELEASED) => self.released = true,
+                    Ok(wire::READY) => continue,
+                    _ => break,
+                }
+            }
+            let _ = self.child.wait().await;
+            self.released
+                .then_some(())
+                .ok_or_else(|| UNCONFIRMED.into())
+        })
+        .await
+        .map_err(|_| UNCONFIRMED)?
+    }
+}

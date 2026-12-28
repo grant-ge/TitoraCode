@@ -18,6 +18,9 @@ const errors: Record<string, TranslationKey> = {
 }
 function message(code: unknown) {
   if (typeof window !== 'undefined' && window.api?.platform === 'linux') {
+    if (code === 'tunnel_unavailable') return getT()('linux.auth')
+    if (code === 'tunnel_conflict') return getT()('linux.conflict')
+    if (code === 'tunnel_failed') return getT()('linux.failed')
     if (code === 'keychain_unavailable') return getT()('linux.keyring')
     if (code === 'network_unavailable') return getT()('linux.unavailable')
   }

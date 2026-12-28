@@ -1,6 +1,6 @@
 //! Only the trusted workspace invokes these commands. Remote pages live in
 //! isolated browsers without workspace protocols or native workspace bindings.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod companion;
 use crate::Network;
 use std::{ffi::CString, sync::Arc, time::Duration};
@@ -73,7 +73,7 @@ pub async fn browser_open(
 ) -> Result<(), String> {
     let url = url.as_deref().map(address).transpose()?;
     let net = app.state::<Arc<Network>>().inner().clone();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if companion::enabled(&app.config().identifier) {
         let root = app
             .path()
@@ -89,7 +89,7 @@ pub async fn browser_open(
 
 #[tauri::command]
 pub fn browser_has_windows() -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if companion::active() {
         return true;
     }
@@ -102,7 +102,7 @@ pub async fn browser_close_all(app: AppHandle) -> Result<(), String> {
 }
 
 pub async fn close(app: &AppHandle) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     companion::close().await?;
     if !platform::has_windows() {
         return Ok(());
@@ -116,7 +116,7 @@ pub async fn close(app: &AppHandle) -> Result<(), String> {
 
 // Tauri dispatches RunEvent::Exit on the application thread.
 pub fn shutdown() {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     companion::shutdown();
     platform::close();
 }

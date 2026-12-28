@@ -109,10 +109,11 @@ impl Network {
     }
 
     pub fn tunnel_capable(&self) -> bool {
-        cfg!(target_os = "macos")
-            && (isolated()
-                || (self.binary == std::path::Path::new(titora_tunnel::USER_CORE)
-                    && std::path::Path::new(titora_tunnel::SERVICE).exists()))
+        cfg!(all(target_os = "linux", target_arch = "x86_64")) && self.available()
+            || cfg!(target_os = "macos")
+                && (isolated()
+                    || (self.binary == std::path::Path::new(titora_tunnel::USER_CORE)
+                        && std::path::Path::new(titora_tunnel::SERVICE).exists()))
     }
 
     pub fn available(&self) -> bool {

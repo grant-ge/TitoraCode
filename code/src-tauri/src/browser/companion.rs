@@ -14,6 +14,17 @@ use tokio_util::sync::CancellationToken;
 
 const ERROR: &str = "browser_unavailable";
 
+#[cfg(target_os = "linux")]
+pub fn enabled(_: &str) -> bool {
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn executable() -> Option<std::path::PathBuf> {
+    Some("/usr/bin/python3".into())
+}
+
+#[cfg(target_os = "macos")]
 pub fn enabled(identifier: &str) -> bool {
     #[cfg(debug_assertions)]
     {
@@ -27,7 +38,7 @@ pub fn enabled(identifier: &str) -> bool {
     }
 }
 
-#[cfg(debug_assertions)]
+#[cfg(all(target_os = "macos", debug_assertions))]
 fn executable() -> Option<std::path::PathBuf> {
     Some(
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -37,7 +48,7 @@ fn executable() -> Option<std::path::PathBuf> {
 
 // Never search PATH or use a development override in the signed application.
 // Check the nested app before sending it a URL or a gateway password.
-#[cfg(not(debug_assertions))]
+#[cfg(all(target_os = "macos", not(debug_assertions)))]
 fn executable() -> Option<std::path::PathBuf> {
     use core_foundation::url::CFURL;
     use security_framework::os::macos::code_signing::{Flags, SecRequirement, SecStaticCode};
@@ -106,8 +117,14 @@ pub async fn open(
     chinese: bool,
 ) -> Result<(), String> {
     let url = url.as_ref().map_or("", |s| s.to_str().unwrap());
+    #[cfg(target_os = "macos")]
     let profile = root.join("browser-molio-v1");
+    #[cfg(target_os = "macos")]
     let preferred = super::platform::preferred_language();
+    #[cfg(target_os = "linux")]
+    let profile = root.join("browser-webkit-v1");
+    #[cfg(target_os = "linux")]
+    let preferred = String::new();
     let (reply, ack) = oneshot::channel();
     net.with_browser_route(|route| {
         let mut guard = SESSION.lock().unwrap();
@@ -206,8 +223,16 @@ async fn own(
         }
     };
     let mut cmd = Command::new(path);
-    cmd.arg("--titora-stdio")
-        .env_clear()
+    #[cfg(target_os = "macos")]
+    cmd.arg("--titora-stdio");
+    #[cfg(target_os = "linux")]
+    cmd.args([
+        "-I",
+        "-c",
+        include_str!("linux.py"),
+        include_str!("home.html"),
+    ]);
+    cmd.env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("MallocNanoZone", "0")
         .stdin(Stdio::piped())
@@ -215,6 +240,22 @@ async fn own(
         .stderr(Stdio::null())
         .kill_on_drop(true);
     for key in ["HOME", "TMPDIR", "USER", "LOGNAME"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    for key in [
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_CURRENT_DESKTOP",
+        "LANG",
+        "LC_ALL",
+        "XDG_CONFIG_HOME",
+    ] {
         if let Some(value) = std::env::var_os(key) {
             cmd.env(key, value);
         }
@@ -294,7 +335,7 @@ mod tests {
     async fn browser_gateway_checks_auth_before_opening_pages() {
         let binary =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist/tauri-assets/mihomo/mihomo");
-        if !cfg!(target_arch = "aarch64") || !binary.is_file() {
+        if !binary.is_file() {
             return;
         }
         let root = tempfile::tempdir().unwrap();
