@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import select
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -92,6 +93,27 @@ def desktop():
     assert setting("", "mode") == "'auto'"
 
 
+class TestGateway(socketserver.StreamRequestHandler):
+    """A loopback SOCKS fixture. No outbound connections."""
+    def handle(self):
+        self.connection.settimeout(4)
+        read = self.rfile.read
+        assert read(1) == bytes([5])
+        assert 2 in read(read(1)[0])
+        self.wfile.write(bytes([5, 2]))
+        assert read(1) == bytes([1])
+        assert read(read(1)[0]) == b"titora"
+        assert read(read(1)[0]) == b"a" * 32
+        self.wfile.write(bytes([1, 0]))
+        assert read(3) == bytes([5, 1, 0])
+        family, length = {1: (socket.AF_INET, 4), 4: (socket.AF_INET6, 16)}[read(1)[0]]
+        destination = socket.inet_ntop(family, read(length))
+        assert int.from_bytes(read(2), "big") == 8443
+        self.wfile.write(bytes([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]))
+        assert read(4) == b"test"
+        self.wfile.write(destination.encode() + bytes([10]))
+
+
 def tun():
     assert os.geteuid() == 0
     assert os.readlink("/proc/self/ns/net") != os.readlink("/proc/1/ns/net")
@@ -102,26 +124,44 @@ def tun():
     ip("link", "set", "lo", "up")
     ip("link", "add", "eth0", "type", "dummy")
     ip("link", "set", "eth0", "up")
-    ip("addr", "add", "10.0.4.31/22", "dev", "eth0")
+    ip("addr", "add", "192.168.76.2/24", "dev", "eth0")
     ip("-6", "addr", "add", "2001:db8::2/64", "dev", "eth0", "nodad")
-    ip("route", "add", "default", "via", "10.0.4.1")
+    ip("route", "add", "default", "via", "192.168.76.1")
     ip("-6", "route", "add", "default", "via", "2001:db8::1")
     helper = "/usr/lib/titora-code/route"
-    frame = b"TTR2" + (43761).to_bytes(2, "big") + b"a" * 32
+    gateway = socketserver.ThreadingTCPServer(("127.0.0.1", 0), TestGateway)
+    threading.Thread(target=gateway.serve_forever, daemon=True).start()
+    frame = b"TTR2" + gateway.server_address[1].to_bytes(2, "big") + b"a" * 32
     before = [ip(f, "rule", "show") for f in ("-4", "-6")]
+    # Simulate a user cancelling the app while an authorization dialog is open.
+    # Both the frame and EOF must be present before the helper gets the pipe.
+    read_fd, write_fd = os.pipe()
+    os.write(write_fd, frame)
+    os.close(write_fd)
+    stale = subprocess.run([helper], stdin=read_fd, stdout=-1, timeout=12, check=True)
+    os.close(read_fd)
+    assert stale.stdout == b"!" and "titora0" not in ip("link", "show")
     for explicit in (True, False):
         proc = subprocess.Popen([helper], stdin=-1, stdout=-1)
         exchange(proc, frame, b"+")
         exchange(proc, b"?", b"+")
         assert "dev titora0" in ip("route", "get", "9.9.9.9")
         assert "dev titora0" in ip("-6", "route", "get", "2001:4860:4860::8888")
-        assert "dev eth0" in ip("route", "get", "10.0.5.188")
+        assert "dev eth0" in ip("route", "get", "192.168.76.3")
+        # Plain sockets ignore proxy environment variables and must reach the
+        # loopback gateway via the installed TUN. No outside interface exists.
+        for target in ("9.9.9.9", "2001:4860:4860::8888"):
+            with socket.create_connection((target, 8443), 5) as client:
+                client.sendall(b"test")
+                assert client.makefile("rb").readline(100).strip() == target.encode()
         if explicit:
             exchange(proc, b"-", b".")
         close(proc)
         assert before == [ip(f, "rule", "show") for f in ("-4", "-6")]
         assert "titora0" not in ip("link", "show")
         assert "dev eth0" in ip("route", "get", "9.9.9.9")
+    gateway.shutdown()
+    gateway.server_close()
 
 
 if __name__ == "__main__":

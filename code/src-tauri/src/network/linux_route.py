@@ -177,6 +177,9 @@ class Tunnel:
             if ctypes.CDLL(None).prctl(1, signal.SIGTERM, 0, 0, 0) or os.getppid() != parent:
                 os._exit(1)
 
+        # Authorization may have completed after the owner cancelled or quit.
+        if select.select([0], [], [], 0)[0]:
+            raise RuntimeError()
         self.child = subprocess.Popen(
             [str(CORE), "-d", root, "-f", str(settings)], cwd=root,
             env={"HOME": root, "PATH": "/usr/sbin:/usr/bin:/bin"}, preexec_fn=parent_guard,
@@ -216,6 +219,8 @@ def lease(owner, desktop):
         port = int.from_bytes(frame[4:6], "big")
         if len(frame) != 38 or port < 1024 or not valid(frame, desktop):
             raise ValueError()
+        if select.select([0], [], [], 0)[0]:
+            raise RuntimeError()
         owner.start(port, frame[6:].decode("ascii"))
         os.write(1, b"+")
         status = b"R"
