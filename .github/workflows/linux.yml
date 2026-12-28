@@ -2,7 +2,9 @@ name: Linux DEB preview
 
 on:
   push:
-    branches: [preview/linux-amd64]
+    branches: [preview/linux-amd64, main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -106,13 +108,13 @@ jobs:
           sha256sum ./*.deb > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: TitoraCode-Linux-amd64-preview
+          name: Linux-amd64-under-test
           path: output/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
   smoke:
-    needs: package
+    needs: [package, network]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -121,7 +123,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: TitoraCode-Linux-amd64-preview
+          name: Linux-amd64-under-test
       - name: Install and launch on Ubuntu
         run: |
           sha256sum -c SHA256SUMS.txt
@@ -147,6 +149,15 @@ jobs:
         run: |
           sudo modprobe tun
           sudo timeout 55s unshare --net /usr/bin/python3 -I code/tests/bench/linux-desktop.py tun
+      - name: Publish the verified preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: TitoraCode-Linux-amd64-preview
+          path: |
+            *.deb
+            SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: always()
         with:

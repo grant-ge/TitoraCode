@@ -85,7 +85,7 @@ export function ProxySettings({ dirty, visible }: { dirty: (changed: boolean) =>
   return <div className="network-settings proxy-settings">
     <div className="policy-tabs">
       {(linux ? ['routing', 'linux'] as const : ['routing', 'ports', 'mac'] as const).map(key => <button key={key} aria-pressed={page === key}
-        onClick={() => { setPage(key); setMessage(''); setError('') }}>{t(`policy.${key}`)}</button>)}
+        data-testid={'policy-' + key} onClick={() => { setPage(key); setMessage(''); setError('') }}>{t(`policy.${key}`)}</button>)}
     </div>
     <fieldset key={page} disabled={busy || !!confirmation} className="policy-body settings-scroll">
       {page === 'routing' && <>

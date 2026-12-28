@@ -20,6 +20,24 @@ TUN 使用随包安装的 `/usr/lib/titora-code/route`，通过 pkexec 按需运
 
 点底栏的浏览器图标或终端中的网页链接，按 Ctrl+L 输入网址，Ctrl+T 新建标签页，Ctrl+W 关闭。Linux 使用单独的 WebKitGTK 进程，最多同时打开六个标签页。它保留网站数据，禁用文件下载，未接入工作台原生接口。首页会向 GeoJS 查询出口 IP 和估计时区。更换节点时旧窗口会关闭。退出工作台也会结束浏览器。
 
+## 跨平台打包与功能差异
+
+为同一个版本制作多个安装包时，使用同一个 Git 提交，记录各平台的构建与验证结果。旧的 Linux 分支不会自动获得其他分支后续增加的功能。
+
+在 `code/` 目录运行 `npm run test:features` 可检查三种宿主的前端接口和打包配置。Tauri 构建前会自动执行这项检查。新增或移除接口时，同步维护 [功能测试](../code/tests/unit/desktop-features.test.ts)、[平台差异](../code/build/desktop-targets.json) 和对应平台的实际操作测试。单独通过接口检查不能证明原生实现可用。
+
+| 功能 | macOS arm64 | Linux amd64 | Windows x64 |
+| --- | --- | --- | --- |
+| 终端、Chat、历史、文件预览 | 共用接口 | 共用接口 | 共用接口，工作流只验证编译和单元测试 |
+| 订阅、节点切换、应用代理 | 支持 | 支持 | 未接入 |
+| 系统代理和全机 TUN | 需安装网络服务 | GNOME 和按需授权 | 未接入 |
+| 内置浏览器 | 正式版 Molio，预览版 WebKit | WebKitGTK，禁用下载 | 未接入 |
+| 固定代理端口、凭据导出、局域网共享 | 支持 | 未开放 | 未开放 |
+| 应用内更新、CLI 安装与版本管理、一键登录 | 支持 | 通过系统或 CLI 操作 | 通过系统或 CLI 操作 |
+| 桌面常驻与登录时启动 | 支持 | 未接入 | 未接入 |
+
+GitHub Actions 中的 `Linux-amd64-under-test` 是中间包。仅在网络测试、安装启动与 TUN 验证通过后才会生成 `TitoraCode-Linux-amd64-preview`。
+
 ## 验证
 
 构建与测试命令见 [Linux 工作流](../.github/workflows/linux.yml)。浏览器测试只使用回环模拟代理，GNOME 代理测试使用独立配置。TUN 测试在没有物理网卡的独立网络命名空间中执行。系统授权窗口、真实上游、VPN 共存及休眠恢复仍需在目标桌面确认。

@@ -5,7 +5,7 @@
   "identifier": "com.titora.code.preview",
   "build": {
     "frontendDist": "../dist/tauri",
-    "beforeBuildCommand": "npm run tauri:ui"
+    "beforeBuildCommand": "npm run test:features && npm run tauri:ui"
   },
   "app": {
     "windows": [

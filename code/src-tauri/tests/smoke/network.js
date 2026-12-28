@@ -9,8 +9,19 @@ window.checkNetwork = async waitFor => {
     assert(result.success, label + ' ' + result.error)
   }
   assert(window.api.mihomo, 'Missing Mihomo bundle')
+  for (const name of ['open-browser', 'network-indicator']) {
+    assert(document.querySelector('[data-testid="' + name + '"]')?.getClientRects().length, 'Missing status bar action ' + name)
+  }
   document.querySelector('[data-testid="open-settings"]').click()
   await waitFor(() => document.querySelector('.mihomo-settings .subscription-entry input'), 'network settings')
+  if (window.api.platform === 'linux') {
+    document.querySelector('[data-testid="settings-policy"]').click()
+    await waitFor(() => document.querySelector('[data-testid="policy-linux"]'), 'Linux proxy policy tab')
+    document.querySelector('[data-testid="policy-linux"]').click()
+    const chooser = () => document.querySelector('.policy-body .device-tunnel select')
+    await waitFor(() => chooser()?.getClientRects().length, 'visible Linux proxy modes')
+    assert([...chooser().options].map(option => option.value).sort().join() === 'system,tun', 'Both desktop proxy modes')
+  }
   document.querySelector('.settings-close').click()
   const saved = window.testProjects && sessionStorage.getItem('projects') && await network.profile()
   const catalog = saved ? await nodes.get(saved.choice.id) : await nodes.import(id(), profile)

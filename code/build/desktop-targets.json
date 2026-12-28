@@ -1,0 +1,20 @@
+{
+  "darwin-arm64": {
+    "platform": "darwin",
+    "network": true,
+    "macIntegration": true,
+    "notes": "Preview uses WebKit. The stable channel uses Molio. Device routing requires the installed service."
+  },
+  "linux-x64": {
+    "platform": "linux",
+    "network": true,
+    "macIntegration": false,
+    "notes": "WebKitGTK without downloads. GNOME HTTP(S) proxy and polkit TUN. No in-app updates, CLI installation/version management or integrated login, desktop background/startup controls, proxy port export or LAN sharing."
+  },
+  "win32-x64": {
+    "platform": "win32",
+    "network": false,
+    "macIntegration": false,
+    "notes": "Compile check only. No bundled proxy, system proxy, TUN, integrated browser, app updates, CLI management/login or desktop integration."
+  }
+}
