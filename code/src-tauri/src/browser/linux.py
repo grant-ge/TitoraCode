@@ -7,15 +7,22 @@ from urllib.parse import urlsplit
 # Only fixed startup statuses are allowed on the private protocol. A Python
 # exception may contain a profile path, visited address or proxy credential.
 stage = b"engin\n"
+# A browser launched from the menu must never inherit our command channel.
+# Python duplicates are non-inheritable, including when GIO forks a handler.
+commands, replies = os.dup(0), os.dup(1)
+with open(os.devnull, "r+b") as null:
+    os.dup2(null.fileno(), 0)
+    os.dup2(null.fileno(), 1)
 
 
 def startup_error(*_):
-    os.write(1, stage)
+    os.write(replies, stage)
 
 
 sys.excepthook = startup_error
 os.umask(0o077)
-first = json.loads(sys.stdin.buffer.readline(32768))
+with os.fdopen(os.dup(commands), 'rb') as initial_request:
+    first = json.loads(initial_request.readline(32768))
 stage = b"gierr\n"
 import gi
 # Ubuntu desktops often have both GDK 4 and 3 installed. Importing Gdk
@@ -23,7 +30,7 @@ import gi
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import GLib
+from gi.repository import GLib, Gio
 GLib.set_prgname("titora-browser")
 GLib.set_application_name("Titora Browser")
 from gi.repository import Gdk, Gtk, WebKit2 as WebKit
@@ -55,6 +62,215 @@ def authenticate(view, request):
     return False
 
 
+# Per-navigation counts only. Never retain request URLs, response bodies,
+# JavaScript messages, proxy credentials or cookie contents.
+class PageHealth:
+    def __init__(self):
+        self.failed = 0
+        self.http = 0
+        self.denied = 0
+        self.blocked = 0
+        self.load_error = False
+
+    def finished(self, resource):
+        response = resource.get_response()
+        if response and response.get_status_code() >= 400:
+            self.http += 1
+
+    def failure(self, resource, error):
+        if not error.matches(WebKit.network_error_quark(), WebKit.NetworkError.CANCELLED):
+            self.failed += 1
+
+    @staticmethod
+    def start(view, event):
+        if event == WebKit.LoadEvent.STARTED:
+            view.health = PageHealth()
+
+    @staticmethod
+    def resource(view, resource, request):
+        # A late callback from the last page updates only the old counts.
+        resource.connect("finished", view.health.finished)
+        resource.connect("failed", view.health.failure)
+
+    @staticmethod
+    def failed_page(view, event, uri, error):
+        if not error.matches(WebKit.network_error_quark(), WebKit.NetworkError.CANCELLED):
+            view.health.load_error = True
+        return False
+
+    @staticmethod
+    def permission(view, request):
+        view.health.denied += 1
+        request.deny()
+        return True
+
+    @staticmethod
+    def attach(view):
+        view.health = PageHealth()
+        view.connect("load-changed", PageHealth.start)
+        view.connect("resource-load-started", PageHealth.resource)
+        view.connect("load-failed", PageHealth.failed_page)
+        view.connect("permission-request", PageHealth.permission)
+
+
+def text(cn, en):
+    return cn if zh else en
+
+
+# Explicit handlers prevent a loop when Titora is the default browser.
+# The companion has a minimal environment without the desktop's Snap paths.
+BROWSERS = (
+    ("Firefox", ("firefox", "firefox_firefox", "org.mozilla.firefox", "firefox-esr")),
+    ("Google Chrome", ("google-chrome", "com.google.Chrome")),
+    ("Chromium", ("chromium", "chromium_chromium", "chromium-browser", "org.chromium.Chromium")),
+)
+
+
+def desktop_entry(lookup, filename):
+    try:
+        return lookup(filename)
+    except (TypeError, GLib.Error):
+        # PyGObject can raise TypeError when a missing entry returns NULL.
+        return None
+
+
+def installed_browsers():
+    for name, ids in BROWSERS:
+        for desktop_id in ids:
+            filename = desktop_id + ".desktop"
+            app = desktop_entry(Gio.DesktopAppInfo.new, filename)
+            if app is None:
+                for directory in ("/var/lib/snapd/desktop/applications",
+                                  "/var/lib/flatpak/exports/share/applications",
+                                  os.path.expanduser("~/.local/share/flatpak/exports/share/applications")):
+                    app = desktop_entry(Gio.DesktopAppInfo.new_from_filename, os.path.join(directory, filename))
+                    if app:
+                        break
+            if app and app.supports_uris():
+                yield name, app
+                break
+
+
+def open_in_browser(window, app, uri):
+    if not web_url(uri):
+        return
+
+    def done(source, result):
+        try:
+            if source.launch_uris_finish(result):
+                return
+        except GLib.Error:
+            pass
+        if window in windows:
+            error = Gtk.MessageDialog(transient_for=window, modal=True, destroy_with_parent=True,
+                                      message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
+                                      text=text("无法打开所选浏览器。", "Could not launch the selected browser."))
+            error.connect("response", lambda dialog, _: dialog.destroy())
+            error.show_all()
+
+    launch = window.get_display().get_app_launch_context()
+    launch.set_timestamp(Gtk.get_current_event_time())
+    launch.unsetenv("TZ")
+    app.launch_uris_async([uri], launch, None, done)
+
+
+def inspect_page(view):
+    # The native inspector is opt-in per view. No remote debugging port,
+    # user scripts or page-to-host messaging bridge.
+    settings = view.get_settings()
+    inspector = view.get_inspector()
+    if not settings.get_enable_developer_extras():
+        settings.set_enable_developer_extras(True)
+
+        def closed(obj):
+            obj.disconnect(handler)
+            settings.set_enable_developer_extras(False)
+
+        handler = inspector.connect("closed", closed)
+    inspector.show()
+
+
+def page_tools(window, view):
+    uri = view.get_uri()
+    if not web_url(uri):
+        return
+    dialog = Gtk.Dialog(title=text("网页工具", "Page tools"), transient_for=window,
+                        modal=True, destroy_with_parent=True)
+    dialog.add_button(text("关闭", "Close"), Gtk.ResponseType.CLOSE)
+    box = dialog.get_content_area()
+    box.set_border_width(16)
+    box.set_spacing(10)
+
+    def line(value):
+        label = Gtk.Label(label=value, xalign=0)
+        label.set_max_width_chars(54)
+        label.set_line_wrap(True)
+        box.pack_start(label, False, False, 0)
+        return label
+
+    line(text("用其他浏览器打开当前网页", "Open this page in another browser"))
+    line(urlsplit(uri).hostname[:100])
+    line(text("仅发送完整网址，可能包含登录参数。外部浏览器使用自己的会话、网络和时区设置。",
+              "The full URL may contain sign-in parameters. Other browsers use their own sessions, network and time zone settings."))
+    apps = list(installed_browsers())
+    choices = Gtk.Box(spacing=8)
+    for index, (name, app) in enumerate(apps):
+        button = Gtk.Button(label=name)
+        button.connect("clicked", lambda _, i=index: dialog.response(i))
+        choices.pack_start(button, False, False, 0)
+    if not apps:
+        line(text("未找到 Firefox、Chrome 或 Chromium。", "Firefox, Chrome and Chromium were not found."))
+    box.pack_start(choices, False, False, 0)
+    box.pack_start(Gtk.Separator(), False, False, 0)
+    health = view.health
+    settings = view.get_settings()
+    state = text("主页面加载失败", "Page load failed") if health.load_error else text("网页诊断", "Page diagnostics")
+    version = (WebKit.get_major_version(), WebKit.get_minor_version(), WebKit.get_micro_version())
+    line(state + "  ·  WebKitGTK %d.%d.%d" % version)
+    enabled = text("开", "On")
+    disabled = text("关", "Off")
+    line("JavaScript " + (enabled if settings.get_enable_javascript() else disabled)
+         + "  ·  DOM Storage " + (enabled if settings.get_enable_html5_local_storage() else disabled))
+    cookies = line(text("正在读取 Cookie 策略…", "Checking cookie policy…"))
+    cancel = Gio.Cancellable()
+
+    def policy(manager, result):
+        try:
+            mode = manager.get_accept_policy_finish(result)
+        except GLib.Error:
+            if not cancel.is_cancelled():
+                cookies.set_text(text("Cookie 策略未知", "Cookie policy unavailable"))
+            return
+        if not cancel.is_cancelled():
+            value = {WebKit.CookieAcceptPolicy.ALWAYS: text("允许", "Allow"),
+                     WebKit.CookieAcceptPolicy.NEVER: text("拒绝", "Block"),
+                     WebKit.CookieAcceptPolicy.NO_THIRD_PARTY: text("限制第三方", "Restrict third-party")}
+            cookies.set_text(text("Cookie 策略", "Cookie policy") + "  ·  " + value.get(mode, "—"))
+
+    dialog.connect("destroy", lambda _: cancel.cancel())
+    context.get_cookie_manager().get_accept_policy(cancel, policy)
+    line(text("资源加载失败 %d   ·   HTTP 错误 %d\n被拒权限 %d   ·   被拦截导航 %d",
+              "Resource failures %d   ·   HTTP errors %d\nDenied permissions %d   ·   Blocked navigations %d")
+         % (health.failed, health.http, health.denied, health.blocked))
+    line(text("以上为打开面板时的统计。查看脚本错误可打开检查器，在控制台中查看。",
+              "Counts are a snapshot. For script errors, open the inspector and check Console."))
+    inspect = Gtk.Button(label=text("打开网页检查器", "Open Web Inspector"))
+    inspect.connect("clicked", lambda _: dialog.response(10))
+    box.pack_start(inspect, False, False, 0)
+
+    def respond(_, action):
+        dialog.destroy()
+        if 0 <= action < len(apps):
+            open_in_browser(window, apps[action][1], uri)
+        elif action == 10 and view.get_uri() == uri:
+            inspect_page(view)
+
+    dialog.connect("response", respond)
+    on_close = view.connect("destroy", lambda _: dialog.destroy())
+    dialog.connect("destroy", lambda _: view.disconnect(on_close))
+    dialog.show_all()
+
+
 # A single WebContext owns cookies, cache and the proxy for every window
 # in this process. Each closure owns only its own widgets and tabs.
 windows = {}
@@ -71,8 +287,14 @@ def new_window(initial="", activation=None):
             decision.ignore()
             if action.is_user_gesture() and web_url(url):
                 add_tab(url)
+            else:
+                view.health.blocked += 1
             return True
-        if url != "about:blank" and not web_url(url):
+        # WebKitGTK asks about iframe srcdoc navigations explicitly. These
+        # documents remain subject to WebKit's origin and sandbox checks.
+        # Do not accept about: URLs in the address bar or external launchers.
+        if url not in ("about:blank", "about:srcdoc") and not web_url(url):
+            view.health.blocked += 1
             decision.ignore()
             return True
         return False
@@ -98,6 +320,7 @@ def new_window(initial="", activation=None):
         view.caption.set_text(title[:30])
         if view is active():
             window.set_title(prefix + title[:100] + " — Titora Browser")
+            tools.set_sensitive(web_url(uri))
             back.set_sensitive(view.can_go_back())
             forward.set_sensitive(view.can_go_forward())
 
@@ -138,7 +361,7 @@ def new_window(initial="", activation=None):
         view.connect("authenticate", authenticate)
         view.connect("decide-policy", policy)
         view.connect("close", close_tab)
-        view.connect("permission-request", lambda _, req: (req.deny(), True)[1])
+        PageHealth.attach(view)
         view.get_settings().set_property("enable-webrtc", False)
         label = Gtk.Box(spacing=4)
         view.caption = Gtk.Label(label="Titora Browser")
@@ -222,6 +445,9 @@ def new_window(initial="", activation=None):
     address.connect("activate", navigate)
     toolbar.pack_start(address, True, True, 0)
     toolbar.pack_end(button("list-add-symbolic", "Ctrl+T", add_tab), False, False, 0)
+    tools = button("open-menu-symbolic", text("网页工具 · 其他浏览器与诊断", "Page tools · Other browsers and diagnostics"),
+                   lambda: page_tools(window, active()))
+    toolbar.pack_end(tools, False, False, 0)
     tabs = Gtk.Notebook(scrollable=True)
     tabs.connect_after("switch-page", lambda _, view, index: refresh(view))
     box.pack_start(tabs, True, True, 0)
@@ -257,7 +483,7 @@ def incoming(fd, condition):
                 add_tab(request["url"], activation)
             else:
                 present(activation)
-            print("ready", flush=True)
+            os.write(replies, b"ready\n")
         return True
     except Exception:
         shutdown()
@@ -292,7 +518,7 @@ label = first.get("label", "")
 prefix = "[" + label + "] " if label else ""
 new_window(first["url"], first.get("activation"))
 pending = bytearray()
-GLib.io_add_watch(0, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, incoming)
+GLib.io_add_watch(commands, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, incoming)
 sys.excepthook = sys.__excepthook__
-print("ready", flush=True)
+os.write(replies, b"ready\n")
 Gtk.main()

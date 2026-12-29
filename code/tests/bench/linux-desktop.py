@@ -30,6 +30,8 @@ def close(process):
 
 def browser():
     passed = threading.Event()
+    embedded = threading.Event()
+    frame = threading.Event()
 
     class Proxy(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -39,14 +41,33 @@ def browser():
                 self.send_header("Proxy-Authenticate", 'Basic realm="test"')
                 self.end_headers()
                 return
-            if self.path == "http://browser.test/isolated":
+            if self.path == "http://browser.test/isolated" and "fixture=ok" in self.headers.get("Cookie", ""):
                 passed.set()
+            elif self.path == "http://browser.test/embedded":
+                embedded.set()
+            elif self.path == "http://frame.test/loaded":
+                frame.set()
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
+            if self.path == "http://browser.test/":
+                self.send_header("Set-Cookie", "fixture=ok; SameSite=Lax; Path=/")
             self.end_headers()
-            self.wfile.write(b'<script>if (!window.api && !window.__TAURI_INTERNALS__ && '
-                             b'Intl.DateTimeFormat().resolvedOptions().timeZone === "America/Chicago") '
-                             b'fetch("/isolated")</script>')
+            if self.path == "http://frame.test/":
+                self.wfile.write(b'<script>fetch("/loaded")</script>')
+            elif self.path == "http://browser.test/":
+                self.wfile.write(b"""<!doctype html><body>
+                  <script>
+                    addEventListener('message', event => {
+                      if (event.data === 'inline') fetch('/embedded')
+                    })
+                    localStorage.setItem('probe', 'ok')
+                    if (!window.api && !window.__TAURI_INTERNALS__ &&
+                        localStorage.getItem('probe') === 'ok' &&
+                        Intl.DateTimeFormat().resolvedOptions().timeZone === 'America/Chicago')
+                      fetch('/isolated')
+                  </script>
+                  <iframe srcdoc="<script>parent.postMessage('inline', '*')</script>"></iframe>
+                  <iframe src="http://frame.test/"></iframe>""")
 
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy) as server, tempfile.TemporaryDirectory() as profile:
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -62,7 +83,9 @@ def browser():
                              stdout=-1, timeout=12)
         assert bad.returncode != 0 and bad.stdout == b"store\n", bad.stdout
         exchange(proc, json.dumps(request).encode() + b"\n", b"ready\n")
-        assert passed.wait(12), "Check isolated WebKit page, authenticated proxy and JS time zone"
+        assert passed.wait(12), "Check WebKit isolation, proxy, storage, cookies and JS time zone"
+        assert embedded.wait(6), "Inline iframe should run scripts and post messages"
+        assert frame.wait(6), "Cross-origin iframe should load through the authenticated proxy"
         for _ in range(8):
             exchange(proc, b'{"url":"","activation":"_TIME0"}\n', b"ready\n")
         # Open past the old six-tab limit on the authenticated route.
