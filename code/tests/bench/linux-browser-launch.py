@@ -42,7 +42,7 @@ class Pages(http.server.BaseHTTPRequestHandler):
 
 
 def test(base):
-    for bad in ['file:///etc/hosts', 'javascript:void(0)', 'https://user:pass@example.org', '--help']:
+    for bad in ['file:///etc/hosts', 'javascript:void(0)', 'about:srcdoc', 'https://user:pass@example.org', '--help']:
         assert subprocess.run([APP, '--browser', bad], timeout=5).returncode != 0
     # All preferences and the profile live under the disposable test home.
     for scheme in ('http', 'https'):
@@ -63,6 +63,12 @@ def test(base):
             run('gio', 'open', base + page)
             wait_for('^Local-' + page, win)
         assert windows('Titora Browser') == [win]
+        # The active tab must remain reachable when the tab strip overflows.
+        run('xdotool', 'windowsize', '--sync', win, '650', '480')
+        run('xdotool', 'key', 'ctrl+Tab')
+        wait_for('^Local-first', win)
+        run('xdotool', 'key', 'ctrl+shift+Tab')
+        wait_for('^Local-second', win)
         for page in reversed(pages[:-1]):
             run('xdotool', 'key', 'ctrl+w')
             wait_for('^Local-' + page, win)
