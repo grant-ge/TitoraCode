@@ -76,7 +76,9 @@ export function linuxIme(container: HTMLElement, term: Terminal) {
     const input = term.textarea
     if (!input || event.target !== input) return
     event.stopPropagation()
-    if (!composing) return
+    // GTK can finish the preedit with an empty compositionend, then send
+    // Process, insertFromComposition and a second end without a new start.
+    if (!composing && !processKey) return
     endPreview()
     input.value = ''
     commit(event.data)
