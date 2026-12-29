@@ -74,6 +74,11 @@ async function workspace(browser, compact, linux = false) {
           return true
         }
         if (cmd === 'pty_create') window.created = args
+        if (cmd === 'pty_kill') {
+          if (window.failClose) throw new Error('unavailable')
+          window.killed ??= []
+          window.killed.push(args.id)
+        }
         const toolPath = custom && args.engine === 'codex' ? '/home/dev/.nvm/versions/node/v22.0.0/bin/codex' : '/usr/local/bin/' + args.engine
         if (cmd === 'network_service') {
           if (args.action === 'register') service = 'pending'
@@ -162,7 +167,7 @@ async function workspace(browser, compact, linux = false) {
               more: false,
               entries: ['src', 'docs', 'README.md', 'package.json'].map((name, i) => ({
                 name,
-                path: cwd + '/' + name,
+                path: (args.path || cwd) + '/' + name,
                 isDirectory: i < 2,
               })),
             },
@@ -171,7 +176,7 @@ async function workspace(browser, compact, linux = false) {
             chat_list: [...chats],
             chat_history: { events: [], before: null, skipped: false },
             pty_cwd: cwd,
-            pty_create: { ...session, id: 'third-' + seq++, engine: args.engine, cli: !args.engine ? undefined
+            pty_create: { ...session, cwd: args.cwd || cwd, id: 'third-' + seq++, engine: args.engine, cli: !args.engine ? undefined
               : managed && args.engine === 'claude' ? { source: 'managed', path: '/workspace/cli/claude' }
               : { source: 'local', path: toolPath } },
             select_directory: cwd,
@@ -457,11 +462,90 @@ async function cliOrigins(browser, compact) {
   await page.close()
 }
 
+async function projects(browser, compact) {
+  const page = await workspace(browser, compact, compact)
+  const rows = page.getByTestId('sidebar-project')
+  const tabs = page.getByTestId('terminal-tab')
+  const root = rows.filter({ hasText: 'studio' })
+  const dir = page.locator('.directory-row').first()
+  const createCount = () => page.evaluate(() => window.calls.filter(c => c === 'pty_create').length)
+  await root.locator('.project-expand').click()
+  await dir.locator('.project-name').click()
+  await expect(dir.locator('.project-expand')).toHaveAttribute('aria-expanded', 'true')
+  assert.equal(await createCount(), 0)
+  await dir.locator('.project-name').dblclick()
+  await expect(tabs).toHaveCount(2)
+  assert.equal(await createCount(), 1)
+  assert.equal(await page.evaluate(() => window.created.cwd), '/Projects/studio/src')
+  await expect(dir.locator('.project-expand')).toHaveAttribute('aria-expanded', 'true')
+  await page.locator('aside').first().getByText('README.md', { exact: true }).last().click()
+  await expect(page.locator('.file-preview')).toBeVisible()
+  await expect(tabs.first()).toHaveAttribute('aria-current', 'true')
+  await page.keyboard.press('Escape')
+  await tabs.last().click()
+  await root.locator('.project-name').click()
+  await expect(tabs.first()).toHaveAttribute('aria-current', 'true')
+  assert.equal(await createCount(), 1)
+  await root.locator('.project-new').click()
+  await expect(tabs).toHaveCount(3)
+  await expect(root.locator('.shell-count')).toHaveText('2')
+  await root.locator('.shell-count').click()
+  await page.locator('.shell-row').first().press('F2')
+  await page.locator('[data-inline-rename]').fill('build')
+  await page.keyboard.press('Enter')
+  await expect(tabs.first()).toContainText('build')
+  await expect(root.locator('.project-name')).toHaveText('studio')
+  await root.locator('.project-name').click({ button: 'right' })
+  await page.locator('.project-menu').getByText(compact ? 'Pin' : '固定项目', { exact: true }).click()
+  await expect(rows).toHaveCount(2)
+  await root.locator('.project-expand').click()
+  await root.locator('.shell-count').click()
+  if (process.env.TITORA_PROJECT_SNAPSHOTS) await page.locator('aside').first().screenshot({
+    path: resolve(process.env.TITORA_PROJECT_SNAPSHOTS, compact ? 'projects-en.png' : 'projects-zh.png'),
+  })
+  await root.locator('.project-close').click()
+  await expect(page.locator('.closing-sessions li')).toHaveCount(2)
+  if (process.env.TITORA_PROJECT_SNAPSHOTS) await page.locator('dialog').screenshot({
+    path: resolve(process.env.TITORA_PROJECT_SNAPSHOTS, compact ? 'close-en.png' : 'close-zh.png'),
+  })
+  await page.keyboard.press('Escape')
+  await expect(tabs).toHaveCount(3)
+  assert.equal(await page.evaluate(() => window.calls.includes('pty_kill')), false)
+  await root.locator('.project-close').click()
+  await page.evaluate(() => { window.failClose = true })
+  await page.getByTestId('confirm-action').click()
+  await expect(page.locator('dialog [role=alert]')).toBeVisible()
+  await expect(tabs).toHaveCount(3)
+  await page.evaluate(() => { window.failClose = false })
+  await page.getByTestId('confirm-action').click()
+  await expect(tabs).toHaveCount(1)
+  await expect(tabs).toContainText('src')
+  await expect(root.locator('.shell-count')).toHaveCount(0)
+  await page.locator('aside').first().getByText('README.md', { exact: true }).first().click()
+  await expect(page.locator('dialog .file-preview')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('dialog')).toHaveCount(0)
+  await expect(tabs).toHaveCount(1)
+  assert.equal(await createCount(), 2)
+  assert.equal(await page.evaluate(() => window.killed.length), 2)
+  const child = rows.filter({ hasText: 'src' })
+  await child.locator('.project-close').click()
+  await page.getByTestId('confirm-action').click()
+  await expect(tabs).toHaveCount(0)
+  await expect(rows).toHaveCount(1)
+  await page.locator('.recent-projects').click()
+  await child.locator('.project-close').click()
+  await expect(child).toHaveCount(0)
+  assert.equal(await page.evaluate(() => window.killed.length), 3)
+  await page.close()
+}
+
 async function main() {
   for (const engine of ['webkit', 'chrome']) {
     const browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' })
     try {
       for (const compact of [false, true]) {
+        await projects(browser, compact)
         await cliOrigins(browser, compact)
         await toolbar(browser, compact)
         await check(browser, compact)

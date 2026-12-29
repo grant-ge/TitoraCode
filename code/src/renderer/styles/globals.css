@@ -401,3 +401,80 @@ button:not(.xterm *):active, [role="button"]:not(.xterm *):active {
 .cli-origin[data-source="local"] { color: var(--success-text); background: color-mix(in srgb, var(--success-text) 10%, transparent); }
 .cli-origin[data-source="managed"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .cli-origin[data-source="missing"], .cli-origin[data-source="unknown"] { color: var(--error-text); }
+
+/* Project actions keep their hit areas when the row is selected or hovered. */
+.project-list { padding: 4px 8px 12px; flex: 1; overflow: auto; }
+.project-list h3, .recent-projects, .project-list > p {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 10px 4px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.project-list > p { font-weight: 400; }
+.recent-projects { width: 100%; cursor: pointer; }
+.recent-projects[aria-expanded=true] svg { transform: rotate(90deg); }
+.recent-projects span { margin-left: auto; font-weight: 400; }
+.project-row, .project-session, .directory-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 2px;
+  min-height: 30px;
+  margin-bottom: 2px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.directory-row, .project-session { min-height: 24px; font-size: 12px; }
+.directory-row .project-expand { width: 16px; }
+.project-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  cursor: pointer;
+  align-self: stretch;
+  user-select: none;
+}
+.project-name[data-heavy=true] { color: var(--text-muted); }
+.project-name svg { flex: none; }
+.project-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-row:hover, .directory-row:hover { color: var(--text-primary); background: var(--bg-hover); }
+.project-row[aria-current=page] { background: var(--accent-subtle); color: var(--text-primary); }
+.project-row[aria-current=page] .project-name { font-weight: 600; }
+.project-row[aria-current=page] svg { color: var(--button-fill); }
+.project-row .shell-count { display: flex; align-items: center; gap: 4px; min-height: 20px; }
+.project-action {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 21px;
+  height: 22px;
+  border-radius: 5px;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.project-action:hover, .project-action:focus-visible { background: var(--bg-active); color: var(--text-primary); }
+.project-close:hover, .project-close[data-pending=true] { color: var(--error-text); background: color-mix(in srgb, var(--error) 12%, transparent); }
+.project-list button:focus-visible { outline: 2px solid var(--button-fill); outline-offset: -1px; }
+.project-session .shell-row { min-width: 0; flex: 1; }
+.project-session input {
+  min-width: 0;
+  flex: 1;
+  margin-left: 20px;
+  border: 1px solid var(--accent);
+  background: var(--bg-tertiary);
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.project-menu button:disabled { opacity: 0.5; cursor: default; }
+.closing-sessions { overflow: auto; max-height: 30vh; font-size: 13px; margin-top: 10px; }
+.closing-sessions li { padding: 3px 6px; }
+.project-name small { display: block; text-align: left; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary); font-weight: 400; }
+.project-preview .file-preview { width: min(86vw, 700px); height: 76vh; border-radius: 10px; }

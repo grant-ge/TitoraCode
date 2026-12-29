@@ -53,7 +53,7 @@ const pty = {
   cwd: (id: string) => invoke<string | null>('pty_cwd', { id }),
   write: (id: string, data: string) => send('pty_write', { id, data }),
   resize: (id: string, cols: number, rows: number) => send('pty_resize', { id, cols, rows }),
-  kill: (id: string) => send('pty_kill', { id }),
+  kill: (id: string) => invoke<void>('pty_kill', { id }),
   killAll: () => invoke<void>('pty_kill_all'),
   subscribe: (id: string, token: string, callback: (data: string) => void) => {
     let active = true

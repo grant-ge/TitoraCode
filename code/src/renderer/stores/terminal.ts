@@ -140,3 +140,12 @@ useTerminalStore.subscribe((state, previous) => {
     // Disabled storage or exhausted quota must not abort other store listeners.
   }
 })
+
+// Only remove the tab after the host acknowledges the exact PTY requested.
+// A failed IPC call leaves the session visible for a retry.
+export async function closeSession(id: string) {
+  const tab = useTerminalStore.getState().tabs.find(item => item.id === id)
+  if (!tab) return
+  if (tab.ptyId) await window.api.pty.kill(tab.ptyId)
+  useTerminalStore.getState().removeTab(id)
+}

@@ -2,7 +2,8 @@ import { CliSources, SessionCli } from './components/CliSource'
 import { useDismiss } from './components/useDismiss'
 import type { Engine } from '../shared/terminal'
 import { useLayoutEffect, useCallback, useRef, useEffect, useState } from 'react'
-import { recentShell, useTerminalStore } from './stores/terminal'
+import { rememberProject, useRecentProjects } from './stores/projects'
+import { closeSession, recentShell, useTerminalStore } from './stores/terminal'
 import { useSettingsStore, applyTheme } from './stores/settings'
 import { useDesktop } from './stores/desktop'
 import { useNetworkStore } from './stores/network'
@@ -43,7 +44,7 @@ export function TerminalApp() {
 }
 
 function Workspace() {
-  const { tabs, activeTabId, addTab, removeTab, setActiveTab, recovery, restore } = useTerminalStore()
+  const { tabs, activeTabId, addTab, setActiveTab, recovery, restore } = useTerminalStore()
   const environment = useNetworkStore(s => s.environment)
   const activeTab = tabs.find(tab => tab.id === activeTabId)
   const [showSettings, setShowSettings] = useState<boolean | 'cli' | 'browser'>(false)
@@ -140,7 +141,7 @@ function Workspace() {
         ? t('cli.unavailable') : message === 'network_unavailable' ? t('tools.networkError') : message })
       return
     }
-    saveRecentProject(targetCwd)
+    rememberProject(targetCwd)
   }, [tabs, addTab, t])
 
   const newTerminalHere = async (tab: TerminalTab) => {
@@ -162,8 +163,7 @@ function Workspace() {
       const tab = tabs.find((t) => t.id === tabId)
       if (!tab) return
       if (tab.isExited || pendingCloseTabId === tabId) {
-        if (tab.ptyId) window.api.pty.kill(tab.ptyId)
-        removeTab(tabId)
+        void closeSession(tabId).catch(() => setNetworkAlert({ type: 'error', message: t('sidebar.closeFailed') }))
         setPendingCloseTabId(null)
         if (pendingCloseTimerRef.current) clearTimeout(pendingCloseTimerRef.current)
         return
@@ -172,7 +172,7 @@ function Workspace() {
       if (pendingCloseTimerRef.current) clearTimeout(pendingCloseTimerRef.current)
       pendingCloseTimerRef.current = setTimeout(() => setPendingCloseTabId(null), 3000)
     },
-    [tabs, removeTab, pendingCloseTabId]
+    [tabs, pendingCloseTabId, t]
   )
 
   const handleSelectDirectory = useCallback(async () => {
@@ -254,9 +254,9 @@ function Workspace() {
         useSettingsStore.getState().toggleChatDrawer()
       }
       // Cmd+Shift+1~5: open pinned project
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key >= '1' && e.key <= '5') {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && /^Digit[1-5]$/.test(e.code)) {
         e.preventDefault()
-        const idx = parseInt(e.key) - 1
+        const idx = Number(e.code.slice(-1)) - 1
         const { pinnedProjects } = useSettingsStore.getState()
         if (pinnedProjects[idx]) {
           openProject(pinnedProjects[idx])
@@ -374,6 +374,9 @@ function Workspace() {
           folded={folded}
           onSettings={() => setShowSettings(true)}
           onNewSession={handleSelectDirectory}
+          onNewHere={handleNewTab}
+          onCloseTab={handleCloseTab}
+          pendingCloseTabId={pendingCloseTabId}
           onCommandPalette={() => setShowCommandPalette(true)}
           onFileClick={showFile}
           onOpenProject={openProject}
@@ -496,28 +499,6 @@ function Workspace() {
       )}
     </div>
   )
-}
-
-// --- Recent projects persistence ---
-
-const RECENT_PROJECTS_KEY = 'titora-recent-projects'
-const MAX_RECENT = 10
-
-function saveRecentProject(cwd: string) {
-  try {
-    const raw = localStorage.getItem(RECENT_PROJECTS_KEY)
-    const list: string[] = raw ? JSON.parse(raw) : []
-    const filtered = list.filter(p => p !== cwd)
-    filtered.unshift(cwd)
-    localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(filtered.slice(0, MAX_RECENT)))
-  } catch { /* ignore */ }
-}
-
-export function getRecentProjects(): string[] {
-  try {
-    const raw = localStorage.getItem(RECENT_PROJECTS_KEY)
-    return raw ? JSON.parse(raw) : []
-  } catch { return [] }
 }
 
 // --- Sub-components ---
@@ -747,7 +728,7 @@ function TabContextMenu({ tab, x, y, onNewHere, onClose, onDismiss }: {
 function WelcomeScreen({ onOpenFolder, onOpenProject }: { onOpenFolder: () => void; onOpenProject: (cwd: string) => void }) {
   const { t } = useI18n()
   const [hovered, setHovered] = useState<string | null>(null)
-  const recentDirs = getRecentProjects()
+  const recentDirs = useRecentProjects()
 
   return (
     <div style={{

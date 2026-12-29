@@ -1,5 +1,5 @@
 import { useI18n } from '../../i18n'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, type MouseEvent } from 'react'
 
 interface FileEntry {
   name: string
@@ -7,23 +7,23 @@ interface FileEntry {
   isDirectory: boolean
 }
 
-interface FileTreeProps {
-  rootPath: string
+interface TreeActions {
   onFileClick: (path: string) => void
+  onNewHere: (path: string) => void
+  onMenu: (event: MouseEvent, path: string) => void
 }
 
-export function FileTree({ rootPath, onFileClick }: FileTreeProps) {
+export function FileTree({ rootPath, ...actions }: TreeActions & { rootPath: string }) {
   return (
     <div style={{ paddingLeft: 8 }}>
-      <DirChildren parentPath={rootPath} depth={0} onFileClick={onFileClick} />
+      <DirChildren parentPath={rootPath} depth={0} {...actions} />
     </div>
   )
 }
 
-function DirChildren({ parentPath, depth, onFileClick }: {
+function DirChildren({ parentPath, depth, ...actions }: TreeActions & {
   parentPath: string
   depth: number
-  onFileClick: (path: string) => void
 }) {
   const [entries, setEntries] = useState<FileEntry[] | null>(null)
   const [loading, setLoading] = useState(true)
@@ -76,7 +76,7 @@ function DirChildren({ parentPath, depth, onFileClick }: {
   if (!more && !entries?.length && pageNumber === 1) {
     return (
       <div style={{ padding: '2px 0 2px 8px', fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic' }}>
-        Empty
+        {t('files.empty')}
       </div>
     )
   }
@@ -85,9 +85,9 @@ function DirChildren({ parentPath, depth, onFileClick }: {
     <>
       {entries?.map((entry) => (
         entry.isDirectory ? (
-          <DirNode key={entry.path} entry={entry} depth={depth} onFileClick={onFileClick} />
+          <DirNode key={entry.path} entry={entry} depth={depth} {...actions} />
         ) : (
-          <FileNode key={entry.path} entry={entry} depth={depth} onFileClick={onFileClick} />
+          <FileNode key={entry.path} entry={entry} depth={depth} onFileClick={actions.onFileClick} />
         )
       ))}
       {pageNumber > 1 && <button onClick={() => void load(true)}>{t('files.first')}</button>}
@@ -103,51 +103,43 @@ const HEAVY_DIRS = new Set([
   '.cache', '.parcel-cache', '.turbo', '.svelte-kit',
 ])
 
-function DirNode({ entry, depth, onFileClick }: {
-  entry: FileEntry
-  depth: number
-  onFileClick: (path: string) => void
-}) {
+function DirNode({ entry, depth, ...actions }: TreeActions & { entry: FileEntry; depth: number }) {
   const [expanded, setExpanded] = useState(false)
-  const [hovered, setHovered] = useState(false)
-  const isHeavy = HEAVY_DIRS.has(entry.name)
-
-  const toggle = useCallback(() => setExpanded((v) => !v), [])
-
+  const { t } = useI18n()
+  const toggle = () => setExpanded(value => !value)
+  const launch = () => actions.onNewHere(entry.path)
+  const label = t('sidebar.newHere') + ' · ' + entry.name
   if (depth > 8) return null
 
   return (
     <>
-      <div
-        onClick={toggle}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
-        style={{
-          display: 'flex', alignItems: 'center', gap: 4,
-          padding: '2px 4px 2px ' + (depth * 12 + 4) + 'px',
-          borderRadius: 4, cursor: 'pointer', fontSize: 12,
-          color: hovered ? 'var(--text-primary)' : (isHeavy ? 'var(--text-muted)' : 'var(--text-secondary)'),
-          background: hovered ? 'var(--bg-hover)' : 'transparent',
-          transition: 'background 0.1s',
-          userSelect: 'none',
-        }}
-        title={entry.path}
-      >
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-          style={{ transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)', transition: 'transform 0.12s', flexShrink: 0 }}>
-          <polyline points="9 18 15 12 9 6" />
-        </svg>
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
-          stroke={isHeavy ? 'var(--text-muted)' : 'var(--accent)'} strokeWidth="1.5" style={{ flexShrink: 0 }}>
-          <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />
-        </svg>
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {entry.name}
-        </span>
+      <div className="directory-row" style={{ paddingLeft: depth * 12 + 4 }}
+        onContextMenu={event => actions.onMenu(event, entry.path)}>
+        <button className="project-expand" aria-expanded={expanded} aria-label={t('sidebar.files') + ' · ' + entry.name}
+          onClick={toggle}>
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <polyline points="9 18 15 12 9 6" />
+          </svg>
+        </button>
+        <button className="project-name" title={entry.path + '\n' + t('sidebar.directoryHint')}
+          data-heavy={HEAVY_DIRS.has(entry.name)}
+          onClick={event => { if (event.detail <= 1) toggle() }}
+          onDoubleClick={() => { setExpanded(true); launch() }}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+              event.preventDefault()
+              if (!event.repeat) launch()
+            }
+          }}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="1.5">
+            <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />
+          </svg>
+          <span>{entry.name}</span>
+        </button>
+        <button className="project-action project-new" aria-label={label} title={label}
+          onClick={event => { if (event.detail <= 1) launch() }}>+</button>
       </div>
-      {expanded && (
-        <DirChildren parentPath={entry.path} depth={depth + 1} onFileClick={onFileClick} />
-      )}
+      {expanded && <DirChildren parentPath={entry.path} depth={depth + 1} {...actions} />}
     </>
   )
 }
@@ -160,12 +152,12 @@ function FileNode({ entry, depth, onFileClick }: {
   const [hovered, setHovered] = useState(false)
 
   return (
-    <div
+    <button
       onClick={() => onFileClick(entry.path)}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       style={{
-        display: 'flex', alignItems: 'center', gap: 4,
+        display: 'flex', width: '100%', alignItems: 'center', gap: 4,
         padding: '2px 4px 2px ' + (depth * 12 + 18) + 'px',
         borderRadius: 4, cursor: 'pointer', fontSize: 12,
         color: hovered ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -179,7 +171,7 @@ function FileNode({ entry, depth, onFileClick }: {
       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         {entry.name}
       </span>
-    </div>
+    </button>
   )
 }
 

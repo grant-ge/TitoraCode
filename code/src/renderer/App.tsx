@@ -2,8 +2,7 @@ import { useEffect } from 'react'
 import { useSettingsStore, applyTheme } from './stores/settings'
 import { TerminalApp } from './TerminalApp'
 
-// Re-export helpers that other modules (Sidebar, etc.) import from '../../App'
-export { shortenPath, getRecentProjects } from './TerminalApp'
+export { shortenPath } from './TerminalApp'
 
 export function App() {
   const theme = useSettingsStore((s) => s.theme)
