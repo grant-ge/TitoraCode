@@ -111,6 +111,10 @@ Titora Browser 和新 Shell 启动时读取已验证线路的地区设置。已�
 
 向 Apple 提交 DMG，获批后装订票据，执行 `npm run tauri:release -- --verify-stable "$image"`。发布以装订后的摘要为准。应用内更新从最近 20 条 GitHub Release 中筛选正式标签 `macos-v<版本号>`，校验文件名、大小、摘要、签名和系统策略。预览版使用独立的 `tauri-preview` 通道。
 
+### 1.4.33 正式版验证
+
+见[签名、公证、更新检测和浏览器测试记录](releases/1.4.33.zh-CN.md#macos-验证记录)。
+
 ### 1.4.32 正式版验证
 
 在 macOS 26.2 的 Apple Silicon Mac 上，正式 DMG 通过签名、镜像完整性和公证票据校验。Gatekeeper 接受镜像和从只读挂载点复制出的应用。用稳定通道的更新代码读取 GitHub 公开发布目录，确认 1.4.23 可以发现 1.4.32。详见[发布记录、文件摘要和验证范围](releases/1.4.32.zh-CN.md)。
