@@ -6,19 +6,19 @@
 
 TitoraCode is a local terminal workspace built with Tauri 2, Rust and React. Open projects, browse files, switch between terminals and revisit earlier sessions. Claude Code and Codex handle their own authentication. No workspace account is required.
 
-## Download and install · 1.4.33
+## Download and install · 1.4.34
 
 | Platform | Stable installer | Installation |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon | [Download DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.33/TitoraCode-stable-1.4.33-arm64.dmg) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.33/SHA256SUMS.txt) | [Signed and notarized release](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.33) |
-| Ubuntu / Debian · Intel or AMD 64-bit | [Download DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.33/TitoraCode-1.4.33-linux-amd64.deb) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.33/SHA256SUMS.txt) | [Linux installation and upgrades](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.33) |
+| macOS 13+ · Apple Silicon | [Download DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/TitoraCode-stable-1.4.34-arm64.dmg) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/SHA256SUMS.txt) | [Signed and notarized release](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.34) |
+| Ubuntu / Debian · Intel or AMD 64-bit | [Download DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/TitoraCode-1.4.34-linux-amd64.deb) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/SHA256SUMS.txt) | [Linux installation and upgrades](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.34) |
 
 Save your work and quit the previous version. Both platforms use the filename `SHA256SUMS.txt`. Put the matching installer and checksum file together in an empty directory.
 
 - **macOS** · Run `shasum -a 256 -c SHA256SUMS.txt`. If verification succeeds, open the DMG and drag TitoraCode into Applications. Import your network profiles again if you are moving from Electron or Tauri Preview.
-- **Ubuntu and Debian** · Run `sha256sum -c SHA256SUMS.txt && sudo apt install ./TitoraCode-1.4.33-linux-amd64.deb`.
+- **Ubuntu and Debian** · Run `sha256sum -c SHA256SUMS.txt && sudo apt install ./TitoraCode-1.4.34-linux-amd64.deb`.
 
-[1.4.33 release notes and verification results (Chinese)](docs/releases/1.4.33.zh-CN.md)
+[1.4.34 release notes and verification results (Chinese)](docs/releases/1.4.34.zh-CN.md)
 
 ## Start an AI session
 
@@ -37,6 +37,8 @@ Save your work and quit the previous version. Both platforms use the filename `S
 
 ## Workspace and network
 
+- Double-click a folder in the sidebar to start a session there. Click × on a project and confirm to stop the listed terminal tasks. Files and session history are preserved.
+- Once connected, use **Test** beside the latency in the toolbar to check the current connection. See the [Ubuntu input and browser guide (Chinese)](docs/reviews/ubuntu-workspace.zh-CN.md).
 - On macOS, closing the window keeps tasks running. Closing a tab ends its shell. Quitting the app ends all managed terminals.
 - **Default browser profile** · The macOS stable build starts Titora Browser (Molio) on demand. The app proxy takes priority. When disconnected, the browser follows manual macOS proxy settings and exceptions per site. For PAC or WPAD, configure an explicit app proxy. Its home page shows the browser language and time zone, plus the exit IP and estimated time zone from GeoJS. Regular windows keep site data. CLI sign-ins use isolated temporary sessions. Choose a region or detect it from the proxy exit for new browser sessions and terminals.
 - The workspace uses system networking by default. In Network settings, save named proxies and subscriptions, select a node, measure latency and verify the exit. Switch saved profiles from the toolbar. Refreshing a subscription leaves the saved copy intact until you save or apply it. The app proxy covers the default browser profile, new Chat turns and proxy-aware programs in new terminals.

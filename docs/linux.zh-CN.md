@@ -1,19 +1,19 @@
 # TitoraCode Linux 桌面版
 
-[1.4.33 更新说明](releases/1.4.33.zh-CN.md) · [查看 CLI 来源、新建浏览器窗口与独立实例](reviews/browser-and-cli.zh-CN.md)
+[1.4.34 更新说明](releases/1.4.34.zh-CN.md) · [查看 CLI 来源、新建浏览器窗口与独立实例](reviews/browser-and-cli.zh-CN.md)
 
 适用于 Ubuntu 和 Debian 的 Intel、AMD 64 位电脑。运行 `dpkg --print-architecture`，输出应为 `amd64`。启动菜单中的名称是 **TitoraCode**。
 
 ## 安装或升级
 
-**1.4.33 正式版**　[下载 DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.33/TitoraCode-1.4.33-linux-amd64.deb) · [下载 SHA256SUMS.txt](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.33/SHA256SUMS.txt) · [发布说明](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.33)
+**1.4.34 正式版**　[下载 DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/TitoraCode-1.4.34-linux-amd64.deb) · [下载 SHA256SUMS.txt](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/SHA256SUMS.txt) · [发布说明](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.34)
 
-保存任务，退出工作台和浏览器。无需先卸载旧版。将这两个文件放在同一个空目录，在该目录打开终端执行以下命令。Ubuntu App Center 无法打开本地安装包时，也可以使用此方法。
+保存任务，关闭系统代理或全机 TUN，退出工作台和浏览器。无需先卸载旧版。将这两个文件放在同一个空目录，在该目录打开终端执行以下命令。Ubuntu App Center 无法打开本地安装包时，也可以使用此方法。
 
 ```sh
 sha256sum -c SHA256SUMS.txt &&
   sudo apt update &&
-  sudo apt install ./TitoraCode-1.4.33-linux-amd64.deb
+  sudo apt install ./TitoraCode-1.4.34-linux-amd64.deb
 ```
 
 如果校验失败，检查是否下载了同一版本的 Linux 校验文件，文件名是否被浏览器自动改动。macOS 版的校验文件也叫 `SHA256SUMS.txt`，请分开存放。
@@ -24,7 +24,7 @@ sha256sum -c SHA256SUMS.txt &&
 <summary>从共享目录或 GitHub Actions 安装</summary>
 
 - 在共享目录中收到正式版的两个文件后，先进入该目录，再执行上方命令。
-- 测试包来自 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64) 中的 `TitoraCode-Linux-amd64`。解压到空目录，使用压缩包内的校验文件和原始文件名。以 1.4.33 为例，执行 `sha256sum -c SHA256SUMS.txt && sudo apt install ./TitoraCode_1.4.33_amd64.deb`。
+- 测试包来自 [Linux 构建记录](https://github.com/grant-ge/TitoraCode/actions?query=branch%3Apreview%2Flinux-amd64) 中的 `TitoraCode-Linux-amd64`。解压到空目录，使用压缩包内的校验文件和原始文件名。以 1.4.34 为例，执行 `sha256sum -c SHA256SUMS.txt && sudo apt install ./TitoraCode_1.4.34_amd64.deb`。
 - 如需从源码构建，请参照 [Linux 工作流](../.github/workflows/linux.yml) 的构建依赖，在 `code/` 目录运行 `npm ci` 和 `npm run pack`。
 
 </details>
@@ -46,11 +46,17 @@ DEB 不含 Codex 或 Claude Code。已有安装可直接使用，首次使用请
 
 连接或断开应用代理、切换地区后，运行中的进程可能仍保留旧的环境变量。出现提示时，可以保留原任务、新建会话，或在新标签中打开 CLI 自带的历史选择器（`codex resume` 或 `claude --resume`）。请核对历史记录后选择要继续的会话。记录是否可用取决于 CLI 版本、项目和账号。避免在两个标签同时编辑同一项目。
 
+## 项目与中文输入
+
+单击子目录展开或收起，双击在目录中新建会话。点击项目行的 × 并确认会停止列出的终端任务。文件和历史记录会保留。
+
+如遇到中文选词后重复输入，升级至 1.4.34，再参照[中文输入测试步骤](reviews/ubuntu-workspace.zh-CN.md)验证。反馈时请说明输入法名称、桌面环境和复现步骤，无需提供终端中的真实命令。
+
 ## 连接与切换
 
 在「设置 → 网络 → 订阅与节点」填写固定代理地址，或导入 Clash 订阅。选择节点，点「保存并连接」，等右上角显示出口延时。保存配置需要可用的桌面密钥环。Claude Code 和 Codex 需单独安装和登录。
 
-右上角的毫秒数来自最近一次成功的出口检测。点击网络状态后可查看出口 IP、时区和节点，点击「检测连接」更新延时。未验证出口时不显示旧数值。窗口变窄会先收起浏览器文字和分流标签，保留延时与浏览器图标。
+右上角的毫秒数来自最近一次成功的出口检测。点击延时旁的「检测」可直接验证当前连接，窄窗口显示波形图标。点网络状态可查看出口 IP、时区和节点。未验证出口时不显示旧数值。窗口变窄会先收起浏览器文字和分流标签，保留延时与浏览器图标。
 
 ![右上角的出口延时、浏览器入口及 Linux 网络面板，使用模拟线路](reviews/linux-network-1.4.32.zh-CN.png)
 
@@ -92,6 +98,7 @@ TUN 使用随包安装的 `/usr/lib/titora-code/route`，通过 pkexec 按需运
 
 安装一个 DEB 后，应用菜单中会有 **TitoraCode** 和 **Titora Browser** 两个入口。可单独打开浏览器，或在工作台点右上角的浏览器图标。重复点击会请求桌面恢复窗口并保留当前标签页。窗口管理器仍决定是否切换工作区或授予焦点。
 
+- **标签与网页工具**　悬停可看完整标题，右侧下拉按钮列出所有标签页。Ctrl+Tab 和 Ctrl+Shift+Tab 前后切换。在地址栏右侧的「网页工具」查看诊断或用其他浏览器打开完整网址。详见[图解及使用范围](reviews/ubuntu-workspace.zh-CN.md)。
 - **多窗口**　Shift 点击右上角的浏览器按钮，或在浏览器中按 Ctrl+N。同一实例共用一个网站数据目录。桌面传来的链接在默认实例中打开。
 - **独立实例**　点「设置 → 浏览器 → 新建独立实例」，分别选择节点和地区。命名实例单独保存登录信息，默认实例的节点切换不会关闭它们。
 - **设置默认浏览器**　在「设置 → 浏览器」点击「设为默认浏览器」。它只关联当前用户的 HTTP 和 HTTPS 网址。也可在 Ubuntu「设置 → 默认应用」中选择或更换浏览器。安装和升级程序不会主动修改默认应用。
@@ -146,6 +153,7 @@ GitHub Actions 中的 `Linux-amd64-under-test` 是中间包。仅在网络测试
 
 | 版本 | Linux 版变化 |
 | --- | --- |
+| [1.4.34 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.34) | 修复中文选词重复、部分 QUIC 节点全机 TUN 启动失败和内嵌页面加载问题。新增项目关闭、双击目录新建会话、顶部检测和浏览器网页工具。 |
 | [1.4.33 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.33) | 浏览器支持多窗口、独立网站数据和实例专用线路。底栏、终端标签和 Chat 显示 CLI 来源。 |
 | [1.4.32 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.32) | 「AI 工具」可查找或手动选择本机 CLI，检查登录状态和会话环境。独立 Chat 跟随应用代理。切换地区后可在新标签中选择历史会话。 |
 | [1.4.31 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.31) | 右上角常显出口延时，旁边可一键打开浏览器。网络面板可同时选择节点、范围和分流模式。「代理策略」并入「网络」。 |
@@ -156,11 +164,11 @@ GitHub Actions 中的 `Linux-amd64-under-test` 是中间包。仅在网络测试
 | 1.4.26 预览版 | 修复 Ubuntu 26.04 同时安装 GTK 3 和 GTK 4 时浏览器无法启动的问题。网络菜单显示当前分流策略，浏览器启动失败时区分组件、显示会话和目录权限问题。 |
 | 1.4.25 预览版 | 增加独立 WebKitGTK 浏览器、GNOME 系统代理、全机 TUN 和打包前的跨平台功能检查。 |
 | 1.4.24 预览版 | 随包提供 Mihomo 和分流规则，支持固定代理、订阅、节点切换和加密保存配置。 |
-| [1.4.23 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.23) | 首个 Linux amd64 DEB。如需网络和浏览器功能，请升级到 1.4.33。 |
+| [1.4.23 正式发布包](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.23) | 首个 Linux amd64 DEB。如需网络和浏览器功能，请升级到 1.4.34。 |
 
 ## 验证
 
-最新版本见 [1.4.33 发布记录](releases/1.4.33.zh-CN.md)。
+最新版本见 [1.4.34 发布记录](releases/1.4.34.zh-CN.md)。
 
 ### 1.4.32 验证记录
 

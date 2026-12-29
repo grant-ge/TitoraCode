@@ -6,16 +6,16 @@
 
 TitoraCode 是用 Tauri 2、Rust 和 React 开发的本地终端工作台。打开项目即可使用 Shell、浏览文件、切换终端并查看历史。Claude Code 与 Codex 各自处理登录，无需注册工作台账号。
 
-## 下载与安装 · 1.4.33
+## 下载与安装 · 1.4.34
 
 | 平台 | 正式安装包 | 安装说明 |
 | --- | --- | --- |
-| macOS 13 及以上 · Apple Silicon | [下载 DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.33/TitoraCode-stable-1.4.33-arm64.dmg) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.33/SHA256SUMS.txt) | [签名、公证与升级](docs/tauri-preview.zh-CN.md) |
-| Ubuntu / Debian · Intel 或 AMD 64 位 | [下载 DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.33/TitoraCode-1.4.33-linux-amd64.deb) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.33/SHA256SUMS.txt) | [终端安装与升级](docs/linux.zh-CN.md#安装或升级) |
+| macOS 13 及以上 · Apple Silicon | [下载 DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/TitoraCode-stable-1.4.34-arm64.dmg) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/SHA256SUMS.txt) | [签名、公证与升级](docs/tauri-preview.zh-CN.md) |
+| Ubuntu / Debian · Intel 或 AMD 64 位 | [下载 DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/TitoraCode-1.4.34-linux-amd64.deb) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/SHA256SUMS.txt) | [终端安装与升级](docs/linux.zh-CN.md#安装或升级) |
 
-升级前请保存任务并退出旧版。两个平台的校验文件都叫 `SHA256SUMS.txt`，请和对应的安装包放在同一空目录。校验通过后，在 Mac 上打开 DMG，把 TitoraCode 拖入「应用程序」。在 Ubuntu 或 Debian 上运行 `sudo apt install ./TitoraCode-1.4.33-linux-amd64.deb`。
+升级前请保存任务并退出旧版。两个平台的校验文件都叫 `SHA256SUMS.txt`，请和对应的安装包放在同一空目录。校验通过后，在 Mac 上打开 DMG，把 TitoraCode 拖入「应用程序」。在 Ubuntu 或 Debian 上运行 `sudo apt install ./TitoraCode-1.4.34-linux-amd64.deb`。
 
-查看 [1.4.33 更新摘要与验收记录](docs/releases/1.4.33.zh-CN.md)。
+查看 [1.4.34 更新摘要与验收记录](docs/releases/1.4.34.zh-CN.md)。
 
 ## 启动第一个 AI 会话
 
@@ -34,6 +34,8 @@ TitoraCode 是用 Tauri 2、Rust 和 React 开发的本地终端工作台。打�
 
 ## 工作台与网络
 
+- 双击侧栏子目录即可在该目录新建会话。在项目行点 × 并确认，会停止列出的终端任务，保留文件和会话历史。
+- 连接后点右上角的「检测」可验证当前连接。Ubuntu 用户可查看[中文选词、浏览器标签和网页工具图解](docs/reviews/ubuntu-workspace.zh-CN.md)。
 - 在 macOS 上关闭工作台窗口会保留任务，重新打开可继续操作。关闭标签会结束对应 Shell，退出应用会清理受管终端。
 - 默认使用系统网络。在网络设置中可保存多条固定代理和订阅，选节点、测速并核对出口。右上角网络面板可切换已保存的配置。更新订阅后，点击保存或应用才会替换原配置。连接后，应用代理覆盖默认浏览器实例、独立 Chat 的新请求和新终端中读取代理变量的程序。已有任务可继续运行，需要新环境时请新建终端。
 - **默认浏览器实例**　macOS 正式版构建按需启动基于 Molio 的 Titora Browser。连接应用代理时优先使用该线路。断开后按网址遵循 macOS 手动代理与例外规则。使用 PAC 或 WPAD 时请在应用内指定代理。首页显示语言、时区和通过 GeoJS 检测的出口 IP 与估算时区。普通窗口会保留网站数据，CLI 登录窗口单独隔离。在「设置 → 网络 → 语言与时区」中可选择跟随出口地区或手动指定。详见[浏览器与终端](docs/tauri-preview.zh-CN.md)。

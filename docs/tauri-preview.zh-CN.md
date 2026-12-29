@@ -1,10 +1,10 @@
 # TitoraCode 桌面版
 
-[1.4.33 更新说明](releases/1.4.33.zh-CN.md) · [查看 CLI 来源、新建浏览器窗口与独立实例](reviews/browser-and-cli.zh-CN.md)
+[1.4.34 更新说明](releases/1.4.34.zh-CN.md) · [查看 CLI 来源、新建浏览器窗口与独立实例](reviews/browser-and-cli.zh-CN.md)
 
-## macOS 正式版 1.4.33
+## macOS 正式版 1.4.34
 
-[下载 Apple Silicon DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.33/TitoraCode-stable-1.4.33-arm64.dmg) · [下载 SHA256SUMS.txt](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.33/SHA256SUMS.txt) · [GitHub Release](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.33) · [发布源码](https://github.com/grant-ge/TitoraCode/tree/macos-v1.4.33)
+[下载 Apple Silicon DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/TitoraCode-stable-1.4.34-arm64.dmg) · [下载 SHA256SUMS.txt](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/SHA256SUMS.txt) · [GitHub Release](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.34) · [发布源码](https://github.com/grant-ge/TitoraCode/tree/macos-v1.4.34)
 
 适用于 macOS 13 及以上的 Apple Silicon Mac。正式版已使用 Developer ID 签名并通过 Apple 公证。将上方两个文件放入同一个空目录，在该目录打开终端，运行 `shasum -a 256 -c SHA256SUMS.txt` 校验下载文件。
 
@@ -110,6 +110,10 @@ Titora Browser 和新 Shell 启动时读取已验证线路的地区设置。已�
 在 `code/` 配置 `APPLE_SIGNING_IDENTITY`，执行 `npm run tauri:release -- --prepare-stable`。脚本检查版本、测试和资源，以 Developer ID Application 签署 Mihomo、浏览器组件、网络服务、应用和 DMG。仅浏览器子应用申请 JIT 权限。脚本会复测包内签名组件，不自动提交公证或上传 GitHub。
 
 向 Apple 提交 DMG，获批后装订票据，执行 `npm run tauri:release -- --verify-stable "$image"`。发布以装订后的摘要为准。应用内更新从最近 20 条 GitHub Release 中筛选正式标签 `macos-v<版本号>`，校验文件名、大小、摘要、签名和系统策略。预览版使用独立的 `tauri-preview` 通道。
+
+### 1.4.34 正式版验证
+
+见[工作台改动、签名、公证和更新检测](releases/1.4.34.zh-CN.md#macos-验证记录)。
 
 ### 1.4.33 正式版验证
 
