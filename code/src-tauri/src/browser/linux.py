@@ -33,7 +33,7 @@ gi.require_version("WebKit2", "4.1")
 from gi.repository import GLib, Gio
 GLib.set_prgname("titora-browser")
 GLib.set_application_name("Titora Browser")
-from gi.repository import Gdk, Gtk, WebKit2 as WebKit
+from gi.repository import Gdk, Gtk, Pango, WebKit2 as WebKit
 
 stage = b"displ\n"
 if Gdk.Display.get_default() is None:
@@ -316,13 +316,41 @@ def new_window(initial="", activation=None):
         uri = view.get_uri() or ""
         if view is active() and not address.has_focus():
             address.set_text(uri if web_url(uri) else "")
-        title = view.get_title() or "Titora Browser"
-        view.caption.set_text(title[:30])
+        host = urlsplit(uri).hostname if web_url(uri) else ""
+        title = " ".join((view.get_title() or "")[:4096].split()) or host or "Titora Browser"
+        view.caption.set_text(title)
+        hint = title + ("\n" + host if host and host != title else "")
+        view.caption.set_tooltip_text(hint)
         if view is active():
             window.set_title(prefix + title[:100] + " — Titora Browser")
             tools.set_sensitive(web_url(uri))
             back.set_sensitive(view.can_go_back())
             forward.set_sensitive(view.can_go_forward())
+
+
+    def show_tabs():
+        menu = Gtk.Menu()
+        current = active()
+        for i in range(tabs.get_n_pages()):
+            page = tabs.get_nth_page(i)
+            item = Gtk.MenuItem()
+            label = Gtk.Label(label=("✓  " if page is current else "    ") + page.caption.get_text(), xalign=0)
+            label.set_ellipsize(Pango.EllipsizeMode.END)
+            label.set_max_width_chars(60)
+            label.set_tooltip_text(page.caption.get_tooltip_text())
+            item.add(label)
+            item.connect("activate", lambda _, target=page: select_page(target))
+            menu.append(item)
+        menu.connect("selection-done", lambda widget: widget.destroy())
+        menu.show_all()
+        menu.popup_at_widget(all_tabs, Gdk.Gravity.SOUTH_EAST, Gdk.Gravity.NORTH_EAST, None)
+
+
+    def select_page(page):
+        index = tabs.page_num(page)
+        if index >= 0:
+            tabs.set_current_page(index)
+            page.grab_focus()
 
 
     def close_tab(view):
@@ -364,9 +392,13 @@ def new_window(initial="", activation=None):
         PageHealth.attach(view)
         view.get_settings().set_property("enable-webrtc", False)
         label = Gtk.Box(spacing=4)
-        view.caption = Gtk.Label(label="Titora Browser")
-        view.caption.set_max_width_chars(18)
-        view.caption.set_ellipsize(3)
+        view.caption = Gtk.Label(label="Titora Browser", xalign=0)
+        # A scrollable GTK notebook allocates the minimum width to each tab.
+        # Reserve title space separately from the close button, even on overflow.
+        view.caption.set_width_chars(24)
+        view.caption.set_max_width_chars(24)
+        view.caption.set_single_line_mode(True)
+        view.caption.set_ellipsize(Pango.EllipsizeMode.END)
         label.pack_start(view.caption, True, True, 0)
         label.pack_end(button("window-close-symbolic", "Ctrl+W", lambda: close_tab(view)), False, False, 0)
         label.show_all()
@@ -406,6 +438,10 @@ def new_window(initial="", activation=None):
             new_window()
         elif key == "t":
             add_tab()
+        elif key in ("Tab", "ISO_Left_Tab") and tabs.get_n_pages():
+            step = -1 if event.state & Gdk.ModifierType.SHIFT_MASK else 1
+            index = (tabs.get_current_page() + step) % tabs.get_n_pages()
+            select_page(tabs.get_nth_page(index))
         elif key == "w":
             close_tab(active())
         elif key == "r":
@@ -449,6 +485,9 @@ def new_window(initial="", activation=None):
                    lambda: page_tools(window, active()))
     toolbar.pack_end(tools, False, False, 0)
     tabs = Gtk.Notebook(scrollable=True)
+    all_tabs = button("pan-down-symbolic", text("所有标签页", "All tabs"), show_tabs)
+    tabs.set_action_widget(all_tabs, Gtk.PackType.END)
+    all_tabs.show_all()
     tabs.connect_after("switch-page", lambda _, view, index: refresh(view))
     box.pack_start(tabs, True, True, 0)
     toolbar.pack_end(button("window-new-symbolic", "Ctrl+N", new_window), False, False, 0)
