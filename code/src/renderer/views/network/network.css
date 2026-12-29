@@ -105,3 +105,29 @@
   .quick-options { margin: 4px 0; }
 }
 .network-tools .browser-options { margin-left: -5px; padding-inline: 4px; }
+
+.network-check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.network-check:hover:enabled { background: var(--bg-hover); color: var(--text-primary); }
+.network-check:disabled { opacity: .6; cursor: default; }
+.network-check[data-checked=true] { color: var(--success-text); }
+.network-check span { min-width: 2.2em; }
+@media (prefers-reduced-motion: no-preference) {
+  .network-check[aria-busy=true] svg { animation: check-connection .8s linear infinite; }
+}
+@keyframes check-connection { to { transform: rotate(360deg); } }
+@media (max-width: 960px) {
+  .network-check span { display: none; }
+  .network-check { padding-inline: 6px; }
+}

@@ -1,6 +1,7 @@
 import { useDismiss } from '../../components/useDismiss'
 import { memo, useEffect, useRef, useState, useCallback } from 'react'
 import { useI18n } from '../../i18n'
+import { linuxIme } from './linuxIme'
 import { terminalOutput } from './output'
 import { Terminal } from '@xterm/xterm'
 import { terminalViewport } from './viewport'
@@ -105,6 +106,7 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
     })
 
     const container = containerRef.current
+    const detachIme = window.api.platform === 'linux' ? linuxIme(container, term) : undefined
     const viewport = terminalViewport(term, container, (cols, rows) => {
       if (ptyId) window.api.pty.resize(ptyId, cols, rows)
     }, window.api.platform === 'darwin')
@@ -328,6 +330,7 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
       outputRef.current = undefined
       output?.dispose()
       clearTimeout(idleCursor)
+      detachIme?.()
       container.removeEventListener('pointerdown', onInteraction)
       container.removeEventListener('paste', pasteScreenshot, true)
       disposable.dispose()

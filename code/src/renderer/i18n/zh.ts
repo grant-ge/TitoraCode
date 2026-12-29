@@ -219,6 +219,8 @@ export const zh: Record<TranslationKey, string> = {
   'net.undo': '撤销选择',
   'net.authorize': '应用并授权',
   'net.apply': '应用更改',
+  'net.check': '检测',
+  'net.passed': '正常',
   'net.test': '检测连接',
   'net.profiles': '订阅与节点',
   'net.overview': '连接概览',

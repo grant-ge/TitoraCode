@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { NetworkEnvironment } from '../../src/shared/network'
+import { testConnection, useNetworkStore } from '../../src/renderer/stores/network'
 import { applyRoute } from '../../src/renderer/views/network/quickRoute'
 
 vi.mock('../../src/renderer/i18n', () => ({ getT: () => (key: string) => key }))
@@ -64,4 +65,26 @@ it('requires new consent if a stale GNOME proxy port changed', async () => {
   read.mockResolvedValueOnce(next)
   await expect(applyRoute(initial, { scope: 'system' })).rejects.toThrow('profiles.stale')
   expect(deviceRoute).not.toHaveBeenCalled()
+})
+
+it('serializes title and panel connection tests, releasing the lock after failure', async () => {
+  const probe = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ success: true })
+  vi.stubGlobal('window', { api: { network: { testConnectivity: probe } } })
+  const initial = useNetworkStore.getInitialState()
+  try {
+    expect(await testConnection()).toBeUndefined()
+    useNetworkStore.setState({ environment: state(3, true), applying: true })
+    expect(await testConnection()).toBeUndefined()
+    useNetworkStore.setState({ applying: false })
+    const first = testConnection()
+    expect(useNetworkStore.getState().testing).toBe(true)
+    const second = testConnection()
+    await expect(first).rejects.toThrow('offline')
+    expect(await second).toBeUndefined()
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(useNetworkStore.getState()).toMatchObject({ testing: false, applying: false })
+    expect(await testConnection()).toEqual({ success: true })
+  } finally {
+    useNetworkStore.setState(initial, true)
+  }
 })

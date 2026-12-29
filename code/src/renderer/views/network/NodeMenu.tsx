@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ProfileList } from '../../../shared/network'
-import { useNetworkStore } from '../../stores/network'
+import { testConnection, useNetworkStore } from '../../stores/network'
 import { useI18n } from '../../i18n'
 import { NodePicker } from '../settings/NodePicker'
 import { applyRoute, currentScope, type RouteDraft } from './quickRoute'
@@ -9,7 +9,7 @@ type Action = 'apply' | 'stop' | 'resume' | 'test'
 
 export function NodeMenu({ onSettings, pickNode = false }: { onSettings: () => void; pickNode?: boolean }) {
   const { t } = useI18n()
-  const { environment, testing, setTesting, applying, setApplying } = useNetworkStore()
+  const { environment, testing, applying, setApplying } = useNetworkStore()
   const { actualIp, latencyMs, tunnel, mode } = environment.appProxy ?? {}
   const { phase, choice, hasProfile, regional, version } = environment
   const [draft, setDraft] = useState<RouteDraft>({})
@@ -76,7 +76,7 @@ export function NodeMenu({ onSettings, pickNode = false }: { onSettings: () => v
   }
   const act = async (action: Action, confirmed = false) => {
     if (useNetworkStore.getState().applying) return
-    setApplying(true)
+    if (action !== 'test') setApplying(true)
     setPending(undefined)
     setError('')
     try {
@@ -88,10 +88,9 @@ export function NodeMenu({ onSettings, pickNode = false }: { onSettings: () => v
       }
       if (action === 'apply') await applyRoute(environment, draft)
       else {
-        if (action === 'test') setTesting(true)
         const result = action === 'stop' ? await window.api.network.stop()
-          : action === 'resume' ? await window.api.nodes.resume() : await window.api.network.testConnectivity()
-        if (!result.success) throw Error(result.error || t('network.error'))
+          : action === 'resume' ? await window.api.nodes.resume() : await testConnection()
+        if (result && !result.success) throw Error(result.error || t('network.error'))
       }
       if (action !== 'test') reset()
     } catch (e) {
@@ -101,8 +100,7 @@ export function NodeMenu({ onSettings, pickNode = false }: { onSettings: () => v
         setError(message)
       } else window.dispatchEvent(new CustomEvent('network-error', { detail: message }))
     } finally {
-      if (action === 'test') setTesting(false)
-      setApplying(false)
+      if (action !== 'test') setApplying(false)
     }
   }
 
