@@ -217,6 +217,8 @@ export const en = {
   'net.undo': 'Discard',
   'net.authorize': 'Apply and authorize',
   'net.apply': 'Apply changes',
+  'net.check': 'Test',
+  'net.passed': 'OK',
   'net.test': 'Test connection',
   'net.profiles': 'Profiles',
   'net.overview': 'Overview',

@@ -43,6 +43,7 @@ async function workspace(browser, compact, linux = false) {
 
     const hist = { id: '1', cwd, title: 'studio', size: 2400, createdAt: Date.now(), closedAt: Date.now() }
     window.calls = []
+    window.terminalWrites = []
     const instances = new Set()
     let service = 'unregistered'
     let seq = 1
@@ -55,6 +56,10 @@ async function workspace(browser, compact, linux = false) {
       api: {},
       async invoke(cmd, args = {}) {
         window.calls.push(cmd)
+        if (cmd === 'pty_write') window.terminalWrites.push(args.data)
+        if (cmd === 'network_action' && args.action === 'test') {
+          return new Promise(resolve => { window.finishCheck = () => resolve(null) })
+        }
         if (cmd === 'browser_open') {
           window.lastBrowser = args
           if (args.profile) instances.add(args.profile.id)
@@ -341,8 +346,10 @@ async function toolbar(browser, compact) {
       const bounds = s => document.querySelector(s).getBoundingClientRect()
       const ms = el.getBoundingClientRect()
       const network = bounds('[data-testid="network-indicator"]')
+      const check = bounds('[data-testid="network-check"]')
       const browser = bounds('[data-testid="open-browser"]')
-      return ms.width > 0 && ms.left >= network.left && ms.right <= network.right && network.right <= browser.left &&
+      return ms.width > 0 && ms.left >= network.left && ms.right <= network.right &&
+        network.right <= check.left && check.width > 0 && check.right <= browser.left &&
         browser.right <= innerWidth && ms.bottom <= bounds('.titlebar-drag').bottom && el.scrollWidth <= el.clientWidth + 1
     }))
   }
@@ -367,6 +374,20 @@ async function toolbar(browser, compact) {
   await expect(page.locator('.network-panel .node-list')).toBeVisible()
   await page.keyboard.press('Escape')
   assert(await page.evaluate(() => !window.calls.some(cmd => ['network_tunnel','network_action','network_policy'].includes(cmd))))
+  const test = id('network-check')
+  if (process.env.TITORA_NETWORK_SNAPSHOTS) await page.locator('.titlebar-drag').screenshot({
+    path: resolve(process.env.TITORA_NETWORK_SNAPSHOTS, compact ? 'check-en.png' : 'check-zh.png'),
+  })
+  await test.click()
+  await expect(test).toBeDisabled()
+  await expect(test).toHaveAttribute('aria-busy', 'true')
+  await expect(page.locator('.network-panel')).toHaveCount(0)
+  await checkBounds()
+  await page.evaluate(() => window.finishCheck())
+  await expect(test).toHaveAttribute('data-checked', 'true')
+  await expect(test).toBeEnabled()
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(cmd =>
+    ['network_tunnel', 'network_action', 'network_policy'].includes(cmd))), ['network_action'])
   await id('open-browser').click()
   await page.waitForFunction(() => window.calls.includes('browser_open'))
   await id('open-browser').click({ modifiers: ['Shift'] })
@@ -540,10 +561,70 @@ async function projects(browser, compact) {
   await page.close()
 }
 
+async function linuxInput(browser) {
+  const page = await workspace(browser, false, true)
+  const terminal = page.locator('.xterm-helper-textarea').first()
+  await terminal.focus()
+  const writes = () => page.evaluate(() => window.terminalWrites.join(''))
+  // WebKit may follow compositionend with insertText after keyup, or issue
+  // several Process keydowns before a single input-method commit.
+  const compose = (word, echo = false) => terminal.evaluate((input, { word, echo }) => {
+    const key = type => {
+      const event = new KeyboardEvent(type, { key: 'Process', bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'keyCode', { value: 229 })
+      input.dispatchEvent(event)
+    }
+    const ime = (type, data) => input.dispatchEvent(new CompositionEvent(type, { bubbles: true, data }))
+    key('keydown')
+    ime('compositionstart', '')
+    ime('compositionupdate', 'zhong')
+    const preview = () => input.parentElement.querySelector('.composition-view.active')
+    if (preview()?.textContent !== 'zhong') throw new Error('Missing IME preedit')
+    input.value += word
+    input.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText', data: word, bubbles: true, isComposing: true }))
+    ime('compositionend', word)
+    if (preview()) throw new Error('Stale IME preedit')
+    key('keyup')
+    if (echo) input.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: word, bubbles: true, composed: true }))
+    return new Promise(resolve => setTimeout(resolve, 30))
+  }, { word, echo })
+
+  await compose('你好，世界', true)
+  await expect.poll(writes, { timeout: 900 }).toBe('你好，世界')
+  await compose('你好，世界')
+  await compose('')
+  await compose('中文')
+  await page.keyboard.type('bookkeeper')
+  await expect.poll(writes).toBe('你好，世界你好，世界中文bookkeeper')
+  await terminal.evaluate(input => {
+    for (let i = 0; i < 3; ++i) {
+      const e = new KeyboardEvent('keydown', { key: 'Process', bubbles: true })
+      Object.defineProperty(e, 'keyCode', { value: 229 })
+      input.dispatchEvent(e)
+    }
+    input.value += '拼音'
+    input.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: '拼音', bubbles: true, composed: true }))
+    input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Process', bubbles: true }))
+    return new Promise(resolve => setTimeout(resolve, 30))
+  })
+  await expect.poll(writes).toBe('你好，世界你好，世界中文bookkeeper拼音')
+  await page.keyboard.down('z')
+  await page.keyboard.down('z')
+  await page.keyboard.up('z')
+  await terminal.evaluate(input => {
+    const paste = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(paste, 'clipboardData', { value: { files: [], getData: () => '粘贴一次' } })
+    input.dispatchEvent(paste)
+  })
+  await expect.poll(writes).toBe('你好，世界你好，世界中文bookkeeper拼音zz粘贴一次')
+  await page.close()
+}
+
 async function main() {
   for (const engine of ['webkit', 'chrome']) {
     const browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' })
     try {
+      await linuxInput(browser)
       for (const compact of [false, true]) {
         await projects(browser, compact)
         await cliOrigins(browser, compact)
