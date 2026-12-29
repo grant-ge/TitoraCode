@@ -36,6 +36,9 @@ jobs:
           npm ci --registry=https://registry.npmjs.org
           npm run tauri:assets
           npm run tauri:ui
+      - name: Verify Chinese input with the native WebKitGTK input method
+        run: |
+          node tests/bench/workspace-ui.cjs --linux-fixture | timeout 60s xvfb-run -a dbus-run-session -- /usr/bin/python3 -I tests/bench/linux-ime.py
       - name: Verify core integrity and network tests
         run: |
           TITORA_MIHOMO_ARCHIVES="$PWD/dist/tauri-assets/.archives" npm test

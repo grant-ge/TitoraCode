@@ -20,7 +20,14 @@ async function workspace(browser, compact, linux = false) {
       path: resolve(__dirname, '../../dist/tauri', path === '/' ? 'index.html' : path.slice(1)),
     })
   })
-  await p.addInitScript(([small, linux]) => {
+  await p.addInitScript(workspaceFixture(), [compact, linux])
+  await p.goto('http://localhost/')
+  await p.waitForSelector('.xterm-screen')
+  return p
+}
+
+function workspaceFixture() {
+  return ([small, linux]) => {
     localStorage.setItem(
       'titora-settings',
       JSON.stringify({ theme: small ? 'dark' : 'light', language: small ? 'en' : 'zh' })
@@ -189,10 +196,7 @@ async function workspace(browser, compact, linux = false) {
         )
       },
     }
-  }, [compact, linux])
-  await p.goto('http://localhost/')
-  await p.waitForSelector('.xterm-screen')
-  return p
+  }
 }
 async function check(browser, compact) {
   const page = await workspace(browser, compact)
@@ -617,10 +621,28 @@ async function linuxInput(browser) {
     input.dispatchEvent(paste)
   })
   await expect.poll(writes).toBe('你好，世界你好，世界中文bookkeeper拼音zz粘贴一次')
+  // WebKitGTK 2.52 emits this sequence for commits after clearing preedit
+  // and for direct commits that have no matching compositionstart.
+  await compose('')
+  await terminal.evaluate(input => {
+    for (const data of ['你好', '你好', '一段中文，只有一遍。']) {
+      const e = new KeyboardEvent('keydown', { key: 'Process', bubbles: true })
+      Object.defineProperty(e, 'keyCode', { value: 229 })
+      input.dispatchEvent(e)
+      input.value += data
+      input.dispatchEvent(new InputEvent('input', { inputType: 'insertFromComposition', data, bubbles: true, isComposing: true }))
+      input.dispatchEvent(new CompositionEvent('compositionend', { data, bubbles: true }))
+    }
+  })
+  await expect.poll(writes).toBe('你好，世界你好，世界中文bookkeeper拼音zz粘贴一次你好你好一段中文，只有一遍。')
   await page.close()
 }
 
 async function main() {
+  if (process.argv.includes('--linux-fixture')) {
+    process.stdout.write(`(${workspaceFixture()})([false, true])`)
+    return
+  }
   for (const engine of ['webkit', 'chrome']) {
     const browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' })
     try {
