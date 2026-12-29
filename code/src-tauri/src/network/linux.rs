@@ -116,6 +116,7 @@ impl Transport {
             wire::CONFLICT if system => Err("desktop_conflict".into()),
             wire::CONFLICT => Err("tunnel_conflict".into()),
             wire::CLEANUP_UNKNOWN => Err(UNCONFIRMED.into()),
+            _ if system => Err("desktop_failed".into()),
             _ => Err("tunnel_failed".into()),
         }
     }

@@ -21,6 +21,17 @@ function mockHost() {
 
 afterEach(() => { vi.unstubAllGlobals() })
 
+it('starts TUN from application mode without editing the current node or policy', async () => {
+  const { select, read, deviceRoute } = mockHost()
+  const active = state(2, false)
+  active.choice = { id: 'catalog', nodes: 'Tokyo' }
+  active.appProxy!.mode = 'rules'
+  read.mockResolvedValueOnce(active)
+  await applyRoute(active, { scope: 'tun' })
+  expect(select).not.toHaveBeenCalled()
+  expect(deviceRoute.mock.calls).toEqual([[true, false, undefined]])
+})
+
 it('verifies a combined selection before switching from the desktop proxy to TUN', async () => {
   const { select, read, deviceRoute } = mockHost()
   read.mockResolvedValueOnce(state(3, true)).mockResolvedValueOnce(state(3, false))

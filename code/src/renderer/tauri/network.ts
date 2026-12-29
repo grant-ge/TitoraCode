@@ -4,6 +4,9 @@ import type { ServiceAction, ServiceStatus, NetworkAccess, NetworkPolicy, Networ
 import { getT, type TranslationKey } from '../i18n'
 
 const errors: Record<string, TranslationKey> = {
+  desktop_failed: 'linux.desktopFailed', tun_uplink: 'linux.uplink', tun_dns: 'linux.dns',
+  tun_connect: 'linux.connect', tun_timeout: 'linux.timeout', tun_tls: 'linux.tls',
+  tun_http: 'linux.http', tun_probe: 'linux.probe',
   invalid_name: 'profiles.invalid', duplicate_name: 'profiles.duplicate', stale_profile: 'profiles.stale',
   active_profile: 'profiles.active', profile_limit: 'profiles.limit', library_full: 'profiles.full',
   storage_error: 'nodes.storage', invalid_snapshot: 'nodes.storage', keychain_unavailable: 'nodes.keychain',

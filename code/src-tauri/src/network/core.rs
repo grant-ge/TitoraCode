@@ -141,6 +141,7 @@ impl Core {
         nodes: Option<&str>,
         relay: Option<&str>,
         active: Option<(&str, &super::policy::Settings)>,
+        #[cfg(target_os = "linux")] uplink: Option<&str>,
     ) -> Result<Self, String> {
         let socket = || TcpListener::bind(("127.0.0.1", 0)).map_err(|_| "port_unavailable");
         let control_socket = socket()?;
@@ -165,6 +166,10 @@ impl Core {
         let mut exports = None;
         if let Some((password, settings)) = active {
             settings.policy.apply(&mut cfg)?;
+            #[cfg(target_os = "linux")]
+            if let Some(dev) = uplink {
+                super::uplink::configure(&mut cfg, dev);
+            }
             cfg["authentication"] =
                 json!([format!("titora:{password}"), format!("probe:{probe_key}")]);
             if settings.policy.fixed {
@@ -370,6 +375,24 @@ impl Core {
         }
         Ok(())
     }
+    #[cfg(target_os = "linux")]
+    pub(super) async fn quic(&self, group: Group, name: &str) -> Result<bool, String> {
+        let metadata = self
+            .call(&format!("/providers/proxies/{}", group.key()), None)
+            .await?;
+        let kind = metadata["proxies"]
+            .as_array()
+            .ok_or("invalid_nodes")?
+            .iter()
+            .find(|row| row["name"] == name)
+            .and_then(|row| row["type"].as_str())
+            .ok_or("missing_node")?;
+        Ok(matches!(
+            kind.to_ascii_lowercase().as_str(),
+            "hysteria2" | "hysteria" | "tuic"
+        ))
+    }
+
     pub async fn apply(&self, profile: &Profile) -> Result<(), String> {
         let choice = profile.choice.as_ref();
         if let Some(relay) = choice.and_then(|v| v.relay.as_deref()) {

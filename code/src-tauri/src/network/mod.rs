@@ -13,6 +13,8 @@ pub mod service;
 pub(crate) mod supervisor;
 mod system;
 mod tunnel;
+#[cfg(any(target_os = "linux", test))]
+mod uplink;
 #[cfg(target_os = "linux")]
 pub(crate) use tunnel::linux::recover_desktop;
 mod vault;
@@ -47,6 +49,8 @@ const SUPPORTED: bool = cfg!(any(
 
 struct Live {
     core: Arc<Core>,
+    #[cfg(target_os = "linux")]
+    unbound: Option<Arc<Core>>,
     saved: Saved,
     probe: Option<Probe>,
 }
@@ -338,6 +342,17 @@ impl Network {
         snapshot: Option<Arc<Snapshot>>,
         active: Option<(String, policy::Settings)>,
     ) -> Result<Arc<Core>, String> {
+        self.launch_with_interface(profile, snapshot, active, None)
+            .await
+    }
+
+    async fn launch_with_interface(
+        self: &Arc<Self>,
+        profile: Profile,
+        snapshot: Option<Arc<Snapshot>>,
+        active: Option<(String, policy::Settings)>,
+        _uplink: Option<String>,
+    ) -> Result<Arc<Core>, String> {
         let with_relay = !profile.tunnel_url.is_empty();
         let owner = self.clone();
         let core = tauri::async_runtime::spawn_blocking(move || {
@@ -354,6 +369,8 @@ impl Network {
                 source.and_then(|s| s.nodes.as_deref()),
                 source.and_then(|s| s.relay.as_deref()),
                 active.as_ref().map(|(password, s)| (password.as_str(), s)),
+                #[cfg(target_os = "linux")]
+                _uplink.as_deref(),
             )?);
             // Never hold the shutdown registry over process startup or IPC.
             let mut children = owner.children.lock().unwrap();
@@ -537,9 +554,19 @@ impl Network {
                 ports.check(settings.credential).await?
             }
             core.apply(&saved.profile).await?;
+            #[cfg(target_os = "linux")]
+            let bound = if self.tunnel.has_lease() && !self.tunnel.system() {
+                self.quic_core(&core, &saved, &settings).await?
+            } else {
+                None
+            };
+            #[cfg(not(target_os = "linux"))]
+            let bound: Option<Arc<Core>> = None;
             self.stage(app, "verifying");
-            let probe = self.check(&core, &saved.profile).await?;
-            Ok::<_, String>((core, probe, access))
+            let probe = self
+                .check(bound.as_ref().unwrap_or(&core), &saved.profile)
+                .await?;
+            Ok::<_, String>((core, bound, probe, access))
         };
         let result = tokio::select! {
             biased;
@@ -562,11 +589,15 @@ impl Network {
             (other, _) => other,
         };
         match result {
-            Ok((core, probe, access)) => {
+            Ok((base, bound, probe, access)) => {
                 let mut d = self.data.lock().unwrap();
                 if let Some(book) = commit {
                     d.commit_library(book);
                 }
+                let (core, _unbound) = match bound {
+                    Some(core) if self.tunnel.has_lease() => (core, Some(base)),
+                    _ => (base, None),
+                };
                 d.version += 1;
                 d.error = None;
                 d.access = access;
@@ -576,6 +607,8 @@ impl Network {
                 }
                 let previous = d.live.replace(Live {
                     core,
+                    #[cfg(target_os = "linux")]
+                    unbound: _unbound,
                     saved,
                     probe: Some(probe),
                 });

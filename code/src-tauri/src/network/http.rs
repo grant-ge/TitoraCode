@@ -10,6 +10,17 @@ use tokio::{
     time::timeout,
 };
 
+fn probe_error(code: Option<i32>) -> &'static str {
+    match code {
+        Some(5 | 6) => "tun_dns",
+        Some(7) => "tun_connect",
+        Some(28) => "tun_timeout",
+        Some(35 | 51 | 60 | 77) => "tun_tls",
+        Some(22) => "tun_http",
+        _ => "tun_probe",
+    }
+}
+
 // The system client uses the platform trust store. No shell, curlrc,
 // inherited proxy or credentials in argv. Bound even a chunked response.
 async fn fetch(
@@ -17,6 +28,7 @@ async fn fetch(
     proxy: Option<&str>,
     limit: usize,
     follow: bool,
+    tunnel: bool,
 ) -> Result<String, String> {
     let escape = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
     if url.chars().any(char::is_control) {
@@ -37,7 +49,7 @@ async fn fetch(
         "--max-time",
         "12",
         "--connect-timeout",
-        "5",
+        if tunnel { "12" } else { "5" },
         "--user-agent",
         "mihomo/1.19.35",
         "--config",
@@ -69,8 +81,14 @@ async fn fetch(
             .read_to_end(&mut bytes)
             .await
             .map_err(|_| "request_failed")?;
-        if bytes.is_empty() || bytes.len() > limit || !child.wait().await.is_ok_and(|s| s.success())
-        {
+        if bytes.len() > limit {
+            return Err("request_failed".to_owned());
+        }
+        let status = child.wait().await.map_err(|_| "request_failed")?;
+        if tunnel && !status.success() {
+            return Err(probe_error(status.code()).to_owned());
+        }
+        if bytes.is_empty() || !status.success() {
             return Err("request_failed".to_owned());
         }
         let text = String::from_utf8(bytes).map_err(|_| "request_failed")?;
@@ -79,9 +97,13 @@ async fn fetch(
         }
         Ok(text)
     };
-    timeout(Duration::from_secs(14), work)
-        .await
-        .map_err(|_| "request_failed")?
+    timeout(Duration::from_secs(14), work).await.map_err(|_| {
+        if tunnel {
+            "tun_timeout"
+        } else {
+            "request_failed"
+        }
+    })?
 }
 
 pub async fn download(url: &str) -> Result<String, String> {
@@ -92,7 +114,7 @@ pub async fn download(url: &str) -> Result<String, String> {
     {
         return Err("invalid_address".into());
     }
-    fetch(parsed.as_str(), None, MAX_SUB, true).await
+    fetch(parsed.as_str(), None, MAX_SUB, true, false).await
 }
 
 #[derive(Clone)]
@@ -102,19 +124,43 @@ pub struct Probe {
     pub latency: u64,
 }
 pub async fn verify(proxy: Option<&str>, expected: &str) -> Result<Probe, String> {
+    verify_exit(
+        proxy,
+        expected,
+        cfg!(target_os = "linux") && proxy.is_none(),
+    )
+    .await
+}
+
+pub(super) async fn verify_exit(
+    proxy: Option<&str>,
+    expected: &str,
+    tunnel: bool,
+) -> Result<Probe, String> {
     let start = Instant::now();
     let target = if super::isolated() {
         "http://exit.test/ip"
     } else {
         "https://api.ipify.org"
     };
-    let text = fetch(target, proxy, 128, false)
+    let invalid = if tunnel {
+        "tun_probe"
+    } else {
+        "verification_failed"
+    };
+    let text = fetch(target, proxy, 128, false, tunnel)
         .await
-        .map_err(|_| "verification_failed")?;
+        .map_err(|err| {
+            if tunnel && err.starts_with("tun_") {
+                err
+            } else {
+                invalid.to_owned()
+            }
+        })?;
     let ip = text
         .trim()
         .parse::<Ipv4Addr>()
-        .map_err(|_| "verification_failed")?
+        .map_err(|_| invalid)?
         .to_string();
     if !expected.is_empty() && expected != ip {
         return Err("exit_mismatch".into());
@@ -142,10 +188,13 @@ pub(super) async fn verify_route(
         } else {
             "https://get.geojs.io/v1/ip/geo.json"
         };
-        timeout(Duration::from_secs(3), fetch(url, Some(proxy), 4096, false))
-            .await
-            .ok()?
-            .ok()
+        timeout(
+            Duration::from_secs(3),
+            fetch(url, Some(proxy), 4096, false, false),
+        )
+        .await
+        .ok()?
+        .ok()
     };
     let (mut probe, location) = tokio::try_join!(verify(Some(proxy), expected), async {
         Ok::<_, String>(lookup.await)
@@ -179,6 +228,15 @@ fn resolve_region(setting: &str, expected: &str, response: Option<&str>) -> Regi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tunnel_diagnostics_keep_timeout_dns_tls_and_http_separate() {
+        assert_eq!(probe_error(Some(28)), "tun_timeout");
+        assert_eq!(probe_error(Some(6)), "tun_dns");
+        assert_eq!(probe_error(Some(60)), "tun_tls");
+        assert_eq!(probe_error(Some(22)), "tun_http");
+        assert_eq!(probe_error(None), "tun_probe");
+    }
 
     #[test]
     fn verify_exit_before_applying_location() {

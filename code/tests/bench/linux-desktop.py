@@ -226,6 +226,37 @@ def tun():
         assert before == [ip(f, "rule", "show") for f in ("-4", "-6")]
         assert "titora0" not in ip("link", "show")
         assert "dev eth0" in ip("route", "get", "9.9.9.9")
+
+    # An IPv4-only Wi-Fi network used to fail the six-second readiness check.
+    # Adding an IPv6 uplink during a lease must not create a direct path.
+    ip("-6", "route", "del", "default")
+    ip("-6", "addr", "del", "2001:db8::2/64", "dev", "eth0")
+    proc = subprocess.Popen([helper], stdin=-1, stdout=-1)
+    try:
+        exchange(proc, frame, b"+")
+        assert "dev titora0" in ip("route", "get", "9.9.9.9")
+        assert "dev eth0" in ip("route", "get", "192.168.76.3")
+        # Model a blocked synthetic return peer in the disposable namespace.
+        # Routing checks alone used to pass while a new TCP handshake hung.
+        ip("rule", "add", "priority", "900", "to", "198.18.0.2/32", "unreachable")
+        try:
+            with socket.create_connection(("9.9.9.9", 8443), 5) as client:
+                client.sendall(b"test")
+                assert client.makefile("rb").readline(100).strip() == b"9.9.9.9"
+        finally:
+            ip("rule", "del", "priority", "900")
+        ip("-6", "addr", "add", "2001:db8::2/64", "dev", "eth0", "nodad")
+        ip("-6", "route", "add", "default", "via", "2001:db8::1")
+        exchange(proc, b"?", b"+")
+        target = "2001:4860:4860::8888"
+        route = subprocess.run(["ip", "-6", "route", "get", target], capture_output=True)
+        assert route.returncode == 2 or b"dev titora0" in route.stdout, route
+        exchange(proc, b"-", b".")
+    finally:
+        close(proc)
+    assert "dev eth0" in ip("-6", "route", "get", target)
+    assert before == [ip(f, "rule", "show") for f in ("-4", "-6")]
+    assert "titora0" not in ip("link", "show")
     gateway.shutdown()
     gateway.server_close()
 

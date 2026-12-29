@@ -119,3 +119,11 @@ it('keeps service approval separate from routing and reports conflicts without r
     ['network_tunnel', { enabled: true, system: true }],
   ])
 })
+
+it('distinguishes a failed TUN exit check from a desktop proxy error', async () => {
+  for (const [code, label] of [['tun_dns', 'dns'], ['tun_timeout', 'timeout'], ['tun_tls', 'tls'],
+    ['tun_uplink', 'uplink'], ['tun_http', 'http'], ['tun_connect', 'connect'], ['desktop_failed', 'desktopFailed']]) {
+    vi.mocked(invoke).mockRejectedValueOnce(code)
+    await expect(deviceTunnel(true, code === 'desktop_failed')).resolves.toEqual({ success: false, error: 'linux.' + label })
+  }
+})

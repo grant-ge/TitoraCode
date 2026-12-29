@@ -217,6 +217,15 @@ impl Network {
             } else {
                 None
             };
+            #[cfg(target_os = "linux")]
+            let uplink = if system {
+                None
+            } else {
+                tokio::select! {
+                    _ = cancel.cancelled() => return Err("cancelled".into()),
+                    result = self.stage_uplink(&ip) => result?,
+                }
+            };
             let frame = if let Some(proxy) = web.as_ref() {
                 wire::system_request(proxy.port).ok_or(UNAVAILABLE)?
             } else {
@@ -229,6 +238,10 @@ impl Network {
                 let _ = recover_port;
                 Transport::open(&frame, cancel).await?
             };
+            #[cfg(target_os = "linux")]
+            if uplink.is_some() {
+                self.swap_uplink(uplink);
+            }
             let check = tokio::select! {
                 _ = cancel.cancelled() => Err("cancelled".into()),
                 result = self.system_probe(&ip,web.as_ref()) => result,
@@ -247,6 +260,8 @@ impl Network {
         let (mut stream, web) = match connect.await {
             Ok(stream) => stream,
             Err(err) => {
+                #[cfg(target_os = "linux")]
+                self.swap_uplink(None);
                 *self.tunnel.0.lock().unwrap() = if err == "cancelled" {
                     State::Off
                 } else {
@@ -263,6 +278,8 @@ impl Network {
         };
         let Some((rx, done)) = lease else {
             let closed = stream.close().await;
+            #[cfg(target_os = "linux")]
+            self.swap_uplink(None);
             *self.tunnel.0.lock().unwrap() = if closed.is_ok() {
                 State::Off
             } else {
@@ -339,6 +356,8 @@ async fn track(
     let clean = stream.close().await.is_ok();
     drop(web);
     if let Some(net) = owner.upgrade() {
+        #[cfg(target_os = "linux")]
+        net.swap_uplink(None);
         net.tunnel.finish(&lease, clean);
         done.send_replace(clean);
         net.publish(&app);

@@ -209,7 +209,8 @@ class Desktop:
 
 def ip(*args):
     result = subprocess.run(["/usr/sbin/ip", "-j", *args], stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1, check=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1, check=True,
+                            env={"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/bin"})
     return json.loads(result.stdout)
 
 
@@ -218,22 +219,29 @@ def paths():
     for target in CHECKS:
         try:
             result.append(ip("route", "get", target)[0]["dev"])
-        except subprocess.CalledProcessError:
-            if ":" not in target:
+        except subprocess.CalledProcessError as error:
+            # Only an explicit ENETUNREACH means there is no IPv6 path.
+            if (":" not in target or error.returncode != 2
+                    or error.stderr.strip() != b"RTNETLINK answers: Network is unreachable"):
                 raise
             result.append(None)
     return result
 
 
-def config(port, token):
+def config(port, token, ipv4_only=False):
     # The privileged engine only forwards to the verified user gateway. It
     # never loads profiles, scripts, subscription data or a REST controller.
     return {
         "mode": "rule", "log-level": "silent", "allow-lan": False, "ipv6": True,
         "profile": {"store-selected": False, "store-fake-ip": False},
         "tun": {
-            "enable": True, "device": DEVICE, "stack": "mixed",
+            # Keep TCP inside the userspace stack. A host policy that blocks
+            # the mixed stack's synthetic return peer can stall the SYN.
+            "enable": True, "device": DEVICE, "stack": "gvisor",
             "auto-route": True, "auto-redirect": False, "auto-detect-interface": True,
+            # With no IPv6 uplink Mihomo must block IPv6 even if a default
+            # route appears later. Do not relax an existing dual-stack lease.
+            "strict-route": ipv4_only,
             "iproute2-table-index": TABLE, "iproute2-rule-index": PRIORITY,
             "inet6-address": ["fdfe:dcba:9876::1/126"],
             "route-exclude-address": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
@@ -263,6 +271,7 @@ def reserved():
 class Tunnel:
     child = None
     directory = None
+    ipv4_only = False
 
     def start(self, port, token):
         if os.geteuid() != 0 or not Path("/dev/net/tun").is_char_device():
@@ -288,13 +297,15 @@ class Tunnel:
             raise RuntimeError()
         if reserved() or Path("/sys/class/net/" + DEVICE).exists():
             raise Conflict()
+        before = paths()
         if any(dev and dev.startswith(("tun", "tap", "wg", "tailscale", "ppp", "ipsec"))
-               for dev in paths()):
+               for dev in before):
             raise Conflict()
+        self.ipv4_only = before[2:] == [None, None]
         self.directory = tempfile.TemporaryDirectory(prefix="titora-", dir="/run")
         root = self.directory.name
         settings = Path(root, "config.json")
-        settings.write_text(json.dumps(config(port, token)))
+        settings.write_text(json.dumps(config(port, token, self.ipv4_only)))
         parent = os.getpid()
 
         def parent_guard():
@@ -318,7 +329,18 @@ class Tunnel:
         raise RuntimeError()
 
     def healthy(self):
-        return self.child.poll() is None and paths() == [DEVICE] * len(CHECKS)
+        if self.child.poll() is not None:
+            return False
+        current = paths()
+        if current == [DEVICE] * len(CHECKS):
+            return True
+        if not self.ipv4_only or current != [DEVICE, DEVICE, None, None]:
+            return False
+        # A missing route alone is insufficient. Verify Mihomo's strict rule
+        # at startup and every heartbeat, including after a Wi-Fi change.
+        return any(rule.get("priority") == PRIORITY and rule.get("src") == "all"
+                   and rule.get("action") == "unreachable"
+                   for rule in ip("-6", "rule", "list"))
 
     def close(self):
         if self.child is not None:
