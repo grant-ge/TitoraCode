@@ -82,3 +82,6 @@ with socketserver.ThreadingTCPServer(('127.0.0.1', 0), Gateway) as server:
             except subprocess.TimeoutExpired:
                 child.kill()
         server.shutdown()
+        log = Path(str(helper) + '.log')
+        if log.exists():
+            print(log.read_text(encoding='utf-8', errors='replace')[-3800:])

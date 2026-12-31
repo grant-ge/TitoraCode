@@ -1,3 +1,4 @@
+import { isAbsolutePath, resolvePath } from './paths'
 import { CliSources, SessionCli } from './components/CliSource'
 import { useDismiss } from './components/useDismiss'
 import type { Engine } from '../shared/terminal'
@@ -76,9 +77,11 @@ function Workspace() {
     const store = useTerminalStore.getState()
     const tab = store.tabs.find(item => item.id === store.activeTabId)
     if (!tab) return
-    if (tab.ptyId && !path.startsWith('/')) {
-      if (path.startsWith('~/')) path = window.api.homedir + path.slice(1)
-      else path = (await window.api.pty.cwd(tab.ptyId).catch(() => null) || tab.cwd) + '/' + path
+    if (tab.ptyId && !isAbsolutePath(path)) {
+      const windows = window.api.platform === 'win32'
+      const home = path.startsWith('~/') || (windows && path.startsWith('~\\'))
+      const dir = home ? window.api.homedir : await window.api.pty.cwd(tab.ptyId).catch(() => null) || tab.cwd
+      path = resolvePath(home ? path.slice(2) : path, dir, windows)
     }
     if (useTerminalStore.getState().activeTabId === tab.id) setShowHistory(false)
     store.updateTab(tab.id, { previewFile: path })

@@ -1,3 +1,4 @@
+import { basename } from '../../paths'
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { FilePreview } from '../preview/FilePreview'
 import { ConfirmDialog, Modal } from '../../components/Modal'
@@ -18,7 +19,6 @@ export interface ProjectActions {
 }
 
 type Group = 'pinned' | 'open' | 'recent'
-const basename = (dir: string) => dir.split('/').pop() || dir
 
 export function ProjectList(actions: ProjectActions) {
   const { t } = useI18n()

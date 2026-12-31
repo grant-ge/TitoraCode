@@ -198,7 +198,16 @@ static class Route {
         var start = new ProcessStartInfo(Engine, validate ? "-t -d . -f -" : "-d . -f -") { UseShellExecute=false,
             CreateNoWindow=true, RedirectStandardInput=true, WorkingDirectory=dir };
         start.EnvironmentVariables.Clear();
-        start.EnvironmentVariables["SystemRoot"]=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        start.EnvironmentVariables["SystemRoot"]=windows;
+        start.EnvironmentVariables["WINDIR"]=windows;
+        start.EnvironmentVariables["Path"]=Environment.SystemDirectory+";"+windows;
+        start.EnvironmentVariables["TEMP"]=Path.Combine(windows,"Temp");
+        start.EnvironmentVariables["TMP"]=Path.Combine(windows,"Temp");
+#if TUN_FIXTURE
+        start.RedirectStandardOutput=true;
+        start.RedirectStandardError=true;
+#endif
         return start;
     }
     static void Tun(string name, uint parent) {
@@ -219,9 +228,18 @@ static class Route {
             using (var child = Process.Start(start)) {
                 try {
                     Job.Attach(child);
+#if TUN_FIXTURE
+                    child.OutputDataReceived+=(s,e)=>TraceFixture(e.Data);
+                    child.ErrorDataReceived+=(s,e)=>TraceFixture(e.Data);
+                    child.BeginOutputReadLine();
+                    child.BeginErrorReadLine();
+#endif
                     child.StandardInput.BaseStream.Write(json,0,json.Length);
                     child.StandardInput.Close();
                     for (int i=0;i<120 && !child.HasExited && !Ready();++i) Thread.Sleep(100);
+#if TUN_FIXTURE
+                    TraceFixture(String.Join(", ",NetworkInterface.GetAllNetworkInterfaces().Select(a=>a.Name+" "+a.OperationalStatus)));
+#endif
                     if (child.HasExited || !Ready()) throw new IOException();
                     Reply(pipe,'+');
                     // Allow a slow dual-stack verification after startup. A stalled
@@ -230,7 +248,10 @@ static class Route {
                     for (;;) {
                         var next = pipe.ReadAsync(signal,0,1);
                         if (!next.Wait(60000) || next.Result != 1 || signal[0] != '?') break;
-                        if (child.HasExited || !Ready()) throw new IOException();
+    #if TUN_FIXTURE
+                    TraceFixture(String.Join(", ",NetworkInterface.GetAllNetworkInterfaces().Select(a=>a.Name+" "+a.OperationalStatus)));
+#endif
+                    if (child.HasExited || !Ready()) throw new IOException();
                         Reply(pipe,'+');
                     }
                 } finally {
@@ -259,6 +280,11 @@ static class Route {
                 !AssignProcessToJobObject(job,child.Handle)) throw new IOException();
         }
     }
+#if TUN_FIXTURE
+    static void TraceFixture(string line) {
+        try { if (line!=null) File.AppendAllText(Self+".log",line+Environment.NewLine); } catch {}
+    }
+#endif
     static int Main(string[] args) {
         try {
             if (args.Length == 1 && args[0] == "--uplink") return Uplink();
@@ -277,6 +303,14 @@ static class Route {
                 }
             }
             return 0;
-        } catch { try { Reply(Output,'!'); } catch {} return 1; }
+        } catch (Exception error) {
+#if TUN_FIXTURE
+            TraceFixture(error.ToString());
+#else
+            _ = error;
+#endif
+            try { Reply(Output,'!'); } catch {}
+            return 1;
+        }
     }
 }

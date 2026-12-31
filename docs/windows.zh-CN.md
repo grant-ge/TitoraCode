@@ -15,6 +15,8 @@ if ((Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash -ne $expected) { th
 3. 保存工作，关闭旧版工作台和浏览器，再运行 `TitoraCode-版本号-windows-x64-setup.exe`。按提示授权安装到 Program Files。缺少 WebView2 运行时时安装程序需要联网。安装后用普通用户身份启动工作台。
 4. 从开始菜单打开 TitoraCode。要单独打开浏览器，选择 Titora Browser。卸载前先断开整机代理并退出工作台，再从 Windows「已安装的应用」卸载。若已选为默认浏览器，先在系统设置中选择另一个浏览器。
 
+项目在 D 盘等用户主目录以外的位置时，请通过「打开文件夹」选择项目。文件预览只允许访问用户主目录和本次运行期间通过系统对话框选择的最近 64 个项目目录。重新启动后，主目录以外的项目需要重新选择才能预览。
+
 ## 使用本机 CLI
 
 终端默认打开 Windows PowerShell。安装包不带 Codex 或 Claude Code。请先在本机安装需要的 CLI 并按其提示登录，再重新启动工作台。可以在 PowerShell 中运行 `Get-Command codex, claude -All` 检查安装位置。
@@ -51,7 +53,7 @@ npm run pack
 
 构建会联网下载并校验指定版本的 Mihomo、分流规则、WebView2 SDK 和 Wintun。安装包输出到 `src-tauri/target/release/bundle/nsis/`。仅在临时 Windows CI 用户下执行安装测试，测试会临时修改该用户的代理设置。
 
-工作流检查安装内容、工作台启动与唤起、凭据管理器、代理恢复、浏览器时区与 Cookie、模拟 CLI 和本地出口切换。TUN 配置交给安装目录的 Mihomo 校验。发布前还需在普通用户的 Windows 设备执行以下检查。
+工作流检查安装内容、工作台启动与唤起、凭据管理器、代理恢复、浏览器时区与 Cookie、模拟 CLI 和本地出口切换。TUN 配置交给安装目录的 Mihomo 校验。另编译一份关闭自动路由和 DNS 接管的测试程序，用 Wintun 将两个保留测试地址的 IPv4、IPv6 连接转发给本机模拟网关。发布前还需在普通用户的 Windows 设备执行以下检查。
 
 - 拒绝一次 UAC，确认没有遗留虚拟网卡。再同意授权，检查 IPv4、IPv6、DNS、局域网直连和按规则分流。
 - 在 TUN 中切换 TCP 与 Hysteria2 节点，断网并恢复，检查失败回滚。退出及重启后检查默认路由、DNS、系统代理和进程清理。

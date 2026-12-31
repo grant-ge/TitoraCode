@@ -263,6 +263,11 @@ fn main() {
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(90 + soak));
                     eprintln!("Workspace test timed out");
+                    #[cfg(windows)]
+                    std::thread::spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_secs(10));
+                        std::process::exit(1);
+                    });
                     handle.exit(1);
                 });
                 // Run unattended measurements in a separate test window without

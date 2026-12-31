@@ -1,3 +1,4 @@
+import { quoteTerminalPath } from '../../paths'
 import { useDismiss } from '../../components/useDismiss'
 import { memo, useEffect, useRef, useState, useCallback } from 'react'
 import { useI18n } from '../../i18n'
@@ -504,7 +505,7 @@ export const TerminalView = memo(function TerminalView({ ptyId, isActive, focusR
               try {
                 const path = await window.api.clipboard.saveImage(await pendingImage.file.arrayBuffer())
                 if (!mountedRef.current) return
-                const escaped = "'" + path.replaceAll("'", "'\\''") + "'"
+                const escaped = quoteTerminalPath(path, window.api.platform === 'win32')
                 window.api.pty.write(ptyId, escaped)
                 setPendingImage(null)
                 termRef.current?.focus()

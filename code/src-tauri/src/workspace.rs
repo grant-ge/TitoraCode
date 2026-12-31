@@ -17,23 +17,59 @@ impl Directories {
     }
 }
 
+// Windows projects are frequently on a second drive. Grant only canonical
+// roots chosen in the native picker, never paths supplied by the renderer.
+#[cfg(windows)]
+static PICKED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+#[cfg(windows)]
+fn remember_picked(path: &Path) -> std::io::Result<()> {
+    let root = path.canonicalize()?;
+    if !root.is_dir() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let mut entries = PICKED.lock().unwrap();
+    entries.retain(|p| p != &root);
+    entries.push(root);
+    if entries.len() > 64 {
+        entries.remove(0);
+    }
+    Ok(())
+}
+
 fn workspace(path: &Path) -> Result<PathBuf, String> {
     let home = std::env::home_dir()
         .and_then(|p| p.canonicalize().ok())
         .ok_or("Home directory unavailable")?;
     let real = path.canonicalize().map_err(|e| e.to_string())?;
-    if !path.is_absolute() || !real.starts_with(home) {
+    let allowed = real.starts_with(home);
+    #[cfg(windows)]
+    let allowed = allowed || PICKED.lock().unwrap().iter().any(|p| real.starts_with(p));
+    if !path.is_absolute() || !allowed {
+        #[cfg(windows)]
+        return Err("Choose this project using Open folder to preview files".into());
+        #[cfg(not(windows))]
         return Err("Preview is restricted to your home directory".into());
     }
+    // Keep canonical containment checks above. PowerShell, Explorer and
+    // editor links need regular drive paths for normal Windows files.
+    #[cfg(windows)]
+    let real = dunce::simplified(&real).to_path_buf();
     Ok(real)
 }
 
 #[tauri::command]
 pub async fn select_directory() -> Option<PathBuf> {
-    rfd::AsyncFileDialog::new()
-        .pick_folder()
-        .await
-        .map(|d| d.path().to_owned())
+    let selected = rfd::AsyncFileDialog::new().pick_folder().await?;
+    let path = selected.path().to_owned();
+    #[cfg(windows)]
+    let path = tauri::async_runtime::spawn_blocking(move || {
+        remember_picked(&path).ok()?;
+        Some(path)
+    })
+    .await
+    .ok()??;
+    Some(path)
 }
 
 #[tauri::command]
@@ -79,11 +115,19 @@ pub async fn open_path(path: PathBuf, reveal: Option<bool>) -> Result<(), String
 #[tauri::command]
 pub async fn git_branch(cwd: PathBuf) -> Option<String> {
     let root = workspace(&cwd).ok()?;
-    let result = std::process::Command::new("git")
-        .args(["symbolic-ref", "--short", "HEAD"])
-        .current_dir(root)
-        .output()
-        .ok()?;
+    let mut git = tokio::process::Command::new("git");
+    #[cfg(windows)]
+    git.creation_flags(0x08000000);
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        git.kill_on_drop(true)
+            .args(["symbolic-ref", "--short", "HEAD"])
+            .current_dir(root)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
     result
         .status
         .success()
@@ -275,6 +319,21 @@ pub async fn save_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_picker_returns_normal_drive_paths_for_nested_previews() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("工程 with spaces");
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("说明.txt");
+        fs::write(&file, "hello").unwrap();
+        remember_picked(&dir).unwrap();
+        let result = page(&Directories::default(), "a".into(), Some(dir)).unwrap();
+        let picked = PathBuf::from(result["entries"][0]["path"].as_str().unwrap());
+        assert_eq!(picked, dunce::simplified(&file.canonicalize().unwrap()));
+        assert_eq!(workspace(&picked).unwrap(), picked);
+    }
 
     #[test]
     fn image_files_are_private_bounded_and_removed_at_exit() {

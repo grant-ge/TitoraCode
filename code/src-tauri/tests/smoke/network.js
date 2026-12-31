@@ -21,7 +21,9 @@ window.checkNetwork = async waitFor => {
   document.querySelector('[data-testid="open-settings"]').click()
   await waitFor(() => document.querySelector('.mihomo-settings .subscription-entry input'), 'network settings')
   const windows = window.api.platform === 'win32'
+  const step = label => { if (windows) document.title = 'TitoraTest:STEP ' + label }
   if (window.api.platform === 'linux' || windows) {
+    step('settings')
     document.querySelector('[data-testid="settings-browser"]').click()
     await waitFor(() => ['current','other'].includes(document.querySelector('[data-testid="browser-default-state"]')?.dataset.state), 'read desktop browser defaults')
     click('settings-network')
@@ -60,11 +62,13 @@ window.checkNetwork = async waitFor => {
   if (window.api.platform === 'linux' || windows) {
     assert(window.api.deviceTunnel && window.api.browser, 'desktop capabilities')
     profile.region = 'exit'
+    step('subscription')
     const delays = await nodes.measure(id(), catalog.id, 'nodes', undefined, () => {})
     assert(delays.some(n => n.name === choice(0).nodes && n.delay != null), 'desktop latency check')
     await success(network.save(profile), 'save subscription')
     await success(nodes.resume(), 'connect subscription')
     assert(await ip() === '198.51.100.1', 'first exit')
+    step('browser profiles')
     await checkProfiles()
     assert((await network.state()).regional.timeZone === 'Asia/Tokyo', 'desktop exit time zone')
     const checkTool = async (zone, expected) => {
@@ -75,6 +79,7 @@ window.checkNetwork = async waitFor => {
       assert(result.proxied && result.timeZone === zone && result.loggedIn === expected, 'CLI environment ' + zone)
       assert(!JSON.stringify(result).includes('127.0.0.1'), 'no proxy credentials in CLI report')
     }
+    step('local CLI')
     await checkTool('Asia/Tokyo', true)
     const checkMode = async mode => {
       document.querySelector('[data-testid="network-indicator"]').click()
@@ -97,6 +102,7 @@ window.checkNetwork = async waitFor => {
       await waitFor(() => field('active-scope')?.dataset.scope === 'app', 'system proxy released')
     }
     click('network-indicator')
+    step('open browser')
     document.querySelector('[data-testid="open-browser"]').click()
     const untilOpen = performance.now() + (windows ? 12000 : 5000)
     while (!await window.api.browser.hasWindows()) {
@@ -114,6 +120,7 @@ window.checkNetwork = async waitFor => {
     }
     await window.api.browser.closeAll()
     assert(!await window.api.browser.hasWindows(), 'browser closed')
+    step('open PowerShell')
     const shell = await pty.create({ cwd: window.testProject })
     assert(shell.id && shell.environmentKey === 'proxy:jp', 'proxied shell')
     let output = ''
@@ -128,12 +135,14 @@ window.checkNetwork = async waitFor => {
       await waitFor(() => output.includes('198.51.100.' + last), 'desktop shell exit ' + last)
     }
     try {
+      step('first exit')
       await check(1)
       const version = (await network.state()).version
       assert(!(await nodes.select(choice(1), { version: version + 1, mode: 'global' })).success, 'reject stale draft')
       await success(nodes.select(choice(1), { version, mode: 'global' }), 'switch node and mode')
       await checkMode('global')
       assert((await network.state()).regional.timeZone === 'Asia/Singapore', 'desktop exit time zone changed')
+      step('second exit')
       await checkTool('Asia/Singapore', false)
       await check(2)
       assert(!(await nodes.select(choice(3), { version: (await network.state()).version, mode: 'rules' })).success, 'reject broken exit')
@@ -146,8 +155,10 @@ window.checkNetwork = async waitFor => {
       await check(2)
     } finally {
       off()
+      step('close PowerShell')
       await pty.killAll()
     }
+    step('stop network')
     await success(network.stop(), 'stop subscription')
     await success(network.enable({ ...profile, choice: undefined, proxyUrl: window.testSubscription }), 'fixed HTTP proxy')
     assert(await ip() === '203.0.113.8', 'fixed exit')

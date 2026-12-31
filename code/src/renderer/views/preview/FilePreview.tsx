@@ -1,3 +1,4 @@
+import { basename, editorPath, resolvePath } from '../../paths'
 import { useDismiss } from '../../components/useDismiss'
 import { useState, useEffect, useRef } from 'react'
 import { useSettingsStore, resolveTheme } from '../../stores/settings'
@@ -43,12 +44,8 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
   const theme = useSettingsStore((s) => s.theme)
   const { t } = useI18n()
 
-  // Resolve relative path against cwd (cross-platform safe)
-  const isAbsolute = filePath.startsWith('/') || /^[A-Z]:[/\\]/i.test(filePath)
-  const sep = window.api.platform === 'win32' ? '\\' : '/'
-  const absolutePath = isAbsolute ? filePath : `${cwd}${sep}${filePath}`
-
-  const fileName = filePath.replace(/\\/g, '/').split('/').pop() || filePath
+  const absolutePath = resolvePath(filePath, cwd, window.api.platform === 'win32')
+  const fileName = basename(filePath)
   const ext = fileName.split('.').pop()?.toLowerCase() || ''
   const lang = EXT_TO_LANG[ext] || 'text'
 
@@ -202,7 +199,7 @@ export function FilePreview({ filePath, cwd, onClose }: FilePreviewProps) {
       }}>
         <button className="settings-action primary"
           onClick={() => {
-            const encodedPath = absolutePath.split(/[/\\]/).map(encodeURIComponent).join('/')
+            const encodedPath = editorPath(absolutePath)
             window.api.shell.openExternal(`${ideScheme}file/${encodedPath}`)
           }}
         >

@@ -9,7 +9,28 @@ concurrency:
   group: windows-install-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  forwarding:
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check isolated Wintun IPv4 and IPv6 forwarding
+        working-directory: code
+        shell: pwsh
+        env:
+          TITORA_RUNNER: ${{ runner.environment }}
+        run: |
+          npm run tauri:assets
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./helper/windows/build.ps1
+          ./tests/bench/windows-forward.ps1
+          python -u tests/bench/windows-forward.py
+          exit $LASTEXITCODE
   windows:
+    needs: forwarding
+    if: ${{ !cancelled() }}
     runs-on: windows-2022
     timeout-minutes: 40
     defaults:
@@ -27,6 +48,7 @@ jobs:
         with:
           workspaces: code/src-tauri
           cache-on-failure: true
+          key: installer-v2
       - run: npm ci --registry=https://registry.npmjs.org
       - run: npm run tauri:ui
       - run: npx --no-install tsc --noEmit
@@ -37,6 +59,24 @@ jobs:
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           ./helper/windows/build.ps1
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml --tests
+      - name: Verify Windows Credential Manager and the native browser protocol
+        if: always() && !cancelled()
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop windows_profile_key_round_trip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop windows_cli_accepts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop verified_exit_can_choose
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop workspace::tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop browser::
+      - name: Exercise subscriptions, local exits, PowerShell and rollback
+        if: always() && !cancelled()
+        timeout-minutes: 3
+        run: |
+          $env:TITORA_NETWORK_ONLY = '1'
+          node tests/bench/tauri-network.cjs
       - name: Build Windows NSIS
         run: npm run pack
       - name: Install the x64 package and exercise the desktop
@@ -47,31 +87,14 @@ jobs:
           $proc = Start-Process -FilePath $files[0].FullName -ArgumentList '/S' -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "Installation failed $($proc.ExitCode)" }
           python -u tests/bench/windows-installed.py
-      - name: Check installed TUN configuration and isolated IPv4 and IPv6 forwarding
+      - name: Verify the installed TUN configuration
         timeout-minutes: 3
-        env:
-          TITORA_RUNNER: ${{ runner.environment }}
         if: always() && !cancelled()
         run: |
           powershell.exe -NoProfile -File tests/bench/windows-tun.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -u tests/bench/windows-forward.py
-      - name: Verify Windows Credential Manager and the native browser protocol
-        if: always() && !cancelled()
-        run: |
-          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop windows_profile_key_round_trip
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop windows_cli_accepts
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop verified_exit_can_choose
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop browser::
-      - name: Exercise subscriptions, local exits, PowerShell and rollback
-        if: always() && !cancelled()
-        run: |
-          $env:TITORA_NETWORK_ONLY = '1'
-          node tests/bench/tauri-network.cjs
       - name: Prepare verified installer
+        if: success() && needs.forwarding.result == 'success'
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $name = "TitoraCode-$version-windows-x64-setup.exe"
@@ -79,6 +102,7 @@ jobs:
           Copy-Item src-tauri/target/release/bundle/nsis/*.exe "verified/$name"
           "$((Get-FileHash "verified/$name").Hash.ToLower())  $name" | Set-Content verified/SHA256SUMS.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
+        if: success() && needs.forwarding.result == 'success'
         with:
           name: TitoraCode-Windows-x64
           path: code/verified/

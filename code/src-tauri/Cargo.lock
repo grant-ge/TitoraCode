@@ -3725,6 +3725,7 @@ dependencies = [
  "base64 0.23.1",
  "cc",
  "core-foundation",
+ "dunce",
  "flate2",
  "gtk",
  "http-body-util",

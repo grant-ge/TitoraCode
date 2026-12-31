@@ -701,7 +701,12 @@ fn start(
     let eof = stop.clone();
     *flow.recording.lock().unwrap() = recording;
     thread::spawn(move || {
-        read_output(reader, &output);
+        let mut reader = reader;
+        read_output(&mut reader, &output);
+        // ConPTY may flush output synchronously in ClosePseudoConsole.
+        // Continue draining during teardown after the UI consumer stops.
+        #[cfg(windows)]
+        let _ = std::io::copy(&mut reader, &mut std::io::sink());
         output.prioritize();
         output.recording.lock().unwrap().take();
         let _ = eof.send(Wake::OutputClosed);
