@@ -1,18 +1,22 @@
 # TitoraCode Windows x64
 
-目标环境为 Windows 10 22H2 或 Windows 11，Intel 或 AMD 64 位处理器。安装程序名为 TitoraCode。Windows 构建在[单独的工作流](../.github/workflows/windows.yml)验证，当前测试包没有 Windows 代码签名。
+目标环境为 Windows 10 22H2 或 Windows 11，Intel 或 AMD 64 位处理器。[1.4.34 正式版](https://github.com/grant-ge/TitoraCode/releases/tag/windows-v1.4.34)由 [Windows 工作流](https://github.com/grant-ge/TitoraCode/actions/runs/52888984603)构建和验证。
+
+**本版未进行 Windows 代码签名。** 安装时可能显示未知发布者或 SmartScreen 警告，部分受管设备可能限制运行。请确认下载来源。SHA-256 可核对文件是否与发布包一致，无法验证发布者身份。
 
 ## 下载和安装
 
-1. 登录 GitHub，打开 [Windows x64 installer](https://github.com/grant-ge/TitoraCode/actions/workflows/windows.yml)，选择对应分支与提交的成功记录。下载 `TitoraCode-Windows-x64` 并解压。工作流保留 14 天。
-2. 在解压目录打开 PowerShell，执行以下命令。校验值不匹配时停止安装。
+1. 下载[安装程序](https://github.com/grant-ge/TitoraCode/releases/download/windows-v1.4.34/TitoraCode-1.4.34-windows-x64-setup.exe)和 [SHA256SUMS.txt](https://github.com/grant-ge/TitoraCode/releases/download/windows-v1.4.34/SHA256SUMS.txt)，保存在同一空目录。请勿混用其他平台的校验文件。
+2. 在该目录打开 PowerShell，执行以下命令。校验失败时请停止安装。
 
 ```powershell
-$expected, $name = ((Get-Content .\SHA256SUMS.txt -Raw).Trim() -split '\s+', 2)
-if ((Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 mismatch' }
+$name = 'TitoraCode-1.4.34-windows-x64-setup.exe'
+$expected = ((Get-Content -LiteralPath .\SHA256SUMS.txt -Raw).Trim() -split '\s+', 2)[0]
+if ($expected -ne 'b2dc08e5dbba73473b26723da05bc1463628b7ea5454bb46caaffec3d4f27a86' -or (Get-FileHash -LiteralPath $name -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) { throw 'SHA-256 mismatch' }
+Write-Host 'SHA-256 OK'
 ```
 
-3. 保存工作，关闭旧版工作台和浏览器，再运行 `TitoraCode-版本号-windows-x64-setup.exe`。按提示授权安装到 Program Files。缺少 WebView2 运行时时安装程序需要联网。安装后用普通用户身份启动工作台。
+3. 保存工作，关闭旧版工作台和浏览器，再运行 `TitoraCode-1.4.34-windows-x64-setup.exe`。按提示授权安装到 Program Files。缺少 WebView2 运行时时安装程序需要联网。安装后用普通用户身份启动工作台。
 4. 从开始菜单打开 TitoraCode。要单独打开浏览器，选择 Titora Browser。卸载前先断开整机代理并退出工作台，再从 Windows「已安装的应用」卸载。若已选为默认浏览器，先在系统设置中选择另一个浏览器。
 
 项目在 D 盘等用户主目录以外的位置时，请通过「打开文件夹」选择项目。文件预览只允许访问用户主目录和本次运行期间通过系统对话框选择的最近 64 个项目目录。重新启动后，主目录以外的项目需要重新选择才能预览。
@@ -53,7 +57,11 @@ npm run pack
 
 构建会联网下载并校验指定版本的 Mihomo、分流规则、WebView2 SDK 和 Wintun。安装包输出到 `src-tauri/target/release/bundle/nsis/`。仅在临时 Windows CI 用户下执行安装测试，测试会临时修改该用户的代理设置。
 
-工作流检查安装内容、工作台启动与唤起、凭据管理器、代理恢复、浏览器时区与 Cookie、模拟 CLI 和本地出口切换。TUN 配置交给安装目录的 Mihomo 校验。另编译一份关闭自动路由和 DNS 接管的测试程序，用 Wintun 将两个保留测试地址的 IPv4、IPv6 连接转发给本机模拟网关。发布前还需在普通用户的 Windows 设备执行以下检查。
+工作流检查安装内容、工作台启动与唤起、凭据管理器、代理恢复、浏览器时区与 Cookie、模拟 CLI 和本地出口切换。TUN 配置交给安装目录的 Mihomo 校验。另编译一份关闭自动路由和 DNS 接管的测试程序，用 Wintun 将两个保留测试地址的 IPv4、IPv6 连接转发给本机模拟网关。
+
+### 尚待实机验证
+
+以下场景尚未在普通用户的 Windows 10 或 11 设备上验证。
 
 - 拒绝一次 UAC，确认没有遗留虚拟网卡。再同意授权，检查 IPv4、IPv6、DNS、局域网直连和按规则分流。
 - 在 TUN 中切换 TCP 与 Hysteria2 节点，断网并恢复，检查失败回滚。退出及重启后检查默认路由、DNS、系统代理和进程清理。

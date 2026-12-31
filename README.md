@@ -12,11 +12,13 @@ TitoraCode is a local terminal workspace built with Tauri 2, Rust and React. Ope
 | --- | --- | --- |
 | macOS 13+ · Apple Silicon | [Download DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/TitoraCode-stable-1.4.34-arm64.dmg) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/SHA256SUMS.txt) | [Signed and notarized release](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.34) |
 | Ubuntu / Debian · Intel or AMD 64-bit | [Download DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/TitoraCode-1.4.34-linux-amd64.deb) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/SHA256SUMS.txt) | [Linux installation and upgrades](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.34) |
+| Windows 10 22H2 / 11 · Intel or AMD 64-bit | [Download EXE](https://github.com/grant-ge/TitoraCode/releases/download/windows-v1.4.34/TitoraCode-1.4.34-windows-x64-setup.exe) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/windows-v1.4.34/SHA256SUMS.txt) | [Unsigned installer](https://github.com/grant-ge/TitoraCode/releases/tag/windows-v1.4.34) |
 
-Save your work and quit the previous version. Both platforms use the filename `SHA256SUMS.txt`. Put the matching installer and checksum file together in an empty directory.
+Save your work and quit the previous version. All three platforms use the filename `SHA256SUMS.txt`. Put the matching installer and checksum file together in an empty directory.
 
 - **macOS** · Run `shasum -a 256 -c SHA256SUMS.txt`. If verification succeeds, open the DMG and drag TitoraCode into Applications. Import your network profiles again if you are moving from Electron or Tauri Preview.
 - **Ubuntu and Debian** · Run `sha256sum -c SHA256SUMS.txt && sudo apt install ./TitoraCode-1.4.34-linux-amd64.deb`.
+- **The Windows installer is unsigned.** Windows may display a SmartScreen warning or block installation on managed devices. In PowerShell, run `Get-FileHash .\TitoraCode-1.4.34-windows-x64-setup.exe -Algorithm SHA256` and compare the result with the Windows checksum file before running setup. Installation requires administrator approval and may download WebView2. See [Windows setup and validation (Chinese)](docs/windows.zh-CN.md).
 
 [1.4.34 release notes and verification results (Chinese)](docs/releases/1.4.34.zh-CN.md)
 
@@ -29,10 +31,6 @@ Save your work and quit the previous version. Both platforms use the filename `S
 **Local** and **In app** on the status bar show which CLI will start the next session. Hover to check the path. Existing tabs retain their original source. Chat shows the source for the next message. If your local CLI works, you can skip the optional download.
 
 ![An existing in-app session and a new local session using sample data](docs/reviews/cli-session-source.en.png)
-
-## Windows x64
-
-The [Windows workflow](.github/workflows/windows.yml) builds an unsigned NSIS installer and checks it on a Windows runner. Download the installer and SHA-256 file from a successful run. See [Windows setup and validation (Chinese)](docs/windows.zh-CN.md) for PowerShell, local CLIs, WebView2, the system proxy and TUN.
 
 ## Browser windows and profiles
 

@@ -147,7 +147,7 @@ gio mime x-scheme-handler/https
 | 应用内更新、CLI 安装与版本管理、一键登录 | 支持 | 通过系统或 CLI 操作 | 通过系统或 CLI 操作 |
 | 桌面常驻与登录时启动 | 支持 | 未接入 | 未接入 |
 
-[Windows 安装与验收](windows.zh-CN.md)单独记录了测试范围和发布前检查项。
+[Windows 安装与验收](windows.zh-CN.md)单独记录了测试范围和待实机验证的项目。
 
 GitHub Actions 中的 `Linux-amd64-under-test` 是中间包。仅在网络测试、安装启动与 TUN 验证通过后才会生成 `TitoraCode-Linux-amd64`。
 
