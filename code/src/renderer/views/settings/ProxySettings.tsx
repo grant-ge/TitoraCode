@@ -11,7 +11,7 @@ export function ProxySettings({ dirty, visible, page }: { page: Page; dirty: (ch
   const { t } = useI18n()
   const environment = useNetworkStore(s => s.environment)
   const { access } = environment.appProxy ?? {}
-  const linux = window.api.platform === 'linux'
+  const direct = window.api.platform !== 'darwin'
   const api = window.api.network
   const [saved, setSaved] = useState<NetworkAccess>()
   const [draft, setDraft] = useState<NetworkPolicy>()
@@ -139,7 +139,7 @@ export function ProxySettings({ dirty, visible, page }: { page: Page; dirty: (ch
     </fieldset>
     {(page !== 'mac' || changed || error) && <div className="policy-footer">
       <p role="status" className={error ? 'node-error' : ''}>{error || (confirmation ?
-        t(confirmation === 'share' ? 'policy.shareWarn' : confirmation === 'apply' ? (linux ? 'linux.apply' : 'policy.applyWarn')
+        t(confirmation === 'share' ? 'policy.shareWarn' : confirmation === 'apply' ? (direct ? 'linux.apply' : 'policy.applyWarn')
           : confirmation === 'rotate' ? 'policy.rotateWarn' : 'policy.secretWarn') : message || (changed ? t('policy.pending') : t('policy.all')))}</p>
       {confirmation ? <>
         <button className="settings-action" onClick={() => confirm(undefined)}>{t('network.cancel')}</button>

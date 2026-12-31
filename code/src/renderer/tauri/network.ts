@@ -24,6 +24,11 @@ function stalePort(code: unknown) {
   return port >= 1024 && port <= 65535 ? port : undefined
 }
 function message(code: unknown) {
+  if (typeof window !== 'undefined' && window.api?.platform === 'win32') {
+    if (code === 'desktop_conflict' || code === 'tunnel_conflict') return getT()('windows.conflict')
+    if (code === 'desktop_failed' || code === 'tunnel_failed' || code === 'tunnel_unavailable') return getT()('windows.failed')
+    if (code === 'keychain_unavailable') return getT()('windows.vault')
+  }
   if (typeof window !== 'undefined' && window.api?.platform === 'linux') {
     const port = stalePort(code)
     if (port) return getT()('linux.stale', { port: String(port) })

@@ -21,7 +21,8 @@ export function NodeMenu({ onSettings, pickNode = false }: { onSettings: () => v
   const mounted = useRef(false)
   const alert = useRef<HTMLParagraphElement>(null)
   const [service, setService] = useState(false)
-  const linux = window.api.platform === 'linux'
+  const windows = window.api.platform === 'win32'
+  const direct = window.api.platform !== 'darwin'
   const scope = currentScope(environment)
   const target = draft.scope ?? scope
   const routing = draft.mode ?? mode
@@ -35,7 +36,7 @@ export function NodeMenu({ onSettings, pickNode = false }: { onSettings: () => v
   const profiles = environment.profiles ?? initial
   const switching = !!(draft.mode || draft.profile || draft.choice)
   const dirty = switching || !!draft.scope
-  const ready = !!window.api.deviceTunnel && !!tunnel && (linux || service || scope !== 'app')
+  const ready = !!window.api.deviceTunnel && !!tunnel && (direct || service || scope !== 'app')
   const status = environment.stage ? t(`network.stage.${environment.stage}`) : busy ? t('nodes.deviceBusy')
     : active ? t(actualIp ? 'network.connected' : 'network.unverified') : t(`network.phase.${phase}`)
 
@@ -44,13 +45,13 @@ export function NodeMenu({ onSettings, pickNode = false }: { onSettings: () => v
     return () => { mounted.current = false }
   }, [])
   useEffect(() => {
-    if (linux || !window.api.deviceTunnel) return
+    if (direct || !window.api.deviceTunnel) return
     let current = true
     window.api.network.service('inspect').then(state => {
       if (current) setService(state === 'enabled' || state === 'ready')
     }).catch(() => {})
     return () => { current = false }
-  }, [linux])
+  }, [direct])
   useEffect(() => {
     if (!hasProfile || environment.profiles) return
     let current = true
@@ -151,8 +152,8 @@ export function NodeMenu({ onSettings, pickNode = false }: { onSettings: () => v
             onClick={() => update({ scope: value === scope ? undefined : value })}>
             {t(value === 'app' ? 'net.app' : value === 'system' ? 'policy.system' : 'linux.tun')}</button>)}
         </div>
-        <p>{t(target === 'app' ? 'net.appHint' : target === 'system' ? linux ? 'linux.systemHint' : 'net.systemHint'
-          : linux ? 'linux.tunHint' : 'nodes.deviceOn')}</p>
+        <p>{t(target === 'app' ? 'net.appHint' : target === 'system' ? direct ? (windows ? 'windows.systemHint' : 'linux.systemHint') : 'net.systemHint'
+          : direct ? 'linux.tunHint' : 'nodes.deviceOn')}</p>
       </div>}
       {active && mode && <div className="quick-field" data-testid="active-routing" data-mode={mode}>
         <strong>{t('policy.mode')}</strong> <small>{t('net.routeHint')}</small>
@@ -178,12 +179,12 @@ export function NodeMenu({ onSettings, pickNode = false }: { onSettings: () => v
         <p className="quick-preview">
           <strong>{t('policy.pending')}</strong> <span className="node-saved">{[draft.profile?.name, draft.choice?.nodes, draft.choice?.relay].filter(Boolean).join(' · ')}</span>
           {draft.scope && <span>{t(target === 'app' ? 'net.release' : target === 'system'
-            ? linux ? 'linux.systemConsent' : 'policy.systemConsent' : linux ? 'linux.tunConsent' : 'nodes.deviceConsent')}</span>}
-          {draft.mode && <span>{t(linux ? 'linux.apply' : 'policy.applyWarn')}</span>}
+            ? direct ? (windows ? 'windows.systemConsent' : 'linux.systemConsent') : 'policy.systemConsent' : direct ? 'linux.tunConsent' : 'nodes.deviceConsent')}</span>}
+          {draft.mode && <span>{t(direct ? 'linux.apply' : 'policy.applyWarn')}</span>}
         </p>
         <button className="settings-action" disabled={locked} onClick={reset}>{t('net.undo')}</button>
         <button data-testid="apply-route" className="settings-action primary" disabled={locked || measuring}
-          onClick={() => void act('apply')}>{t(stale ? 'linux.recover' : linux && draft.scope === 'tun' ? 'net.authorize' : 'net.apply')}</button>
+          onClick={() => void act('apply')}>{t(stale ? 'linux.recover' : direct && draft.scope === 'tun' ? 'net.authorize' : 'net.apply')}</button>
       </> : <>
         <button className="quick-manage" disabled={locked || measuring} onClick={onSettings}>{t('net.manage')} ›</button>
         {active && <button className="settings-action" disabled={locked || measuring} onClick={() => void act('test')}>

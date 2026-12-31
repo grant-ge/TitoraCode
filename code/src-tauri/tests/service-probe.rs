@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 // No networking, credentials, routing commands or child processes.
 #[path = "../../helper/tunnel/src/activation.rs"]
 mod activation;

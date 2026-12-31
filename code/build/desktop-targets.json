@@ -13,8 +13,8 @@
   },
   "win32-x64": {
     "platform": "win32",
-    "network": false,
+    "network": true,
     "macIntegration": false,
-    "notes": "Compile check only. No bundled proxy, system proxy, TUN, integrated browser, app updates, CLI management/login or desktop integration."
+    "notes": "NSIS x64, WebView2 profiles, Windows system proxy and UAC TUN. Local CLI only. No bundled CLI management, automatic updates, exported ports or LAN sharing."
   }
 }

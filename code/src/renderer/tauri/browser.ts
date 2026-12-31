@@ -29,7 +29,8 @@ async function open(url?: string, newWindow = false, profile?: BrowserProfile) {
     await invoke('browser_open', { url, chinese: getLanguage() === 'zh', ...(newWindow && { newWindow }), ...(profile && { profile }) })
     return { success: true }
   } catch (code) {
-    const error = getT()(code === 'browser_proxy' && (window.api.platform === 'linux' || !!profile)
+    const error = getT()(window.api.platform === 'win32' && code === 'browser_engine'
+      ? 'windows.engine' : code === 'browser_proxy' && (window.api.platform !== 'darwin' || !!profile)
       ? 'linux.unavailable' : errors[String(code)] || 'browser.unavailable')
     window.dispatchEvent(new CustomEvent('browser-error', { detail: error }))
     return { error }

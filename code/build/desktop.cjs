@@ -14,6 +14,10 @@ const run = (command, args) => {
 }
 
 if (network && mode !== 'build') require('./bundle-mihomo')('dist/tauri-assets')
+if (process.platform === 'win32' && mode !== 'build') {
+  require('./bundle-mihomo')('dist/tauri-assets')
+  run('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', 'helper/windows/build.ps1'])
+}
 if (mode === 'dev') {
   run(process.execPath, [process.env.npm_execpath, 'run', 'tauri:ui'])
   run('cargo', ['run', '--locked', '--manifest-path', join('src-tauri', 'Cargo.toml')])
@@ -23,7 +27,7 @@ if (mode === 'dev') {
   else {
     if (network) args.push('--config', 'src-tauri/tauri.mihomo.conf.json')
     if (mac) args.push('--bundles', 'app')
-    if (process.platform === 'win32') args.push('--bundles', 'nsis')
+    if (process.platform === 'win32') args.push('--config', 'src-tauri/tauri.windows-bundle.conf.json', '--bundles', 'nsis')
   }
   run(process.execPath, [process.env.npm_execpath, ...args])
 }

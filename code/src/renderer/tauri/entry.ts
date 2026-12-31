@@ -86,7 +86,7 @@ const desktop = {
   updates: host.appUpdates ? updates : undefined,
   cliVersions: host.cliVersions ? cliVersions : undefined,
   defaultBrowser: host.platform === 'linux' ? defaultBrowser : undefined,
-  browser: host.platform === 'darwin' || host.platform === 'linux' ? browser : undefined,
+  browser: ['darwin', 'linux', 'win32'].includes(host.platform) ? browser : undefined,
   ...(host.platform === 'darwin' ? { login, system } : {}),
   ...networkBridge,
   deviceTunnel: host.tunnelCapable ? deviceTunnel : undefined,

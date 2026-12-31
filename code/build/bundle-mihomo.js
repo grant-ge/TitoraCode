@@ -12,6 +12,10 @@ const targets = {
     asset: 'darwin-arm64', report: 'darwin arm64', binary: manifest.mihomo,
     archive: '82964a173f0c8741e22cf361dd9b78da1e8840c02ec0a1af6b5aa849a684aed7',
   },
+  'win32-x64': {
+    asset: 'windows-amd64-v1', report: 'windows amd64', binary: manifest['windows-amd64'],
+    archive: '41c6bb95874d4975a4438e7afbebbb148cfc3167bf81d421a7243ceb9a338962',
+  },
   'linux-x64': {
     asset: 'linux-amd64-v1', report: 'linux amd64', binary: manifest['linux-amd64'],
     archive: '9380a643f794c115f4ac25ee6a78267e88992290222dea2b3e3523ae5e622ccb',
@@ -19,11 +23,14 @@ const targets = {
 }
 const target = targets[process.platform + '-' + process.arch]
 if (!target) throw new Error('Unsupported Mihomo platform')
+const windows = process.platform === 'win32'
+const executable = windows ? 'mihomo.exe' : 'mihomo'
+const source = windows ? 'mihomo.zip' : 'mihomo.gz'
 const rules = manifest.revision
 const raw = 'https://raw.githubusercontent.com/MetaCubeX/'
 const files = [
-  ['mihomo.gz', target.archive,
-    'https://github.com/MetaCubeX/mihomo/releases/download/' + version + '/mihomo-' + target.asset + '-' + version + '.gz'],
+  [source, target.archive,
+    'https://github.com/MetaCubeX/mihomo/releases/download/' + version + '/mihomo-' + target.asset + '-' + version + (windows ? '.zip' : '.gz')],
   ['LICENSE', '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986', raw + 'mihomo/' + version + '/LICENSE'],
   ['geoip-cn.mrs', manifest['geoip-cn.mrs'], raw + 'meta-rules-dat/' + rules + '/geo/geoip/cn.mrs'],
   ['geosite-cn.mrs', manifest['geosite-cn.mrs'], raw + 'meta-rules-dat/' + rules + '/geo/geosite/cn.mrs'],
@@ -59,10 +66,13 @@ function archive(name, digest, url, cache, stage) {
 function engine(digest, url, cache, stage) {
   let binary
   try {
-    binary = gunzipSync(archive('mihomo.gz', digest, url, cache, stage))
+    const data = archive(source, digest, url, cache, stage)
+    binary = windows
+      ? execFileSync(join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xOf', '-', 'mihomo-windows-amd64-v1.exe'], { input: data, maxBuffer: 64 * 1024 * 1024 })
+      : gunzipSync(data)
   } catch (error) {
     if (!process.env.TITORA_MIHOMO_ARCHIVES || error.code !== 'ENOENT') throw error
-    binary = readFileSync(join(process.env.TITORA_MIHOMO_ARCHIVES, 'mihomo'))
+    binary = readFileSync(join(process.env.TITORA_MIHOMO_ARCHIVES, executable))
   }
   if (createHash('sha256').update(binary).digest('hex') !== target.binary) throw new Error('Checksum mismatch: mihomo')
   return binary
@@ -77,7 +87,7 @@ module.exports = function bundleMihomo(resources) {
   try {
     for (const [name, digest, url] of files) {
       const cache = join(resources, '.archives')
-      if (name === 'mihomo.gz') writeFileSync(join(stage, 'mihomo'), engine(digest, url, cache, stage), { mode: 0o755 })
+      if (name === source) writeFileSync(join(stage, executable), engine(digest, url, cache, stage), { mode: 0o755 })
       else writeFileSync(join(stage, name), archive(name, digest, url, cache, stage))
     }
     writeFileSync(join(stage, 'sources.txt'), [
@@ -85,10 +95,10 @@ module.exports = function bundleMihomo(resources) {
       'https://github.com/MetaCubeX/meta-rules-dat/tree/' + rules,
       ...files.map(([, hash, url]) => hash + '  ' + url),
     ].join('\n'))
-    const report = execFileSync(join(stage, 'mihomo'), ['-v'], { encoding: 'utf8', timeout: 5000 })
+    const report = execFileSync(join(stage, executable), ['-v'], { encoding: 'utf8', timeout: 5000 })
     if (!report.includes('Mihomo Meta ' + version + ' ' + target.report)) throw new Error('Unexpected Mihomo version')
     // Same-volume rename preserves open file handles on the previous inode.
-    for (const name of [...files.slice(1).map(([name]) => name), 'sources.txt', 'mihomo']) {
+    for (const name of [...files.slice(1).map(([name]) => name), 'sources.txt', executable]) {
       renameSync(join(stage, name), join(dir, name))
     }
   } finally {
