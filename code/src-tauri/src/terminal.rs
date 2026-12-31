@@ -308,6 +308,29 @@ impl Flow {
 }
 
 // A PTY can split one UTF-8 character across reads. Preserve only the incomplete suffix.
+// portable-pty creates a ConPTY with INHERIT_CURSOR. Its initial cursor
+// query must be answered even for background tabs that have no xterm yet.
+// Consume only that first query. Subsequent queries belong to the renderer.
+#[cfg(any(windows, test))]
+fn conpty_start(mut reader: impl Read, input: mpsc::SyncSender<String>) -> impl Read {
+    const QUERY: &[u8] = b"\x1b[6n";
+    let mut prefix = Vec::with_capacity(QUERY.len());
+    for &next in QUERY {
+        let mut byte = [0];
+        if reader.read_exact(&mut byte).is_err() {
+            break;
+        }
+        prefix.push(byte[0]);
+        if byte[0] != next {
+            break;
+        }
+    }
+    if prefix == QUERY && input.try_send("\x1b[1;1R".to_owned()).is_ok() {
+        prefix.clear();
+    }
+    std::io::Cursor::new(prefix).chain(reader)
+}
+
 fn read_output(mut reader: impl Read, flow: &Arc<Flow>) {
     let mut bytes = [0u8; 16384];
     let mut carry = 0;
@@ -652,6 +675,10 @@ fn start(
         crate::system_binary(r"WindowsPowerShell\v1.0\powershell.exe")
             .map_err(|_| "PowerShell unavailable")?,
     );
+    #[cfg(all(windows, debug_assertions))]
+    if std::env::var_os("TITORA_TAURI_SMOKE").is_some() {
+        cmd.args(["-NoLogo", "-NoProfile"]);
+    }
     let cli = engine.map(Engine::resolve_launch).transpose()?;
     let executable = cli.as_ref().map(|launch| launch.path.as_path());
     if resume && engine.is_none() {
@@ -700,7 +727,12 @@ fn start(
     let (stop, shutdown) = mpsc::channel();
     let eof = stop.clone();
     *flow.recording.lock().unwrap() = recording;
+    let (input, rx) = mpsc::sync_channel::<String>(512);
+    #[cfg(windows)]
+    let cursor = input.clone();
     thread::spawn(move || {
+        #[cfg(windows)]
+        let reader = conpty_start(reader, cursor);
         let mut reader = reader;
         read_output(&mut reader, &output);
         // ConPTY may flush output synchronously in ClosePseudoConsole.
@@ -711,7 +743,6 @@ fn start(
         output.recording.lock().unwrap().take();
         let _ = eof.send(Wake::OutputClosed);
     });
-    let (input, rx) = mpsc::sync_channel::<String>(512);
     let interactive = flow.clone();
     thread::spawn(move || {
         while let Ok(data) = rx.recv() {

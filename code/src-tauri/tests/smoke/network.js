@@ -127,6 +127,7 @@ window.checkNetwork = async waitFor => {
     const token = id()
     const off = pty.subscribe(shell.id, token, data => {
       output += data
+      if (windows && data.includes('\x1b[6n')) pty.write(shell.id, '\x1b[1;1R')
       pty.consumed(shell.id, token, data.length)
     })
     const check = async last => {
@@ -135,6 +136,10 @@ window.checkNetwork = async waitFor => {
       await waitFor(() => output.includes('198.51.100.' + last), 'desktop shell exit ' + last)
     }
     try {
+      if (windows) {
+        step('wait for PowerShell prompt')
+        await waitFor(() => output.includes('PS ') && output.includes('>'), 'PowerShell prompt')
+      }
       step('first exit')
       await check(1)
       const version = (await network.state()).version
@@ -155,6 +160,7 @@ window.checkNetwork = async waitFor => {
       await check(2)
     } finally {
       off()
+      if (windows) step('PowerShell output length ' + output.length)
       step('close PowerShell')
       await pty.killAll()
     }

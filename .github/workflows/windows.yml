@@ -68,6 +68,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop verified_exit_can_choose
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop conpty_replies
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop workspace::tests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop browser::
@@ -89,7 +91,6 @@ jobs:
           python -u tests/bench/windows-installed.py
       - name: Verify the installed TUN configuration
         timeout-minutes: 3
-        if: always() && !cancelled()
         run: |
           powershell.exe -NoProfile -File tests/bench/windows-tun.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

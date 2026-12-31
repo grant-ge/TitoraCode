@@ -1,6 +1,28 @@
 use super::*;
 use std::io;
 
+#[test]
+fn conpty_replies_only_to_initial_cursor_query() {
+    for (source, expected, response) in [
+        ("\x1b[6nPS> \x1b[6n", "PS> \x1b[6n", true),
+        ("PS> \x1b[6n", "PS> \x1b[6n", false),
+        ("\x1b[?9001h", "\x1b[?9001h", false),
+        ("\x1b[", "\x1b[", false),
+        ("", "", false),
+    ] {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let mut output = String::new();
+        conpty_start(source.as_bytes(), tx)
+            .read_to_string(&mut output)
+            .unwrap();
+        assert_eq!(output, expected);
+        assert_eq!(
+            rx.try_recv().ok().as_deref(),
+            response.then_some("\x1b[1;1R")
+        );
+    }
+}
+
 fn decode(body: InvokeResponseBody) -> String {
     match body {
         InvokeResponseBody::Json(data) => serde_json::from_str(&data).unwrap(),
