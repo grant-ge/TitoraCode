@@ -15,7 +15,7 @@ mod system;
 mod tunnel;
 #[cfg(any(target_os = "linux", test))]
 mod uplink;
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) use tunnel::route_process::recover_desktop;
 mod vault;
 
@@ -127,7 +127,7 @@ impl Network {
                         && std::path::Path::new(titora_tunnel::SERVICE).exists()))
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn browser_needs_choice(&self) -> bool {
         let d = self.data.lock().unwrap();
         d.live.is_none()

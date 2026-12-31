@@ -22,13 +22,13 @@ Copy-Item "$wt\wintun\bin\amd64\wintun.dll" "$root\mihomo\wintun.dll"
 Copy-Item "$wt\wintun\LICENSE.txt" "$root\mihomo\Wintun-LICENSE.txt"
 Copy-Item "$wv\build\native\x64\WebView2Loader.dll" $out
 Copy-Item "$wv\lib\net462\Microsoft.Web.WebView2.Core.dll","$wv\lib\net462\Microsoft.Web.WebView2.WinForms.dll" $out
-Copy-Item "$wv\LICENSE.txt" "$out\WebView2-LICENSE.txt"
+Get-ChildItem $wv -Filter "*license*" -File | ForEach-Object { Copy-Item $_.FullName "$out\WebView2-LICENSE.txt" }
 Copy-Item 'src-tauri\src\browser\home.html' $out
 $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
 $csc = & $vswhere -latest -products '*' -find 'MSBuild\Current\Bin\Roslyn\csc.exe' | Select-Object -First 1
 if (!$csc) { throw 'Install Visual Studio Build Tools with Roslyn' }
 $common = @('/nologo','/platform:x64','/optimize+','/deterministic','/utf8output','/codepage:65001','/r:System.Web.Extensions.dll')
-& $csc @common /target:exe "/out:$out\TitoraRoute.exe" "$PSScriptRoot\Route.cs"
+& $csc @common /target:winexe "/out:$out\TitoraRoute.exe" "$PSScriptRoot\Route.cs"
 if ($LASTEXITCODE) { throw 'Route build failed' }
 & $csc @common /target:winexe "/out:$out\TitoraBrowser.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$out\Microsoft.Web.WebView2.Core.dll" "/r:$out\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\Browser.cs"
 if ($LASTEXITCODE) { throw 'Browser build failed' }

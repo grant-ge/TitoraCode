@@ -145,6 +145,8 @@ fn main() {
             desktop::desktop_acknowledge,
             #[cfg(target_os = "linux")]
             browser::linux::browser_default,
+            #[cfg(windows)]
+            browser::windows::browser_default,
             browser::browser_open,
             browser::browser_instances,
             browser::browser_remove_instance,
@@ -208,7 +210,7 @@ fn main() {
             pty_kill_all,
         ])
         .setup(move |app| {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(windows,target_os = "linux"))]
             network::recover_desktop();
             let root = app.path().app_local_data_dir()?.join("workspace-v1");
             #[cfg(debug_assertions)]
@@ -247,6 +249,11 @@ fn main() {
                     return Ok(());
                 }
             }
+            #[cfg(windows)]
+            let instance=match browser::windows::Instance::acquire(&root)? {
+                Some(owner)=>owner,
+                None=>std::process::exit(0),
+            };
             let builder = workspace_builder(app.handle())?;
             #[cfg(debug_assertions)]
             let builder = if std::env::var_os("TITORA_TAURI_SMOKE").is_some() {
@@ -341,6 +348,8 @@ fn main() {
                 builder
             };
             let _window = builder.build()?;
+            #[cfg(windows)]
+            instance.start(app.handle().clone());
             #[cfg(target_os = "macos")]
             {
                 desktop::install(&_window)?;

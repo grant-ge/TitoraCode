@@ -29,7 +29,6 @@ jobs:
           cache-on-failure: true
       - run: npm ci --registry=https://registry.npmjs.org
       - run: npm run tauri:ui
-      - run: cargo check --locked --manifest-path src-tauri/Cargo.toml --tests
       - run: npx --no-install tsc --noEmit
       - run: npm test
       - name: Build and check Windows helpers
@@ -37,6 +36,7 @@ jobs:
           npm run tauri:assets
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           ./helper/windows/build.ps1
+      - run: cargo check --locked --manifest-path src-tauri/Cargo.toml --tests
       - name: Build Windows NSIS
         run: npm run pack
       - uses: actions/upload-artifact@v4

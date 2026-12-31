@@ -26,16 +26,18 @@ function DefaultBrowser() {
 
   useEffect(() => {
     let active = true
-    defaults.check().then(current => {
+    const check = () => defaults.check().then(current => {
       if (active) setStatus(current ? 'current' : 'other')
     }).catch(() => { if (active) setStatus('error') })
-    return () => { active = false }
+    void check()
+    window.addEventListener('focus', check)
+    return () => { active = false; window.removeEventListener('focus', check) }
   }, [defaults])
 
   const update = async () => {
     setStatus('loading')
     try {
-      setStatus(await defaults.set() ? 'current' : 'error')
+      setStatus(await defaults.set() ? 'current' : window.api.platform === 'win32' ? 'other' : 'error')
     } catch { setStatus('error') }
   }
 

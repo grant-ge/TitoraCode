@@ -15,6 +15,7 @@
       "webviewInstallMode": {"type":"downloadBootstrapper","silent":true},
       "nsis": {
         "installMode": "perMachine",
+        "installerHooks": "../helper/windows/installer.nsh",
         "languages": ["English","SimpChinese"],
         "displayLanguageSelector": true
       }

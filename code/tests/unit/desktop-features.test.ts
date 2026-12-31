@@ -51,7 +51,7 @@ it.each(Object.values(targets))('checks the $platform desktop API against the sh
   })
   await import('../../src/renderer/tauri/entry')
   expect(invoke).toHaveBeenCalledWith('host_info')
-  const features = { ...shared, ...(platform === 'linux' && { defaultBrowser: 'check set' }), ...(network && withNetwork), ...(mac && macOnly) }
+  const features = { ...shared, ...((platform === 'linux' || platform === 'win32') && { defaultBrowser: 'check set' }), ...(network && withNetwork), ...(mac && macOnly) }
   const methods = Object.entries(window.api).flatMap(([key, value]) => {
     if (typeof value === 'function') return [key]
     if (!value || typeof value !== 'object') return []
@@ -63,7 +63,7 @@ it.each(Object.values(targets))('checks the $platform desktop API against the sh
   expect(invoke).toHaveBeenLastCalledWith('cli_choose', { engine: 'claude', reset: false })
   await window.api.cli.diagnose('codex')
   expect(invoke).toHaveBeenLastCalledWith('cli_diagnose', { engine: 'codex' })
-  if (platform === 'linux') {
+  if (platform === 'linux' || platform === 'win32') {
     await window.api.defaultBrowser!.check()
     expect(invoke).toHaveBeenLastCalledWith('browser_default', { set: false })
     await window.api.defaultBrowser!.set()

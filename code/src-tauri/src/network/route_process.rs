@@ -44,6 +44,29 @@ pub(crate) fn recover_desktop() {
     });
 }
 
+#[cfg(windows)]
+pub(crate) fn recover_desktop() {
+    if super::super::isolated() {
+        return;
+    }
+    if let Some(helper) = crate::windows_resource("windows/TitoraRoute.exe") {
+        tauri::async_runtime::spawn(async move {
+            let _ = timeout(
+                Duration::from_secs(8),
+                Command::new(helper)
+                    .arg("--recover")
+                    .creation_flags(0x08000000)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .kill_on_drop(true)
+                    .status(),
+            )
+            .await;
+        });
+    }
+}
+
 pub(super) struct Transport {
     child: Child,
     released: bool,

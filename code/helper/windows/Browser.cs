@@ -32,7 +32,16 @@ sealed class Browser : ApplicationContext {
     string T(string zh,string en) => first.chinese ? zh : en;
 
     [STAThread]
-    static void Main() {
+    static void Main(string[] args) {
+        if (args.Length == 1 && args[0] == "--default") {
+            foreach(var scheme in new[]{"http","https"}) {
+                using(var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\"+scheme+@"\UserChoice")) {
+                    if ((key?.GetValue("ProgId") as string)!="TitoraCode.URL") Environment.ExitCode=1;
+                }
+            }
+            return;
+        }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         var app = new Browser();

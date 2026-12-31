@@ -67,9 +67,11 @@ function engine(digest, url, cache, stage) {
   let binary
   try {
     const data = archive(source, digest, url, cache, stage)
-    binary = windows
-      ? execFileSync(join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xOf', '-', 'mihomo-windows-amd64-v1.exe'], { input: data, maxBuffer: 64 * 1024 * 1024 })
-      : gunzipSync(data)
+    if (windows) {
+      const zip = join(stage, 'core.zip')
+      writeFileSync(zip, data)
+      binary = execFileSync(join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xOf', zip], { maxBuffer: 64 * 1024 * 1024 })
+    } else binary = gunzipSync(data)
   } catch (error) {
     if (!process.env.TITORA_MIHOMO_ARCHIVES || error.code !== 'ENOENT') throw error
     binary = readFileSync(join(process.env.TITORA_MIHOMO_ARCHIVES, executable))
