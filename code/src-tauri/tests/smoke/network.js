@@ -56,7 +56,8 @@ window.checkNetwork = async waitFor => {
       }
     }
   }
-  if (window.api.platform === 'linux') {
+  const windows = window.api.platform === 'win32'
+  if (window.api.platform === 'linux' || windows) {
     assert(window.api.deviceTunnel && window.api.browser, 'Linux desktop capabilities')
     profile.region = 'exit'
     const delays = await nodes.measure(id(), catalog.id, 'nodes', undefined, () => {})
@@ -67,7 +68,7 @@ window.checkNetwork = async waitFor => {
     await checkProfiles()
     assert((await network.state()).regional.timeZone === 'Asia/Tokyo', 'Linux exit time zone')
     const checkTool = async (zone, expected) => {
-      if (window.testProjects) return
+      if (window.testProjects || windows) return
       const info = await window.api.cli.getInfo('codex', false)
       assert(info.source === 'auto' && info.path.includes('/titora-cli-fixture-'), 'isolated CLI fixture')
       const result = await window.api.cli.diagnose('codex')
@@ -86,13 +87,15 @@ window.checkNetwork = async waitFor => {
     assert(ms?.textContent.endsWith(' ms') && ms.getBoundingClientRect().right <= field('open-browser').getBoundingClientRect().left, 'toolbar latency visible')
     click('network-indicator')
     await waitFor(() => field('scope-system') && field('scope-tun'), 'Linux scope controls')
-    click('scope-system')
-    await apply()
-    await waitFor(() => field('active-scope')?.dataset.scope === 'system', 'system proxy enabled')
-    await waitFor(() => !field('scope-app').disabled, 'scope control ready')
-    click('scope-app')
-    await apply()
-    await waitFor(() => field('active-scope')?.dataset.scope === 'app', 'system proxy released')
+    if (!windows) {
+      click('scope-system')
+      await apply()
+      await waitFor(() => field('active-scope')?.dataset.scope === 'system', 'system proxy enabled')
+      await waitFor(() => !field('scope-app').disabled, 'scope control ready')
+      click('scope-app')
+      await apply()
+      await waitFor(() => field('active-scope')?.dataset.scope === 'app', 'system proxy released')
+    }
     click('network-indicator')
     document.querySelector('[data-testid="open-browser"]').click()
     const untilOpen = performance.now() + 5000
@@ -103,10 +106,12 @@ window.checkNetwork = async waitFor => {
     // A second request must reach the same process after the home page.
     await success(window.api.browser.open('http://exit.test/browser'), 'open Linux browser')
     assert(await window.api.browser.hasWindows(), 'browser owner active')
-    await success(window.api.deviceRoute(true, true), 'GNOME proxy with in-memory settings')
-    assert((await network.state()).appProxy.tunnel.system, 'system proxy active')
-    assert(!(await window.api.deviceRoute(true, false)).success, 'TUN cannot overlap desktop proxy')
-    await success(window.api.deviceRoute(false), 'restore GNOME settings')
+    if (!windows) {
+      await success(window.api.deviceRoute(true, true), 'GNOME proxy with in-memory settings')
+      assert((await network.state()).appProxy.tunnel.system, 'system proxy active')
+      assert(!(await window.api.deviceRoute(true, false)).success, 'TUN cannot overlap desktop proxy')
+      await success(window.api.deviceRoute(false), 'restore GNOME settings')
+    }
     await window.api.browser.closeAll()
     assert(!await window.api.browser.hasWindows(), 'browser closed')
     const shell = await pty.create({ cwd: window.testProject })
@@ -119,7 +124,7 @@ window.checkNetwork = async waitFor => {
     })
     const check = async last => {
       output = ''
-      pty.write(shell.id, '/usr/bin/curl -q -fsS --max-time 3 http://exit.test/ip\r')
+      pty.write(shell.id, (windows ? 'curl.exe' : '/usr/bin/curl') + ' -q -fsS --max-time 3 http://exit.test/ip\r')
       await waitFor(() => output.includes('198.51.100.' + last), 'Linux shell exit ' + last)
     }
     try {
@@ -423,7 +428,7 @@ window.checkNetwork = async waitFor => {
   })
   async function checkShell(last) {
     output = ''
-    pty.write(shell.id, '/usr/bin/curl -q -fsS --max-time 3 http://exit.test/ip\r')
+    pty.write(shell.id, (windows ? 'curl.exe' : '/usr/bin/curl') + ' -q -fsS --max-time 3 http://exit.test/ip\r')
     await waitFor(() => output.includes('198.51.100.' + last), 'shell via exit ' + last)
   }
   await checkShell(1)

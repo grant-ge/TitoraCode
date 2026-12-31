@@ -100,7 +100,7 @@ fn keychain(_: &str, _: bool) -> Result<Vec<u8>, String> {
 }
 
 impl Vault {
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(test, any(windows, target_os = "linux")))]
     pub(super) fn test_keyring(path: PathBuf, service: &'static str) -> Self {
         Self {
             service,

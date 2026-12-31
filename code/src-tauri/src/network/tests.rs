@@ -264,6 +264,32 @@ fn arbitrary_binary_is_not_a_bundled_engine() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_profile_key_round_trip() {
+    use windows_sys::Win32::Security::Credentials::{CredDeleteW, CRED_TYPE_GENERIC};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("network.enc");
+    let service: &'static str =
+        Box::leak(format!("com.titora.tests.{}", Uuid::new_v4()).into_boxed_str());
+    let reopen = || Vault::test_keyring(path.clone(), service);
+    let mut book = Library::default();
+    book.put(snapshot(), true).unwrap();
+    reopen().save(&book).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let round_trip = reopen().load();
+    let name: Vec<_> = format!("{service}.profiles-v2\0").encode_utf16().collect();
+    // SAFETY: remove only this test's random credential via a terminated name.
+    assert_ne!(
+        unsafe { CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) },
+        0
+    );
+    assert!(!String::from_utf8_lossy(&bytes).contains("private-material"));
+    assert_eq!(round_trip.unwrap().unwrap().summary(), book.summary());
+    assert!(matches!(reopen().load(),Err(e) if e=="keychain_unavailable"));
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires a disposable Secret Service desktop session"]

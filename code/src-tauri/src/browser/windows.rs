@@ -55,6 +55,7 @@ async fn dispatch(app: &AppHandle, request: &str) {
         }
     }
     let url = (request != "home").then(|| request.to_owned());
+    // SAFETY: the language query takes no pointers or handles.
     let zh = unsafe { GetUserDefaultUILanguage() } & 0x3ff == 4;
     if browser_open(app.clone(), url, zh, None, None)
         .await

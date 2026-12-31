@@ -39,9 +39,34 @@ jobs:
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml --tests
       - name: Build Windows NSIS
         run: npm run pack
+      - name: Install the x64 package and exercise the desktop
+        run: |
+          $files = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe)
+          if ($files.Length -ne 1) { throw 'Expected one NSIS installer' }
+          $proc = Start-Process -FilePath $files[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Installation failed $($proc.ExitCode)" }
+          python -u tests/bench/windows-installed.py
+      - name: Verify Windows Credential Manager and the native browser protocol
+        if: always() && !cancelled()
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop windows_profile_key_round_trip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin titora-desktop browser::
+      - name: Exercise subscriptions, local exits, PowerShell and rollback
+        if: always() && !cancelled()
+        run: |
+          $env:TITORA_NETWORK_ONLY = '1'
+          node tests/bench/tauri-network.cjs
+      - name: Prepare verified installer
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $name = "TitoraCode-$version-windows-x64-setup.exe"
+          New-Item -Type Directory -Path verified | Out-Null
+          Copy-Item src-tauri/target/release/bundle/nsis/*.exe "verified/$name"
+          "$((Get-FileHash "verified/$name").Hash.ToLower())  $name" | Set-Content verified/SHA256SUMS.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
-          name: TitoraCode-Windows-x64-under-test
-          path: code/src-tauri/target/release/bundle/nsis/*.exe
+          name: TitoraCode-Windows-x64
+          path: code/verified/
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 14

@@ -16,7 +16,7 @@ const run = (command, args) => {
 if (network && mode !== 'build') require('./bundle-mihomo')('dist/tauri-assets')
 if (process.platform === 'win32' && mode !== 'build') {
   require('./bundle-mihomo')('dist/tauri-assets')
-  run('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', 'helper/windows/build.ps1'])
+  run('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File', 'helper/windows/build.ps1'])
 }
 if (mode === 'dev') {
   run(process.execPath, [process.env.npm_execpath, 'run', 'tauri:ui'])
