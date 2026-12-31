@@ -97,7 +97,7 @@ impl Regional {
         self.definition().map_or("auto", |r| &r.id)
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pub(crate) fn locale(self) -> &'static str {
         self.definition().map_or("", |r| &r.locale)
     }

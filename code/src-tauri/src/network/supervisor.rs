@@ -26,12 +26,16 @@ fn write(path: PathBuf, bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(unix)]
 mod owner;
+#[cfg(windows)]
+mod windows;
 #[cfg(unix)]
 pub use owner::Supervisor;
+#[cfg(windows)]
+pub use windows::{watch, Supervisor};
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub struct Supervisor;
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 impl Supervisor {
     pub fn spawn(_: &Path, _: [&str; 3]) -> io::Result<Self> {
         Err(io::ErrorKind::Unsupported.into())
@@ -100,8 +104,21 @@ pub fn run() -> Result<(), String> {
         }
     }
     drop(pipe);
-    let mut core = Command::new(binary)
-        .env_clear()
+    let mut command = Command::new(binary);
+    command.env_clear();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command
+            .creation_flags(0x08000000)
+            .env(
+                "SystemRoot",
+                std::env::var_os("SystemRoot").ok_or("core_failed")?,
+            )
+            .env("TEMP", path)
+            .env("TMP", path);
+    }
+    let mut core = command
         .env("HOME", path)
         .current_dir(path)
         .arg("-d")
@@ -145,5 +162,5 @@ fn watch(mut output: std::process::ChildStdout) {
 }
 
 // Never run a core unsupervised.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn watch(_: std::process::ChildStdout) {}

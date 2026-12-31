@@ -68,7 +68,9 @@ pub fn check_binary(path: &Path) -> Result<(), String> {
         .map(|b| format!("{b:02x}"))
         .collect();
     let manifest: Value = serde_json::from_str(MANIFEST).map_err(|_| "core_invalid")?;
-    let key = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    let key = if cfg!(windows) {
+        "windows-amd64"
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         "linux-amd64"
     } else {
         "mihomo"
@@ -121,7 +123,7 @@ impl Core {
     }
     #[cfg(debug_assertions)]
     pub fn crash_for_test(&self) {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if let Some(owner) = self.child.lock().unwrap().as_mut() {
             owner.crash_for_test();
         }
@@ -162,6 +164,13 @@ impl Core {
         let secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let probe_key = Uuid::new_v4().simple().to_string();
         let mut cfg = config(profile, control, &secret, active.map(|(p, _)| (port, p)))?;
+        #[cfg(windows)]
+        if !super::isolated() {
+            // Bind the unprivileged first hop before TUN can replace the
+            // default route. The physical adapter is selected by IP Helper.
+            let adapter = super::windows_adapter()?;
+            cfg["interface-name"] = json!(adapter);
+        }
         let mut reserved = vec![];
         let mut exports = None;
         if let Some((password, settings)) = active {

@@ -648,7 +648,10 @@ fn start(
     let mut cmd =
         CommandBuilder::new(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
     #[cfg(windows)]
-    let mut cmd = CommandBuilder::new("powershell.exe");
+    let mut cmd = CommandBuilder::new(
+        crate::system_binary(r"WindowsPowerShell\v1.0\powershell.exe")
+            .map_err(|_| "PowerShell unavailable")?,
+    );
     let cli = engine.map(Engine::resolve_launch).transpose()?;
     let executable = cli.as_ref().map(|launch| launch.path.as_path());
     if resume && engine.is_none() {

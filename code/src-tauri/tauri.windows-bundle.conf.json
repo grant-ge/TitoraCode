@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "../dist/tauri-assets/mihomo/": "mihomo/",
+      "../dist/tauri-assets/windows/": "windows/"
+    }
+  }
+}

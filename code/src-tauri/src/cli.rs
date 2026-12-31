@@ -39,6 +39,37 @@ fn system_path() -> OsString {
             local::additional_paths(&home, &mut paths);
         }
     }
+    #[cfg(windows)]
+    {
+        if let Some(home) = std::env::home_dir() {
+            paths.push(home.join(".local/bin"));
+            paths.push(home.join(".cargo/bin"));
+        }
+        if let Some(data) = std::env::var_os("APPDATA") {
+            paths.push(PathBuf::from(data).join("npm"));
+        }
+        paths.retain(|p| p.is_absolute());
+        let mut native = Vec::new();
+        for dir in paths.iter().take(128) {
+            let modules = dir.join("node_modules");
+            for root in [
+                "@openai/codex",
+                "@openai/codex-win32-x64",
+                "@openai/codex/node_modules/@openai/codex-win32-x64",
+            ] {
+                let vendor = modules.join(root).join("vendor/x86_64-pc-windows-msvc");
+                native.push(vendor.join("codex"));
+                native.push(vendor.join("path"));
+            }
+            for root in [
+                "@anthropic-ai/claude-code-win32-x64",
+                "@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-win32-x64",
+            ] {
+                native.push(modules.join(root));
+            }
+        }
+        paths.extend(native.into_iter().filter(|d| d.is_dir()));
+    }
     let mut seen = std::collections::HashSet::new();
     paths.retain(|path| std::env::join_paths([path]).is_ok() && seen.insert(path.clone()));
     std::env::join_paths(paths).unwrap_or_default()
@@ -141,6 +172,8 @@ pub fn desktop_session(mut set: impl FnMut(&str, &std::ffi::OsStr)) {
 
 fn build_command(path: PathBuf, _user_profile: bool) -> Command {
     let mut cmd = Command::new(&path);
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
     cmd.env_clear();
     launch_environment(Some(&path), |k, v| {
         cmd.env(k, v);

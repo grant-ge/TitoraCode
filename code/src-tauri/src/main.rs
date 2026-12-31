@@ -233,7 +233,7 @@ fn main() {
             #[cfg(not(debug_assertions))]
             let assets = app.path().resource_dir()?;
             app.manage(Arc::new(Network::new(
-                assets.join("mihomo/mihomo"),
+                assets.join("mihomo/mihomo").with_extension(std::env::consts::EXE_EXTENSION),
                 root.clone(),
             )));
             app.manage(updates::Updates::new(root.join("updates-v1"), &app.config().identifier, app.package_info().version.clone()));
@@ -390,4 +390,26 @@ fn main() {
         }
         _ => {}
     });
+}
+
+#[cfg(windows)]
+fn system_binary(relative: &str) -> std::io::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buf = [0u16; 32768];
+    // SAFETY: GetSystemDirectoryW writes at most the specified buffer length.
+    let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if len == 0 || len >= buf.len() {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])).join(relative))
+}
+
+#[cfg(windows)]
+fn windows_resource(relative: &str) -> Option<std::path::PathBuf> {
+    #[cfg(debug_assertions)]
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dist/tauri-assets");
+    #[cfg(not(debug_assertions))]
+    let root = std::env::current_exe().ok()?.parent()?.to_owned();
+    Some(root.join(relative))
 }

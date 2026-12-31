@@ -1,5 +1,5 @@
 //! The child owns changes for exactly as long as the host pipe stays open.
-//! pkexec prompts only for a TUN lease, never for desktop proxy settings.
+//! Linux uses pkexec and Windows uses UAC only for TUN, never for system proxy.
 use super::{wire, Result, LOST, UNAVAILABLE, UNCONFIRMED};
 use std::{process::Stdio, time::Duration};
 use tokio::{
@@ -9,8 +9,10 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+#[cfg(target_os = "linux")]
 const HELPER: &str = "/usr/lib/titora-code/route";
 
+#[cfg(target_os = "linux")]
 fn gnome() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP")
         .unwrap_or_default()
@@ -18,6 +20,7 @@ fn gnome() -> bool {
         .any(|v| v.eq_ignore_ascii_case("gnome"))
 }
 
+#[cfg(target_os = "linux")]
 fn desktop(action: &str) -> Command {
     let mut cmd = Command::new("/usr/bin/python3");
     cmd.args(["-I", "-c", include_str!("linux_route.py"), action]);
@@ -26,6 +29,7 @@ fn desktop(action: &str) -> Command {
 
 // Logout can kill the owner before it sees EOF. The unprivileged recovery
 // process takes the same lock as a new lease and can only undo saved changes.
+#[cfg(target_os = "linux")]
 pub(crate) fn recover_desktop() {
     if !gnome() || super::super::isolated() {
         return;
@@ -53,7 +57,22 @@ impl Transport {
         recover_port: Option<u16>,
     ) -> Result<Self> {
         let system = wire::system_port(frame).is_some();
+        #[cfg(windows)]
+        let state = None;
+        #[cfg(windows)]
+        let mut cmd = {
+            if recover_port.is_some() || super::super::isolated() {
+                return Err(UNAVAILABLE.into());
+            }
+            let mut c = Command::new(
+                crate::windows_resource("windows/TitoraRoute.exe").ok_or(UNAVAILABLE)?,
+            );
+            c.creation_flags(0x08000000);
+            c
+        };
+        #[cfg(target_os = "linux")]
         let mut state = None;
+        #[cfg(target_os = "linux")]
         let mut cmd = if system {
             let mut cmd = desktop("desktop");
             if let Some(port) = recover_port {

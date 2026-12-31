@@ -1,5 +1,5 @@
 pub mod access;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod browser_route;
 mod core;
 mod gateway;
@@ -16,7 +16,7 @@ mod tunnel;
 #[cfg(any(target_os = "linux", test))]
 mod uplink;
 #[cfg(target_os = "linux")]
-pub(crate) use tunnel::linux::recover_desktop;
+pub(crate) use tunnel::route_process::recover_desktop;
 mod vault;
 
 use self::library::{Key, Library};
@@ -44,7 +44,7 @@ fn isolated() -> bool {
 
 const SUPPORTED: bool = cfg!(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64")
+    all(any(windows, target_os = "linux"), target_arch = "x86_64")
 ));
 
 struct Live {
@@ -117,7 +117,10 @@ impl Network {
     }
 
     pub fn tunnel_capable(&self) -> bool {
-        cfg!(all(target_os = "linux", target_arch = "x86_64")) && self.available()
+        cfg!(all(
+            any(windows, target_os = "linux"),
+            target_arch = "x86_64"
+        )) && self.available()
             || cfg!(target_os = "macos")
                 && (isolated()
                     || (self.binary == std::path::Path::new(titora_tunnel::USER_CORE)
@@ -985,3 +988,47 @@ pub async fn network_action(
 
 #[cfg(test)]
 mod tests;
+
+// Run on the core startup worker. Never accept an interface from a profile.
+#[cfg(windows)]
+fn windows_adapter() -> Result<String, String> {
+    use std::{
+        io::Read,
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+        time::Instant,
+    };
+    const ERR: &str = "tun_uplink";
+    let mut helper = Command::new(crate::windows_resource("windows/TitoraRoute.exe").ok_or(ERR)?)
+        .arg("--uplink")
+        .creation_flags(0x08000000)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| ERR)?;
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        match helper.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = helper.kill();
+                let _ = helper.wait();
+                return Err(ERR.into());
+            }
+        }
+    }
+    let mut name = String::new();
+    helper
+        .stdout
+        .take()
+        .unwrap()
+        .take(1025)
+        .read_to_string(&mut name)
+        .map_err(|_| ERR)?;
+    if name.is_empty() || name.len() > 1024 || name.chars().any(char::is_control) {
+        return Err(ERR.into());
+    }
+    Ok(name)
+}

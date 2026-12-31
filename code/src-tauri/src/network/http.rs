@@ -38,8 +38,17 @@ async fn fetch(
     if let Some(proxy) = proxy {
         settings.push_str(&format!("proxy = \"{}\"\n", escape(proxy)))
     }
+    #[cfg(not(windows))]
     let mut cmd = Command::new("/usr/bin/curl");
-    cmd.env_clear().kill_on_drop(true).args([
+    #[cfg(windows)]
+    let mut cmd = Command::new(crate::system_binary("curl.exe").map_err(|_| "request_failed")?);
+    cmd.env_clear();
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000).env(
+        "SystemRoot",
+        std::env::var_os("SystemRoot").ok_or("request_failed")?,
+    );
+    cmd.kill_on_drop(true).args([
         "-q",
         "--silent",
         "--globoff",
@@ -127,7 +136,7 @@ pub async fn verify(proxy: Option<&str>, expected: &str) -> Result<Probe, String
     verify_exit(
         proxy,
         expected,
-        cfg!(target_os = "linux") && proxy.is_none(),
+        cfg!(any(windows, target_os = "linux")) && proxy.is_none(),
     )
     .await
 }

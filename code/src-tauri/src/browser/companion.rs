@@ -16,6 +16,14 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const ERROR: &str = "browser_unavailable";
+#[cfg(windows)]
+pub fn enabled(_: &str) -> bool {
+    executable().is_some()
+}
+#[cfg(windows)]
+fn executable() -> Option<std::path::PathBuf> {
+    crate::windows_resource("windows/TitoraBrowser.exe").filter(|p| p.is_file())
+}
 
 #[cfg(target_os = "linux")]
 pub fn enabled(_: &str) -> bool {
@@ -169,6 +177,8 @@ fn directory(root: &Path, key: Option<Uuid>) -> std::path::PathBuf {
     let engine = "browser-molio-v1";
     #[cfg(target_os = "linux")]
     let engine = "browser-webkit-v1";
+    #[cfg(windows)]
+    let engine = "browser-webview2-v1";
     match key {
         None => root.join(engine),
         Some(id) => root
@@ -427,10 +437,24 @@ async fn own(
         include_str!("linux.py"),
         include_str!("home.html"),
     ]);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x08000000);
+        for (key, _) in std::env::vars_os() {
+            if key
+                .to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with("WEBVIEW2_")
+            {
+                cmd.env_remove(key);
+            }
+        }
+    }
+    #[cfg(not(windows))]
     cmd.env_clear()
         .env("PATH", "/usr/bin:/bin")
-        .env("MallocNanoZone", "0")
-        .stdin(Stdio::piped())
+        .env("MallocNanoZone", "0");
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
@@ -597,6 +621,7 @@ mod tests {
         child.kill().await.unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn deleting_one_profile_preserves_the_others_and_rejects_symlinks() {
         let root = tempfile::tempdir().unwrap();

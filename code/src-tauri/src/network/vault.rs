@@ -94,7 +94,7 @@ fn keychain(service: &str, create: bool) -> Result<Vec<u8>, String> {
     Ok(key.to_vec())
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn keychain(_: &str, _: bool) -> Result<Vec<u8>, String> {
     Err("keychain_unavailable".into())
 }
@@ -213,4 +213,46 @@ impl Vault {
         file.persist(&self.path).map_err(|_| "storage_error")?;
         Ok(())
     }
+}
+
+#[cfg(windows)]
+fn keychain(service: &str, create: bool) -> Result<Vec<u8>, String> {
+    use windows_sys::Win32::{
+        Foundation::{GetLastError, ERROR_NOT_FOUND},
+        Security::Credentials::*,
+    };
+    const ERR: &str = "keychain_unavailable";
+    let mut name: Vec<_> = format!("{service}.profiles-v2\0").encode_utf16().collect();
+    let mut found = std::ptr::null_mut();
+    // SAFETY: the name is terminated, and Credential Manager owns the returned
+    // buffer until CredFree. Copy only the fixed-size binary profile key.
+    unsafe {
+        if CredReadW(name.as_ptr(), CRED_TYPE_GENERIC, 0, &mut found) != 0 {
+            let result = if (*found).CredentialBlobSize == 32 && !(*found).CredentialBlob.is_null()
+            {
+                Ok(std::slice::from_raw_parts((*found).CredentialBlob, 32).to_vec())
+            } else {
+                Err(ERR.to_owned())
+            };
+            CredFree(found.cast());
+            return result;
+        }
+        if !create || GetLastError() != ERROR_NOT_FOUND {
+            return Err(ERR.into());
+        }
+    }
+    let mut key = random::<32>()?;
+    let credential = CREDENTIALW {
+        Type: CRED_TYPE_GENERIC,
+        TargetName: name.as_mut_ptr(),
+        CredentialBlobSize: 32,
+        CredentialBlob: key.as_mut_ptr(),
+        Persist: CRED_PERSIST_LOCAL_MACHINE,
+        ..Default::default()
+    };
+    // SAFETY: the backing name and credential blob live through CredWriteW.
+    if unsafe { CredWriteW(&credential, 0) } == 0 {
+        return Err(ERR.into());
+    }
+    Ok(key.to_vec())
 }

@@ -231,9 +231,9 @@ impl Network {
             } else {
                 frame
             };
-            #[cfg(target_os = "linux")]
+            #[cfg(any(windows, target_os = "linux"))]
             let mut stream = Transport::open(&frame, cancel, recover_port).await?;
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(windows, target_os = "linux")))]
             let mut stream = {
                 let _ = recover_port;
                 Transport::open(&frame, cancel).await?
@@ -364,11 +364,11 @@ async fn track(
     }
 }
 
-#[cfg(target_os = "linux")]
-#[path = "linux.rs"]
-pub(super) mod linux;
-#[cfg(target_os = "linux")]
-use linux::Transport;
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "route_process.rs"]
+pub(super) mod route_process;
+#[cfg(any(windows, target_os = "linux"))]
+use route_process::Transport;
 
 #[cfg(target_os = "macos")]
 struct Transport {
@@ -514,9 +514,9 @@ impl Transport {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 struct Transport;
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 impl Transport {
     async fn open(_: &[u8; wire::LEN], _: &CancellationToken) -> Result<Self> {
         Err(UNAVAILABLE.into())
