@@ -1,0 +1,39 @@
+name: Windows x64 installer
+on:
+  push:
+    branches: [feat/windows-x64]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-install-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: code
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.21.1
+      - name: Check Windows dependencies
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($url in @(
+            'https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-windows-amd64-v1-v1.19.35.zip',
+            'https://www.wintun.net/builds/wintun-0.14.1.zip',
+            'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3650.58/microsoft.web.webview2.1.0.3650.58.nupkg'
+          )) {
+            $name = Split-Path $url -Leaf
+            Invoke-WebRequest $url -OutFile "$name.zip"
+            Write-Output "$name $((Get-FileHash "$name.zip").Hash)"
+            Expand-Archive "$name.zip" -DestinationPath "$name.dir"
+            Get-ChildItem "$name.dir" -Recurse -File | Where-Object { $_.Name -match 'mihomo.*exe|wintun.dll|WebView2Loader.dll|WebView2.(Core|WinForms).dll|LICENSE.txt' } | ForEach-Object { Write-Output "$($_.FullName) $((Get-FileHash $_).Hash)" }
+          }
