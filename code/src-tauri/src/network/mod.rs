@@ -13,7 +13,7 @@ pub mod service;
 pub(crate) mod supervisor;
 mod system;
 mod tunnel;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod uplink;
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) use tunnel::route_process::recover_desktop;
@@ -49,7 +49,7 @@ const SUPPORTED: bool = cfg!(any(
 
 struct Live {
     core: Arc<Core>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     unbound: Option<Arc<Core>>,
     saved: Saved,
     probe: Option<Probe>,
@@ -117,6 +117,12 @@ impl Network {
     }
 
     pub fn tunnel_capable(&self) -> bool {
+        #[cfg(windows)]
+        if !self.binary.with_file_name("wintun.dll").is_file()
+            || !crate::windows_resource("windows/TitoraRoute.exe").is_some_and(|p| p.is_file())
+        {
+            return false;
+        }
         cfg!(all(
             any(windows, target_os = "linux"),
             target_arch = "x86_64"
@@ -372,7 +378,7 @@ impl Network {
                 source.and_then(|s| s.nodes.as_deref()),
                 source.and_then(|s| s.relay.as_deref()),
                 active.as_ref().map(|(password, s)| (password.as_str(), s)),
-                #[cfg(target_os = "linux")]
+                #[cfg(any(windows, target_os = "linux"))]
                 _uplink.as_deref(),
             )?);
             // Never hold the shutdown registry over process startup or IPC.
@@ -557,13 +563,13 @@ impl Network {
                 ports.check(settings.credential).await?
             }
             core.apply(&saved.profile).await?;
-            #[cfg(target_os = "linux")]
+            #[cfg(any(windows, target_os = "linux"))]
             let bound = if self.tunnel.has_lease() && !self.tunnel.system() {
-                self.quic_core(&core, &saved, &settings).await?
+                self.bound_core(&core, &saved, &settings).await?
             } else {
                 None
             };
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(windows, target_os = "linux")))]
             let bound: Option<Arc<Core>> = None;
             self.stage(app, "verifying");
             let probe = self
@@ -610,7 +616,7 @@ impl Network {
                 }
                 let previous = d.live.replace(Live {
                     core,
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(windows, target_os = "linux"))]
                     unbound: _unbound,
                     saved,
                     probe: Some(probe),
@@ -988,47 +994,3 @@ pub async fn network_action(
 
 #[cfg(test)]
 mod tests;
-
-// Run on the core startup worker. Never accept an interface from a profile.
-#[cfg(windows)]
-fn windows_adapter() -> Result<String, String> {
-    use std::{
-        io::Read,
-        os::windows::process::CommandExt,
-        process::{Command, Stdio},
-        time::Instant,
-    };
-    const ERR: &str = "tun_uplink";
-    let mut helper = Command::new(crate::windows_resource("windows/TitoraRoute.exe").ok_or(ERR)?)
-        .arg("--uplink")
-        .creation_flags(0x08000000)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| ERR)?;
-    let end = Instant::now() + Duration::from_secs(5);
-    loop {
-        match helper.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = helper.kill();
-                let _ = helper.wait();
-                return Err(ERR.into());
-            }
-        }
-    }
-    let mut name = String::new();
-    helper
-        .stdout
-        .take()
-        .unwrap()
-        .take(1025)
-        .read_to_string(&mut name)
-        .map_err(|_| ERR)?;
-    if name.is_empty() || name.len() > 1024 || name.chars().any(char::is_control) {
-        return Err(ERR.into());
-    }
-    Ok(name)
-}

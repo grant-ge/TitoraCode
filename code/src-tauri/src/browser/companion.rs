@@ -194,7 +194,11 @@ pub(super) fn remove(root: &Path, id: Uuid) -> Result<(), String> {
     let base = root.join("browser-profiles");
     let path = base.join(id.to_string());
     let trash = base.join(format!(".removed-{}", Uuid::new_v4()));
-    {
+    // WebView2 child processes can still hold files briefly after closing
+    // the last window. Recheck ownership on every retry outside the UI thread.
+    let deadline =
+        std::time::Instant::now() + Duration::from_secs(if cfg!(windows) { 4 } else { 0 });
+    loop {
         let guard = SESSIONS.lock().unwrap();
         if guard
             .iter()
@@ -209,9 +213,25 @@ pub(super) fn remove(root: &Path, id: Uuid) -> Result<(), String> {
                 _ => return Err("browser_profile".into()),
             }
         }
-        std::fs::rename(path, &trash).map_err(|_| "browser_profile")?;
+        if std::fs::rename(&path, &trash).is_ok() {
+            break;
+        }
+        drop(guard);
+        if std::time::Instant::now() >= deadline {
+            return Err("browser_profile".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
-    std::fs::remove_dir_all(trash).map_err(|_| "browser_profile".into())
+    loop {
+        match std::fs::remove_dir_all(&trash) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(_) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
+            Err(_) => return Err("browser_profile".into()),
+        }
+    }
 }
 
 struct Start {
@@ -441,10 +461,12 @@ async fn own(
     {
         cmd.creation_flags(0x08000000);
         for (key, _) in std::env::vars_os() {
-            if key
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("WEBVIEW2_")
+            let name = key.to_string_lossy().to_ascii_uppercase();
+            if name.starts_with("WEBVIEW2_")
+                || matches!(
+                    name.as_str(),
+                    "TZ" | "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY" | "NO_PROXY"
+                )
             {
                 cmd.env_remove(key);
             }
@@ -578,8 +600,9 @@ mod tests {
 
     #[tokio::test]
     async fn browser_gateway_checks_auth_before_opening_pages() {
-        let binary =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist/tauri-assets/mihomo/mihomo");
+        let binary = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../dist/tauri-assets/mihomo/mihomo")
+            .with_extension(std::env::consts::EXE_EXTENSION);
         if !binary.is_file() {
             return;
         }
@@ -593,10 +616,13 @@ mod tests {
         });
         std::fs::write(root.path().join("config.yaml"), config.to_string()).unwrap();
         drop(listener);
-        let mut child = Command::new(binary)
+        let mut command = Command::new(binary);
+        command.env_clear();
+        #[cfg(windows)]
+        command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+        let mut child = command
             .arg("-d")
             .arg(root.path())
-            .env_clear()
             .env("HOME", root.path())
             .kill_on_drop(true)
             .spawn()

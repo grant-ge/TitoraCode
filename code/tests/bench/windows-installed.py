@@ -68,7 +68,11 @@ def test_app():
             wait_for(workspace)
             assert process.poll() is None
             with run(app) as second:
-                assert second.wait(15) == 0
+                try:
+                    assert second.wait(15) == 0
+                finally:
+                    if second.poll() is None:
+                        second.kill()
             assert process.poll() is None
         finally:
             hwnd = ctypes.windll.user32.FindWindowW(None, "TitoraCode")
@@ -180,6 +184,12 @@ def test_browser():
 
 
 if __name__ == "__main__":
-    test_app()
-    test_desktop()
-    test_browser()
+    import traceback
+    failed = []
+    for test in (test_app, test_desktop, test_browser):
+        try:
+            test()
+        except Exception:
+            traceback.print_exc()
+            failed.append(test.__name__)
+    assert not failed, failed

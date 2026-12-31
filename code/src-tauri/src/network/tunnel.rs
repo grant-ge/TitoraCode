@@ -217,7 +217,7 @@ impl Network {
             } else {
                 None
             };
-            #[cfg(target_os = "linux")]
+            #[cfg(any(windows, target_os = "linux"))]
             let uplink = if system {
                 None
             } else {
@@ -238,7 +238,7 @@ impl Network {
                 let _ = recover_port;
                 Transport::open(&frame, cancel).await?
             };
-            #[cfg(target_os = "linux")]
+            #[cfg(any(windows, target_os = "linux"))]
             if uplink.is_some() {
                 self.swap_uplink(uplink);
             }
@@ -260,7 +260,7 @@ impl Network {
         let (mut stream, web) = match connect.await {
             Ok(stream) => stream,
             Err(err) => {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(windows, target_os = "linux"))]
                 self.swap_uplink(None);
                 *self.tunnel.0.lock().unwrap() = if err == "cancelled" {
                     State::Off
@@ -278,7 +278,7 @@ impl Network {
         };
         let Some((rx, done)) = lease else {
             let closed = stream.close().await;
-            #[cfg(target_os = "linux")]
+            #[cfg(any(windows, target_os = "linux"))]
             self.swap_uplink(None);
             *self.tunnel.0.lock().unwrap() = if closed.is_ok() {
                 State::Off
@@ -356,7 +356,7 @@ async fn track(
     let clean = stream.close().await.is_ok();
     drop(web);
     if let Some(net) = owner.upgrade() {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(windows, target_os = "linux"))]
         net.swap_uplink(None);
         net.tunnel.finish(&lease, clean);
         done.send_replace(clean);

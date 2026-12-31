@@ -1,6 +1,6 @@
 // Runs inside the actual debug WKWebView, with a private website data store.
 ;(async () => {
-  if (window.top !== window || (location.protocol !== 'tauri:' && location.origin !== 'http://tauri.localhost')) return
+  if (window.top !== window || (location.protocol !== 'tauri:' && !['http://tauri.localhost', 'https://tauri.localhost'].includes(location.origin))) return
   const finish = result => { document.title = 'TitoraTest:' + result }
   const waitFor = async (test, description) => {
     const deadline = performance.now() + 12000

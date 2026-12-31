@@ -171,6 +171,17 @@ pub fn desktop_session(mut set: impl FnMut(&str, &std::ffi::OsStr)) {
 }
 
 fn build_command(path: PathBuf, _user_profile: bool) -> Command {
+    #[cfg(windows)]
+    let mut cmd = if path.extension().is_some_and(|ext| ext == "js") {
+        // Launch npm entry points as Node arguments. Do not run .cmd, .ps1
+        // or a command assembled from a workspace path.
+        let mut node = Command::new(local::node_for(&path).unwrap_or_default());
+        node.arg(&path);
+        node
+    } else {
+        Command::new(&path)
+    };
+    #[cfg(not(windows))]
     let mut cmd = Command::new(&path);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);

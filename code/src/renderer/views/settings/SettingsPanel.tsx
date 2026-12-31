@@ -212,7 +212,7 @@ function MihomoSection({ editor, regionOnly }: { regionOnly: boolean; editor: Re
           <RegionSelect value={profile.region} change={region => update({ region })} />
         </SettingsGroup>
         {profile.region !== 'auto' && <p className="network-region-hint">
-          {profile.region === 'exit' && <>{t(window.api.platform === 'linux' ? 'linux.lookup' : 'region.lookup')} </>}
+          {profile.region === 'exit' && <>{t(window.api.platform !== 'darwin' ? 'linux.lookup' : 'region.lookup')} </>}
           {t('region.scope')}
         </p>}
       </> : <>

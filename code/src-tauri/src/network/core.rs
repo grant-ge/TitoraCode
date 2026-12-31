@@ -143,7 +143,7 @@ impl Core {
         nodes: Option<&str>,
         relay: Option<&str>,
         active: Option<(&str, &super::policy::Settings)>,
-        #[cfg(target_os = "linux")] uplink: Option<&str>,
+        #[cfg(any(windows, target_os = "linux"))] uplink: Option<&str>,
     ) -> Result<Self, String> {
         let socket = || TcpListener::bind(("127.0.0.1", 0)).map_err(|_| "port_unavailable");
         let control_socket = socket()?;
@@ -165,10 +165,7 @@ impl Core {
         let probe_key = Uuid::new_v4().simple().to_string();
         let mut cfg = config(profile, control, &secret, active.map(|(p, _)| (port, p)))?;
         #[cfg(windows)]
-        if !super::isolated() {
-            // Bind the unprivileged first hop before TUN can replace the
-            // default route. The physical adapter is selected by IP Helper.
-            let adapter = super::windows_adapter()?;
+        if let Some(adapter) = uplink {
             cfg["interface-name"] = json!(adapter);
         }
         let mut reserved = vec![];

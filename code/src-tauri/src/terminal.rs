@@ -658,7 +658,17 @@ fn start(
         return Err("cli_missing".into());
     }
     if let Some(path) = executable {
-        cmd = CommandBuilder::new(path);
+        #[cfg(windows)]
+        if path.extension().is_some_and(|ext| ext == "js") {
+            cmd = CommandBuilder::new(cli::local::node_for(path).ok_or("cli_missing")?);
+            cmd.arg(path);
+        } else {
+            cmd = CommandBuilder::new(path);
+        }
+        #[cfg(unix)]
+        {
+            cmd = CommandBuilder::new(path);
+        }
         if resume {
             // Always open the CLI picker. Multiple tabs can share the same
             // directory, so automatically resuming the latest session is unsafe.

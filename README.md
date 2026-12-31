@@ -22,13 +22,17 @@ Save your work and quit the previous version. Both platforms use the filename `S
 
 ## Start an AI session
 
-1. Open **Settings → CLI tools** to find Codex and Claude Code on your machine. If discovery misses an installation, use **Choose executable** to select a trusted file. On macOS you can also install and manage versions here. On Linux, install and sign in to each CLI separately.
+1. Open **Settings → CLI tools** to find Codex and Claude Code on your machine. If discovery misses an installation, use **Choose executable** to select a trusted file. On macOS you can also install and manage versions here. On Windows and Linux, install and sign in to each CLI separately.
 2. Select **Check sign-in and environment** to see sign-in status, proxy settings and time zone. To use the verified exit time zone in new sessions, choose **Language and time zone → Detect from exit** and apply the change.
 3. Open a project and click Codex or Claude Code in the status bar. After a region change, **Resume from history** opens the CLI picker in a new tab and leaves the original session running.
 
 **Local** and **In app** on the status bar show which CLI will start the next session. Hover to check the path. Existing tabs retain their original source. Chat shows the source for the next message. If your local CLI works, you can skip the optional download.
 
 ![An existing in-app session and a new local session using sample data](docs/reviews/cli-session-source.en.png)
+
+## Windows x64
+
+The [Windows workflow](.github/workflows/windows.yml) builds an unsigned NSIS installer and checks it on a Windows runner. Download the installer and SHA-256 file from a successful run. See [Windows setup and validation (Chinese)](docs/windows.zh-CN.md) for PowerShell, local CLIs, WebView2, the system proxy and TUN.
 
 ## Browser windows and profiles
 
@@ -78,7 +82,7 @@ Development and CI previews default to WebKit. To test the [Titora Browser build
 | `npm run test:e2e` | Check window recovery and PTY continuity on a visible macOS desktop |
 | `npm run tauri:smoke:network` | Exercise the workspace, offline login and local proxy fixtures |
 | `npm run build` | Compile React and the Rust release binary |
-| `npm run pack` | Package the app with Mihomo on macOS arm64 and Linux amd64 |
+| `npm run pack` | Package the app with Mihomo on macOS arm64, Linux amd64 and Windows x64 |
 | `npm run dist` | Run release checks and build a local macOS arm64 preview DMG in `code/release/` |
 
 The first development or packaging run on macOS arm64 or Linux amd64 downloads pinned Mihomo resources and verifies their SHA-256 hashes. For offline builds, set `TITORA_MIHOMO_ARCHIVES` to a directory containing the [expected archives and rules](code/build/bundle-mihomo.js).

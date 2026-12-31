@@ -165,9 +165,56 @@ pub(super) fn choice(engine: Engine) -> Result<Option<PathBuf>, String> {
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn node_for(script: &Path) -> Option<PathBuf> {
+    let local = script
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "node_modules"))
+        .and_then(Path::parent)
+        .map(|p| p.join("node.exe"));
+    let search = std::env::var_os("PATH").unwrap_or_default();
+    local
+        .into_iter()
+        .chain(
+            std::env::split_paths(&search)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join("node.exe")),
+        )
+        .find(|path| executable(path))
+}
+
+#[cfg(windows)]
+fn npm_entry(engine: Engine) -> &'static str {
+    match engine {
+        Engine::Claude => "node_modules/@anthropic-ai/claude-code/cli.js",
+        Engine::Codex => "node_modules/@openai/codex/bin/codex.js",
+    }
+}
+
+fn search(engine: Engine) -> impl Iterator<Item = PathBuf> {
+    let name = program(engine);
+    let system = super::system_path();
+    let dirs = std::env::split_paths(&system).collect::<Vec<_>>();
+    dirs.into_iter().flat_map(move |dir| {
+        #[cfg(windows)]
+        {
+            [dir.join(&name), dir.join(npm_entry(engine))]
+        }
+        #[cfg(not(windows))]
+        {
+            [dir.join(&name)]
+        }
+    })
+}
+
 fn valid_target(engine: Engine, path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| name == std::ffi::OsStr::new(&program(engine)))
+    let native = path
+        .file_name()
+        .is_some_and(|name| name == std::ffi::OsStr::new(&program(engine)));
+    #[cfg(windows)]
+    let native = native
+        || (path.ends_with(npm_entry(engine)) && executable(path) && node_for(path).is_some());
+    native
         && path
             .to_str()
             .is_some_and(|s| !s.chars().any(char::is_control))
@@ -182,20 +229,16 @@ pub(super) fn resolve(engine: Engine, custom: Option<PathBuf>) -> Result<PathBuf
         }
         return Err("cli_missing".into());
     }
-    let name = program(engine);
-    std::env::split_paths(&super::system_path())
-        .map(|dir| dir.join(&name))
-        .find(|path| executable(path))
+    search(engine)
+        .find(|path| valid_target(engine, path))
         .ok_or_else(|| "cli_missing".into())
 }
 
 // List alternatives without executing them. Keep launch precedence and
 // collapse symlinks pointing at the same installation.
 pub(super) fn candidates(engine: Engine) -> Vec<PathBuf> {
-    let name = program(engine);
     let mut seen = std::collections::HashSet::new();
-    std::env::split_paths(&super::system_path())
-        .map(|dir| dir.join(&name))
+    search(engine)
         .filter(|path| valid_target(engine, path))
         .filter(|path| seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone())))
         .take(8)
@@ -246,6 +289,32 @@ pub async fn cli_choose(engine: Engine, reset: bool) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_cli_accepts_only_the_matching_package_and_node() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("CLI with spaces");
+        for engine in [Engine::Claude, Engine::Codex] {
+            let js = root.join(npm_entry(engine));
+            fs::create_dir_all(js.parent().unwrap()).unwrap();
+            fs::write(root.join("node.exe"), []).unwrap();
+            fs::write(&js, []).unwrap();
+            assert!(valid_target(engine, &js));
+            assert_eq!(node_for(&js).unwrap(), root.join("node.exe"));
+            let other = if engine == Engine::Claude {
+                Engine::Codex
+            } else {
+                Engine::Claude
+            };
+            assert!(!valid_target(other, &js));
+            for file in ["codex.cmd", "claude.ps1", "codex.js", "cli.js"] {
+                let fake = root.join(file);
+                fs::write(&fake, []).unwrap();
+                assert!(!valid_target(engine, &fake));
+            }
+        }
+    }
 
     #[test]
     fn settings_are_separate_recoverable_and_never_fall_back_on_damage() {

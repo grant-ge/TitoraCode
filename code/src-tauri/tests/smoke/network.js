@@ -20,13 +20,14 @@ window.checkNetwork = async waitFor => {
   }
   document.querySelector('[data-testid="open-settings"]').click()
   await waitFor(() => document.querySelector('.mihomo-settings .subscription-entry input'), 'network settings')
-  if (window.api.platform === 'linux') {
+  const windows = window.api.platform === 'win32'
+  if (window.api.platform === 'linux' || windows) {
     document.querySelector('[data-testid="settings-browser"]').click()
-    await waitFor(() => ['current','other'].includes(document.querySelector('[data-testid="browser-default-state"]')?.dataset.state), 'read Linux browser defaults')
+    await waitFor(() => ['current','other'].includes(document.querySelector('[data-testid="browser-default-state"]')?.dataset.state), 'read desktop browser defaults')
     click('settings-network')
     await waitFor(() => field('settings-policy') && !field('settings-policy').disabled, 'network pages')
     click('settings-policy')
-    await waitFor(() => document.querySelector('.policy-body textarea'), 'Linux routing rules')
+    await waitFor(() => document.querySelector('.policy-body textarea'), 'desktop routing rules')
   }
   document.querySelector('.settings-close').click()
   const saved = window.testProjects && sessionStorage.getItem('projects') && await network.profile()
@@ -56,21 +57,20 @@ window.checkNetwork = async waitFor => {
       }
     }
   }
-  const windows = window.api.platform === 'win32'
   if (window.api.platform === 'linux' || windows) {
-    assert(window.api.deviceTunnel && window.api.browser, 'Linux desktop capabilities')
+    assert(window.api.deviceTunnel && window.api.browser, 'desktop capabilities')
     profile.region = 'exit'
     const delays = await nodes.measure(id(), catalog.id, 'nodes', undefined, () => {})
-    assert(delays.some(n => n.name === choice(0).nodes && n.delay != null), 'Linux latency check')
+    assert(delays.some(n => n.name === choice(0).nodes && n.delay != null), 'desktop latency check')
     await success(network.save(profile), 'save subscription')
     await success(nodes.resume(), 'connect subscription')
     assert(await ip() === '198.51.100.1', 'first exit')
     await checkProfiles()
-    assert((await network.state()).regional.timeZone === 'Asia/Tokyo', 'Linux exit time zone')
+    assert((await network.state()).regional.timeZone === 'Asia/Tokyo', 'desktop exit time zone')
     const checkTool = async (zone, expected) => {
-      if (window.testProjects || windows) return
+      if (window.testProjects) return
       const info = await window.api.cli.getInfo('codex', false)
-      assert(info.source === 'auto' && info.path.includes('/titora-cli-fixture-'), 'isolated CLI fixture')
+      assert(info.source === 'auto' && info.path.replaceAll('\\', '/').includes('/titora-cli-fixture-'), 'isolated CLI fixture')
       const result = await window.api.cli.diagnose('codex')
       assert(result.proxied && result.timeZone === zone && result.loggedIn === expected, 'CLI environment ' + zone)
       assert(!JSON.stringify(result).includes('127.0.0.1'), 'no proxy credentials in CLI report')
@@ -86,7 +86,7 @@ window.checkNetwork = async waitFor => {
     const ms = field('network-latency')
     assert(ms?.textContent.endsWith(' ms') && ms.getBoundingClientRect().right <= field('open-browser').getBoundingClientRect().left, 'toolbar latency visible')
     click('network-indicator')
-    await waitFor(() => field('scope-system') && field('scope-tun'), 'Linux scope controls')
+    await waitFor(() => field('scope-system') && field('scope-tun'), 'desktop scope controls')
     if (!windows) {
       click('scope-system')
       await apply()
@@ -98,13 +98,13 @@ window.checkNetwork = async waitFor => {
     }
     click('network-indicator')
     document.querySelector('[data-testid="open-browser"]').click()
-    const untilOpen = performance.now() + 5000
+    const untilOpen = performance.now() + (windows ? 12000 : 5000)
     while (!await window.api.browser.hasWindows()) {
-      assert(performance.now() < untilOpen, 'Linux toolbar opens the browser')
+      assert(performance.now() < untilOpen, 'desktop toolbar opens the browser')
       await new Promise(resolve => setTimeout(resolve, 25))
     }
     // A second request must reach the same process after the home page.
-    await success(window.api.browser.open('http://exit.test/browser'), 'open Linux browser')
+    await success(window.api.browser.open('http://exit.test/browser'), 'open desktop browser')
     assert(await window.api.browser.hasWindows(), 'browser owner active')
     if (!windows) {
       await success(window.api.deviceRoute(true, true), 'GNOME proxy with in-memory settings')
@@ -125,7 +125,7 @@ window.checkNetwork = async waitFor => {
     const check = async last => {
       output = ''
       pty.write(shell.id, (windows ? 'curl.exe' : '/usr/bin/curl') + ' -q -fsS --max-time 3 http://exit.test/ip\r')
-      await waitFor(() => output.includes('198.51.100.' + last), 'Linux shell exit ' + last)
+      await waitFor(() => output.includes('198.51.100.' + last), 'desktop shell exit ' + last)
     }
     try {
       await check(1)
@@ -133,7 +133,7 @@ window.checkNetwork = async waitFor => {
       assert(!(await nodes.select(choice(1), { version: version + 1, mode: 'global' })).success, 'reject stale draft')
       await success(nodes.select(choice(1), { version, mode: 'global' }), 'switch node and mode')
       await checkMode('global')
-      assert((await network.state()).regional.timeZone === 'Asia/Singapore', 'Linux exit time zone changed')
+      assert((await network.state()).regional.timeZone === 'Asia/Singapore', 'desktop exit time zone changed')
       await checkTool('Asia/Singapore', false)
       await check(2)
       assert(!(await nodes.select(choice(3), { version: (await network.state()).version, mode: 'rules' })).success, 'reject broken exit')

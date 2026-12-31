@@ -114,6 +114,7 @@ static class Route {
         }
         bool changed = false;
         try {
+            if (Active(key)) { Reply(Output,'#'); return; }
             key.SetValue("ProxyServer",server);
             key.SetValue("ProxyEnable",1);
             Notify();
@@ -134,15 +135,18 @@ static class Route {
                 UseShellExecute = true, Verb = "runas", WorkingDirectory = Path.GetDirectoryName(Self),
                 WindowStyle = ProcessWindowStyle.Hidden
             };
+            // EOF while UAC is open cancels the lease before any route is installed.
+            var first = Task.Run(() => Input.ReadByte());
             using (var elevated = Process.Start(start)) {
                 if (!pipe.WaitForConnectionAsync().Wait(10000) ||
                     !GetNamedPipeClientProcessId(pipe.SafePipeHandle,out var pid) || pid != elevated.Id) throw new IOException();
+                if (first.IsCompleted) return;
                 pipe.Write(frame,0,frame.Length);
                 int result = pipe.ReadByte();
                 if (result < 0) throw new IOException();
                 Reply(Output,(char)result);
                 if (result != '+') return;
-                while (Input.ReadByte() == '?') {
+                for (int next = first.Result; next == '?'; next = Input.ReadByte()) {
                     Reply(pipe,'?');
                     result = pipe.ReadByte();
                     if (result < 0) throw new IOException();
@@ -160,6 +164,43 @@ static class Route {
         using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","");
     }
 
+    static byte[] TunConfig(byte[] frame) {
+        if (Digest(Engine) != "91252A65F22B21FE9185872F38B58E793C994BD2A3749DF2327612C827EEF292" ||
+            Digest(Path.Combine(Path.GetDirectoryName(Engine),"wintun.dll")) != "E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE") throw new IOException();
+        var config = new System.Collections.Generic.Dictionary<string,object> {
+            ["mode"]="rule", ["ipv6"]=true, ["log-level"]="silent", ["allow-lan"]=false,
+            ["profile"]=new { }, ["tun"]=new System.Collections.Generic.Dictionary<string,object>{
+                ["enable"]=true, ["device"]=Device, ["stack"]="gvisor", ["auto-route"]=true,
+                ["strict-route"]=true, ["auto-detect-interface"]=true,
+                ["inet6-address"]=new[]{"fdfe:dcba:9876::1/126"},
+                ["route-exclude-address"]=new[]{"10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","169.254.0.0/16","fc00::/7","fe80::/10"},
+                ["dns-hijack"]=new[]{"any:53","tcp://any:53"}
+            },
+            ["dns"]=new {enable=true,ipv6=true,nameserver=new[]{"https://223.5.5.5/dns-query","https://1.1.1.1/dns-query"}},
+            ["proxies"]=new[]{new{name="Workspace",type="socks5",server="127.0.0.1",port=Port(frame),username="titora",password=Encoding.ASCII.GetString(frame,6,32),udp=true}},
+            ["rules"]=new[]{"PROCESS-PATH,"+Engine+",DIRECT","IP-CIDR,127.0.0.0/8,DIRECT,no-resolve","IP-CIDR,::1/128,DIRECT,no-resolve","MATCH,Workspace"}
+        };
+#if TUN_FIXTURE
+        // Separate test binary only. CI installs two documentation host routes
+        // on this adapter. Never replace the runner's default route or DNS.
+        var tun = (System.Collections.Generic.Dictionary<string,object>)config["tun"];
+        tun["auto-route"] = false;
+        tun["strict-route"] = false;
+        tun.Remove("dns-hijack");
+        tun.Remove("route-exclude-address");
+        config.Remove("dns");
+        config["log-level"] = "info";
+#endif
+        return Encoding.UTF8.GetBytes(Json.Serialize(config));
+    }
+    static ProcessStartInfo EngineStart(bool validate) {
+        var dir = Path.GetDirectoryName(Engine);
+        var start = new ProcessStartInfo(Engine, validate ? "-t -d . -f -" : "-d . -f -") { UseShellExecute=false,
+            CreateNoWindow=true, RedirectStandardInput=true, WorkingDirectory=dir };
+        start.EnvironmentVariables.Clear();
+        start.EnvironmentVariables["SystemRoot"]=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        return start;
+    }
     static void Tun(string name, uint parent) {
         if (!name.StartsWith("TitoraRoute-",StringComparison.Ordinal) || !Guid.TryParseExact(name.Substring(12),"N",out _) ||
             !new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)) return;
@@ -168,38 +209,27 @@ static class Route {
             if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle,out var pid) || pid != parent) return;
             using (var process = Process.GetProcessById((int)parent))
                 if (!String.Equals(process.MainModule.FileName,Self,StringComparison.OrdinalIgnoreCase)) return;
-            var frame = ReadFrame(pipe);
+            var read = Task.Run(() => ReadFrame(pipe));
+            if (!read.Wait(5000)) return;
+            var frame = read.Result;
             if (!Valid(frame,false)) return;
             if (NetworkInterface.GetAllNetworkInterfaces().Any(IsTunnel)) { Reply(pipe,'#'); return; }
-            if (Digest(Engine) != "91252A65F22B21FE9185872F38B58E793C994BD2A3749DF2327612C827EEF292" ||
-                Digest(Path.Combine(Path.GetDirectoryName(Engine),"wintun.dll")) != "E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE") return;
-            var dir = Path.GetDirectoryName(Engine);
-            var config = new System.Collections.Generic.Dictionary<string,object> {
-                ["mode"]="rule", ["ipv6"]=true, ["log-level"]="silent", ["allow-lan"]=false,
-                ["profile"]=new { }, ["tun"]=new System.Collections.Generic.Dictionary<string,object>{
-                    ["enable"]=true, ["device"]=Device, ["stack"]="gvisor", ["auto-route"]=true,
-                    ["strict-route"]=true, ["auto-detect-interface"]=true,
-                    ["route-exclude-address"]=new[]{"10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","169.254.0.0/16","fc00::/7","fe80::/10"},
-                    ["dns-hijack"]=new[]{"any:53","tcp://any:53"}
-                },
-                ["dns"]=new {enable=true,ipv6=true,nameserver=new[]{"https://223.5.5.5/dns-query","https://1.1.1.1/dns-query"}},
-                ["proxies"]=new[]{new{name="Workspace",type="socks5",server="127.0.0.1",port=Port(frame),username="titora",password=Encoding.ASCII.GetString(frame,6,32),udp=true}},
-                ["rules"]=new[]{"PROCESS-PATH,"+Engine+",DIRECT","IP-CIDR,127.0.0.0/8,DIRECT,no-resolve","IP-CIDR,::1/128,DIRECT,no-resolve","MATCH,Workspace"}
-            };
-            var start = new ProcessStartInfo(Engine, "-d . -f -") { UseShellExecute=false,
-                CreateNoWindow=true, RedirectStandardInput=true, WorkingDirectory=dir };
-            start.EnvironmentVariables.Clear();
-            start.EnvironmentVariables["SystemRoot"]=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            byte[] json = TunConfig(frame);
+            var start = EngineStart(false);
             using (var child = Process.Start(start)) {
                 try {
                     Job.Attach(child);
-                    byte[] json = Encoding.UTF8.GetBytes(Json.Serialize(config));
                     child.StandardInput.BaseStream.Write(json,0,json.Length);
                     child.StandardInput.Close();
                     for (int i=0;i<120 && !child.HasExited && !Ready();++i) Thread.Sleep(100);
                     if (child.HasExited || !Ready()) throw new IOException();
                     Reply(pipe,'+');
-                    while (pipe.ReadByte() == '?') {
+                    // Allow a slow dual-stack verification after startup. A stalled
+                    // owner must never keep privileged forwarding indefinitely.
+                    var signal = new byte[1];
+                    for (;;) {
+                        var next = pipe.ReadAsync(signal,0,1);
+                        if (!next.Wait(60000) || next.Result != 1 || signal[0] != '?') break;
                         if (child.HasExited || !Ready()) throw new IOException();
                         Reply(pipe,'+');
                     }

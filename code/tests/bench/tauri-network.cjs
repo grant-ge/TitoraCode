@@ -132,6 +132,24 @@ esac
 `, { mode: 0o700 })
     env.PATH = dir + ':' + env.PATH
   }
+  if (process.platform === 'win32' && !projects) {
+    const fs = require('node:fs')
+    const path = require('node:path')
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'titora-cli-fixture-'))
+    process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
+    const bin = path.join(dir, 'node_modules/@openai/codex/bin')
+    fs.mkdirSync(bin, { recursive: true })
+    fs.writeFileSync(path.join(bin, 'codex.js'), `
+const args = process.argv.slice(2).join(' ')
+if (args === '--version') { console.log('codex-cli 0.180.0'); process.exit(0) }
+if (args !== 'login status' || !process.env.HTTPS_PROXY) process.exit(2)
+if (process.env.TZ === 'Asia/Tokyo') { console.error('Logged in using ChatGPT'); process.exit(0) }
+if (process.env.TZ === 'Asia/Singapore') { console.error('Not logged in'); process.exit(1) }
+process.exit(2)
+`)
+    const key = Object.keys(env).find(k => k.toUpperCase() === 'PATH') || 'PATH'
+    env[key] = dir + ';' + process.env.PATH
+  }
   const child = spawn(metrics ? metrics.binary : 'cargo', metrics
     ? ['launch', require('node:path').resolve('src-tauri/target/debug/titora-desktop')]
     : ['run', ...args], {

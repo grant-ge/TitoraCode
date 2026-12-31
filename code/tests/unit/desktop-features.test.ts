@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
 import { readFileSync } from 'node:fs'
+import windows from '../../src-tauri/tauri.windows.conf.json'
+import windowsAssets from '../../src-tauri/tauri.windows-bundle.conf.json'
 import linux from '../../src-tauri/tauri.linux.conf.json'
 import assets from '../../src-tauri/tauri.mihomo.conf.json'
 import stable from '../../src-tauri/tauri.stable.conf.json'
@@ -81,7 +83,16 @@ it.each(Object.values(targets))('checks the $platform desktop API against the sh
 it('ships the proxy core, desktop dependencies and the matching privileged helper', () => {
   expect(targets['linux-x64'].network).toBe(true)
   expect(targets['darwin-arm64'].network).toBe(true)
-  for (const config of [assets, stable]) {
+  expect(targets['win32-x64'].network).toBe(true)
+  expect(windows.productName).toBe('TitoraCode')
+  expect(windows.bundle.windows.nsis.installMode).toBe('perMachine')
+  expect(windowsAssets.bundle.resources['../dist/tauri-assets/windows/']).toBe('windows/')
+  const route = readFileSync('helper/windows/Route.cs', 'utf8')
+  expect(route).toContain(manifest['windows-amd64'].toUpperCase())
+  const hooks = readFileSync('src-tauri/' + windows.bundle.windows.nsis.installerHooks, 'utf8')
+  expect(hooks).toContain('titora-desktop.exe" --browser "%1"')
+  expect(hooks).toContain('NSIS_HOOK_PREUNINSTALL')
+  for (const config of [assets, stable, windowsAssets]) {
     expect(config.bundle.resources['../dist/tauri-assets/mihomo/']).toBe('mihomo/')
   }
   const deb = linux.bundle.linux.deb

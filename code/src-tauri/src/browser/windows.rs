@@ -72,8 +72,7 @@ extern "system" {
 
 pub struct Instance {
     _lock: fs::File,
-    id: Uuid,
-    request: String,
+    rx: tokio::sync::mpsc::Receiver<String>,
 }
 impl Instance {
     pub fn acquire(root: &Path) -> io::Result<Option<Self>> {
@@ -88,12 +87,42 @@ impl Instance {
         match lock.try_lock() {
             Ok(()) => {
                 let id = Uuid::new_v4();
+                // WebView2 may spend several seconds initializing after the
+                // window is visible. Queue activations before building it.
+                let mut server = tauri::async_runtime::block_on(async {
+                    ServerOptions::new()
+                        .first_pipe_instance(true)
+                        .reject_remote_clients(true)
+                        .create(pipe(id))
+                })?;
+                let (tx, rx) = tokio::sync::mpsc::channel::<String>(12);
+                let _ = tx.try_send(request);
                 fs::write(address_file, id.to_string())?;
-                Ok(Some(Self {
-                    _lock: lock,
-                    id,
-                    request,
-                }))
+                tauri::async_runtime::spawn(async move {
+                    while server.connect().await.is_ok() {
+                        let _ = timeout(Duration::from_secs(4), async {
+                            let length = server.read_u16().await? as usize;
+                            if length > LIMIT {
+                                return Err(io::ErrorKind::InvalidInput.into());
+                            }
+                            let mut bytes = vec![0; length];
+                            server.read_exact(&mut bytes).await?;
+                            let url =
+                                String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+                            if !url.is_empty() && url != "home" && address(&url).is_err() {
+                                return Err(io::ErrorKind::InvalidInput.into());
+                            }
+                            server.write_u8(u8::from(tx.try_send(url).is_ok())).await?;
+                            let _ = server.read_u8().await;
+                            Ok::<(), io::Error>(())
+                        })
+                        .await;
+                        if server.disconnect().is_err() {
+                            break;
+                        }
+                    }
+                });
+                Ok(Some(Self { _lock: lock, rx }))
             }
             Err(fs::TryLockError::Error(err)) => Err(err),
             Err(fs::TryLockError::WouldBlock) => {
@@ -107,62 +136,39 @@ impl Instance {
                         {
                             if let Ok(mut stream) = ClientOptions::new().open(pipe(id)) {
                                 return timeout(Duration::from_secs(3), async {
-                                    stream.write_u16(request.len() as u16).await?;
-                                    stream.write_all(request.as_bytes()).await?;
+                                    let mut packet = (request.len() as u16).to_be_bytes().to_vec();
+                                    packet.extend_from_slice(request.as_bytes());
+                                    stream.write_all(&packet).await?;
                                     if stream.read_u8().await? != 1 {
                                         return Err(io::ErrorKind::Other.into());
                                     }
                                     Ok(None)
                                 })
                                 .await
-                                .map_err(|_| io::ErrorKind::TimedOut)?;
+                                .map_err(|_| {
+                                    io::Error::new(
+                                        io::ErrorKind::TimedOut,
+                                        "workspace activation acknowledgement",
+                                    )
+                                })?;
                             }
                         }
                         sleep(Duration::from_millis(50)).await;
                     }
-                    Err(io::ErrorKind::TimedOut.into())
+                    Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "workspace activation pipe",
+                    ))
                 })
             }
         }
     }
 
-    pub fn start(self, app: AppHandle) {
+    pub fn start(mut self, app: AppHandle) {
         tauri::async_runtime::spawn(async move {
-            let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(12);
-            let _ = tx.try_send(self.request);
             let _lock = self._lock;
-            tauri::async_runtime::spawn(async move {
-                while let Some(request) = rx.recv().await {
-                    dispatch(&app, &request).await;
-                }
-            });
-            let Ok(mut server) = ServerOptions::new()
-                .first_pipe_instance(true)
-                .reject_remote_clients(true)
-                .create(pipe(self.id))
-            else {
-                return;
-            };
-            while server.connect().await.is_ok() {
-                let _ = timeout(Duration::from_secs(2), async {
-                    let length = server.read_u16().await? as usize;
-                    if length > LIMIT {
-                        return Err(io::ErrorKind::InvalidInput.into());
-                    }
-                    let mut bytes = vec![0; length];
-                    server.read_exact(&mut bytes).await?;
-                    let url = String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
-                    if !url.is_empty() && url != "home" && address(&url).is_err() {
-                        return Err(io::ErrorKind::InvalidInput.into());
-                    }
-                    server.write_u8(u8::from(tx.try_send(url).is_ok())).await?;
-                    let _ = server.read_u8().await;
-                    Ok::<(), io::Error>(())
-                })
-                .await;
-                if server.disconnect().is_err() {
-                    break;
-                }
+            while let Some(request) = self.rx.recv().await {
+                dispatch(&app, &request).await;
             }
         });
     }

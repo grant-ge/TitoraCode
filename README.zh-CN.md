@@ -13,13 +13,15 @@ TitoraCode 是用 Tauri 2、Rust 和 React 开发的本地终端工作台。打�
 | macOS 13 及以上 · Apple Silicon | [下载 DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/TitoraCode-stable-1.4.34-arm64.dmg) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/SHA256SUMS.txt) | [签名、公证与升级](docs/tauri-preview.zh-CN.md) |
 | Ubuntu / Debian · Intel 或 AMD 64 位 | [下载 DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/TitoraCode-1.4.34-linux-amd64.deb) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/SHA256SUMS.txt) | [终端安装与升级](docs/linux.zh-CN.md#安装或升级) |
 
+Windows 10/11 x64 测试包由 [Windows 工作流](.github/workflows/windows.yml) 生成。详见[安装、CLI 与网络设置](docs/windows.zh-CN.md)。
+
 升级前请保存任务并退出旧版。两个平台的校验文件都叫 `SHA256SUMS.txt`，请和对应的安装包放在同一空目录。校验通过后，在 Mac 上打开 DMG，把 TitoraCode 拖入「应用程序」。在 Ubuntu 或 Debian 上运行 `sudo apt install ./TitoraCode-1.4.34-linux-amd64.deb`。
 
 查看 [1.4.34 更新摘要与验收记录](docs/releases/1.4.34.zh-CN.md)。
 
 ## 启动第一个 AI 会话
 
-1. 打开「设置 → CLI 工具」。工作台会查找已安装的 Codex 和 Claude Code。找不到时，点「选择本机程序」指定可信的可执行文件。macOS 也可在此安装和管理版本。Linux 需[自行安装并登录](docs/linux.zh-CN.md#使用本机的-codex-和-claude-code)。
+1. 打开「设置 → CLI 工具」。工作台会查找已安装的 Codex 和 Claude Code。找不到时，点「选择本机程序」指定可信的可执行文件。macOS 也可在此安装和管理版本。Windows 需[使用本机 CLI](docs/windows.zh-CN.md#使用本机-cli)，Linux 需[自行安装并登录](docs/linux.zh-CN.md#使用本机的-codex-和-claude-code)。
 2. 点击「检测登录与环境」查看登录状态、代理和时区。若希望新会话跟随代理出口时区，在「语言与时区」选择「根据出口识别」并应用。
 3. 打开项目，点击底部的 Codex 或 Claude Code。切换地区后，点「选择历史会话」可在新标签中继续已保存的会话，原任务会保留。
 
@@ -75,7 +77,7 @@ npm run dev
 | `npm run test:e2e` | 在可见的 macOS 桌面验证窗口恢复和终端连续性 |
 | `npm run tauri:smoke:network` | 真实工作台、离线登录和本地模拟出口回归 |
 | `npm run build` | 编译 React 与 Rust 可执行文件 |
-| `npm run pack` | 生成平台应用包，macOS arm64 和 Linux amd64 包含 Mihomo |
+| `npm run pack` | 生成平台应用包，macOS arm64、Linux amd64 和 Windows x64 包含 Mihomo |
 | `npm run dist` | 执行检查并在 `code/release/` 生成 macOS arm64 本地预览 DMG |
 
 首次开发或打包会获取固定版本的 Mihomo 及规则文件并核对 SHA-256。可设置 `TITORA_MIHOMO_ARCHIVES` 指向离线归档目录。具体文件和校验值见[资源脚本](code/build/bundle-mihomo.js)。

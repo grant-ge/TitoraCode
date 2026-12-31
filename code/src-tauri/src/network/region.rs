@@ -29,7 +29,7 @@ pub(crate) enum Regional {
     System,
     Manual(&'static Definition),
     Exit(&'static Definition),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     Zone {
         #[serde(rename = "timeZone")]
         time_zone: &'static str,
@@ -39,8 +39,16 @@ pub(crate) enum Regional {
 
 // The remote response can only select a name from the system tzdata catalog.
 // Do not use a network-supplied path or intern arbitrary strings.
+#[cfg(windows)]
+fn platform_zone(name: &str) -> Option<&'static str> {
+    include_str!("../../../src/shared/windows-zones.txt")
+        .lines()
+        .skip(1)
+        .find(|line| *line == name)
+}
+
 #[cfg(target_os = "linux")]
-fn linux_zone(name: &str) -> Option<&'static str> {
+fn platform_zone(name: &str) -> Option<&'static str> {
     use std::collections::HashSet;
     static ZONES: OnceLock<HashSet<String>> = OnceLock::new();
     ZONES
@@ -69,8 +77,8 @@ impl Regional {
                 {
                     return Self::Exit(r);
                 }
-                #[cfg(target_os = "linux")]
-                if let Some(time_zone) = zone.and_then(linux_zone) {
+                #[cfg(any(windows, target_os = "linux"))]
+                if let Some(time_zone) = zone.and_then(platform_zone) {
                     return Self::Zone { time_zone };
                 }
                 Self::Unresolved
@@ -90,7 +98,7 @@ impl Regional {
     }
 
     pub(crate) fn id(self) -> &'static str {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Self::Zone { time_zone } = self {
             return time_zone;
         }
@@ -103,7 +111,7 @@ impl Regional {
     }
 
     pub(crate) fn timezone(self) -> &'static str {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Self::Zone { time_zone } = self {
             return time_zone;
         }

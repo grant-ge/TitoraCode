@@ -1,14 +1,16 @@
 //! A long-lived QUIC socket must not be routed back into its own subscription
-//! when Linux installs the TUN. Bind only the physical first hop, in a new
+//! when the system installs the TUN. Bind only the physical first hop, in a new
 //! unprivileged core. Never give the privileged helper node addresses or rules.
 use super::*;
+#[cfg(any(target_os = "linux", test))]
 use serde_json::Value;
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 use tokio::process::Command;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 const UNAVAILABLE: &str = "tun_uplink";
 
+#[cfg(any(target_os = "linux", test))]
 fn interface(routes: &[Value]) -> Option<&str> {
     let mut best = None;
     let mut metric = u64::MAX;
@@ -56,6 +58,29 @@ async fn default_interface() -> Result<String, String> {
         .ok_or_else(|| UNAVAILABLE.into())
 }
 
+#[cfg(windows)]
+async fn default_interface() -> Result<String, String> {
+    let mut cmd =
+        Command::new(crate::windows_resource("windows/TitoraRoute.exe").ok_or(UNAVAILABLE)?);
+    cmd.creation_flags(0x08000000)
+        .kill_on_drop(true)
+        .arg("--uplink");
+    let output = tokio::time::timeout(Duration::from_secs(5), cmd.output())
+        .await
+        .map_err(|_| UNAVAILABLE)?
+        .map_err(|_| UNAVAILABLE)?;
+    let name = String::from_utf8(output.stdout).map_err(|_| UNAVAILABLE)?;
+    if !output.status.success()
+        || name.is_empty()
+        || name.len() > 1024
+        || name.chars().any(char::is_control)
+    {
+        return Err(UNAVAILABLE.into());
+    }
+    Ok(name)
+}
+
+#[cfg(any(target_os = "linux", test))]
 pub(super) fn configure(cfg: &mut Value, dev: &str) {
     let providers = &mut cfg["proxy-providers"];
     let first = if providers.get("relay").is_some() {
@@ -66,27 +91,34 @@ pub(super) fn configure(cfg: &mut Value, dev: &str) {
     providers[first]["override"]["interface-name"] = json!(dev);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 impl Network {
-    pub(super) async fn quic_core(
+    pub(super) async fn bound_core(
         self: &Arc<Self>,
         current: &Core,
         saved: &Saved,
         settings: &policy::Settings,
     ) -> Result<Option<Arc<Core>>, String> {
-        let Some(choice) = &saved.profile.choice else {
-            return Ok(None);
-        };
-        let Some(name) = choice.relay.as_ref().or(choice.nodes.as_ref()) else {
-            return Ok(None);
-        };
-        let group = if choice.relay.is_some() {
-            Group::Relay
-        } else {
-            Group::Nodes
-        };
-        if !current.quic(group, name).await? {
-            return Ok(None);
+        // Windows TUN replaces the default route for both TCP and UDP.
+        // Normal app and system proxy sessions keep OS adapter selection.
+        #[cfg(windows)]
+        let _ = current;
+        #[cfg(target_os = "linux")]
+        {
+            let Some(choice) = &saved.profile.choice else {
+                return Ok(None);
+            };
+            let Some(name) = choice.relay.as_ref().or(choice.nodes.as_ref()) else {
+                return Ok(None);
+            };
+            let group = if choice.relay.is_some() {
+                Group::Relay
+            } else {
+                Group::Nodes
+            };
+            if !current.quic(group, name).await? {
+                return Ok(None);
+            }
         }
         let dev = default_interface().await?;
         let core = self
@@ -119,7 +151,7 @@ impl Network {
                 .clone();
             (live.core.clone(), live.saved.clone(), settings)
         };
-        let core = self.quic_core(&current, &saved, &settings).await?;
+        let core = self.bound_core(&current, &saved, &settings).await?;
         if let Some(bound) = &core {
             http::verify_exit(Some(&bound.probe_url()), ip, true).await?;
         }
