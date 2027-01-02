@@ -11,6 +11,9 @@ use std::{
 };
 use titora_tunnel::{trust, USER_CORE};
 
+const ENGINE_FILE: &str = "mihomo";
+const CONFIG_FILE: &str = "config.json";
+
 // Never execute a user-owned path as root. Validate exactly the bytes copied
 // into the private runtime directory, including the release's timestamped signature.
 fn copy_pinned(source: &Path, target: &Path, expected: &str) -> Option<()> {
@@ -178,7 +181,7 @@ fn tunnel(paths: &[String]) -> Option<&str> {
 
 pub struct Engine {
     child: Child,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     device: String,
 }
 
@@ -189,14 +192,14 @@ impl Engine {
             .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
             .tempdir_in("/private/var/run")
             .ok()?;
-        let engine_path = dir.path().join("mihomo");
+        let engine_path = dir.path().join(ENGINE_FILE);
         copy_pinned(
             Path::new(USER_CORE),
             &engine_path,
             option_env!("TT_SIGNED_ENGINE_SHA256")?,
         )?;
         trust::engine(&engine_path)?;
-        let path = dir.path().join("config.json");
+        let path = dir.path().join(CONFIG_FILE);
         let mut file = OpenOptions::new()
             .create_new(true)
             .write(true)
@@ -211,8 +214,8 @@ impl Engine {
 
     pub fn start(port: u16, password: &str, current: impl Fn() -> bool) -> Result<Self, Refusal> {
         let dir = Self::prepare(port, password).ok_or(Refusal::Failed)?;
-        let engine_path = dir.path().join("mihomo");
-        let path = dir.path().join("config.json");
+        let engine_path = dir.path().join(ENGINE_FILE);
+        let path = dir.path().join(CONFIG_FILE);
         // Re-check after the potentially slow copy, immediately before spawning.
         if !available() || !system::available() || !current() {
             return Err(Refusal::Conflict);
@@ -234,29 +237,40 @@ impl Engine {
             .map_err(|_| Refusal::Failed)?;
         let mut engine = Self {
             child,
-            _dir: dir,
+            dir,
             device: String::new(),
         };
-        if std::fs::remove_file(&engine_path).is_ok() {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while Instant::now() < deadline && engine.running() && current() {
-                if let Some(routes) = paths() {
-                    if let Some(device) = tunnel(&routes) {
-                        engine.device = device.to_owned();
-                        if std::fs::remove_file(&path).is_ok() && current() {
-                            return Ok(engine);
-                        }
-                        break;
-                    }
-                }
-                sleep(Duration::from_millis(120));
-            }
+        if engine.wait_ready(current, paths) {
+            return Ok(engine);
         }
         Err(if engine.stop() {
             Refusal::Failed
         } else {
             Refusal::Cleanup
         })
+    }
+
+    fn wait_ready(
+        &mut self,
+        current: impl Fn() -> bool,
+        mut lookup: impl FnMut() -> Option<Vec<String>>,
+    ) -> bool {
+        // Gatekeeper can reopen the executable after spawn returns. Keep both
+        // files until the child has actually established the dual-stack tunnel.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && self.running() && current() {
+            if let Some(routes) = lookup() {
+                if let Some(device) = tunnel(&routes) {
+                    self.device = device.to_owned();
+                    return std::fs::remove_file(self.dir.path().join(CONFIG_FILE)).is_ok()
+                        && std::fs::remove_file(self.dir.path().join(ENGINE_FILE)).is_ok()
+                        && self.running()
+                        && current();
+                }
+            }
+            sleep(Duration::from_millis(120));
+        }
+        false
     }
 
     pub fn running(&mut self) -> bool {
@@ -310,6 +324,8 @@ impl Drop for Engine {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn pin_rejects_substitution_links_and_overwrite() {
         let dir = tempfile::tempdir().unwrap();
@@ -326,7 +342,62 @@ mod tests {
         assert!(copy_pinned(&path, &dir.path().join("mismatch"), hash).is_none());
     }
 
-    use super::*;
+    fn starting_engine() -> Engine {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [ENGINE_FILE, CONFIG_FILE] {
+            std::fs::write(dir.path().join(name), b"fixture").unwrap();
+        }
+        Engine {
+            child: Command::new("/bin/sleep").arg("15").spawn().unwrap(),
+            dir,
+            device: String::new(),
+        }
+    }
+
+    #[test]
+    fn startup_keeps_files_until_both_address_families_are_routed() {
+        let mut engine = starting_engine();
+        let binary = engine.dir.path().join(ENGINE_FILE);
+        let config = engine.dir.path().join(CONFIG_FILE);
+        let mut polls = 0;
+        assert!(engine.wait_ready(
+            || true,
+            || {
+                assert!(binary.is_file() && config.is_file());
+                polls += 1;
+                let mut routes = vec!["utun7".into(); CHECKS.len()];
+                if polls == 1 {
+                    routes[3] = "en0".into();
+                }
+                Some(routes)
+            }
+        ));
+        assert_eq!(polls, 2);
+        assert_eq!(engine.device, "utun7");
+        assert!(!binary.exists() && !config.exists());
+    }
+
+    #[test]
+    fn startup_refuses_a_lease_when_executable_cleanup_fails() {
+        let mut engine = starting_engine();
+        let binary = engine.dir.path().join(ENGINE_FILE);
+        std::fs::remove_file(&binary).unwrap();
+        std::fs::create_dir(&binary).unwrap();
+        assert!(!engine.wait_ready(|| true, || Some(vec!["utun7".into(); CHECKS.len()])));
+        assert_eq!(engine.device, "utun7");
+        drop(engine);
+        assert!(!binary.exists());
+    }
+
+    #[test]
+    fn cancelled_startup_removes_private_files_on_drop() {
+        let mut engine = starting_engine();
+        let dir = engine.dir.path().to_owned();
+        assert!(!engine.wait_ready(|| false, || panic!("cancelled before lookup")));
+        drop(engine);
+        assert!(!dir.exists());
+    }
+
     #[test]
     fn route_errors_are_not_proof_of_an_absent_ipv6_route() {
         let missing = || parsed_route("", "route: writing to routing socket: not in table\n");
