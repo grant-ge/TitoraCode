@@ -73,6 +73,18 @@ function workspaceFixture() {
           return
         }
         if (cmd === 'browser_instances') return [...instances]
+        if (cmd === 'network_traffic') return { up: 126000, down: 3400000 }
+        if (cmd === 'browser_default') {
+          if (args.set) {
+            return new Promise(resolve => {
+              window.confirmBrowser = accepted => {
+                window.defaultBrowser = accepted
+                resolve(accepted)
+              }
+            })
+          }
+          return !!window.defaultBrowser
+        }
         if (cmd === 'browser_stop_instance') return instances.delete(args.id)
         if (cmd === 'cli_info' && args.engine === 'codex' && window.missingFixture) {
           return { engine: 'codex', installed: false, version: null, path: '', configured: null, source: 'auto' }
@@ -123,6 +135,7 @@ function workspaceFixture() {
             host_info: {
               mihomo: true,
               browserProfiles: true,
+              canSetDefaultBrowser: true,
               platform: linux ? 'linux' : 'darwin',
               cliVersions: !linux,
               appUpdates: true,
@@ -270,6 +283,29 @@ async function check(browser, compact) {
       path: resolve(process.env.TITORA_POLICY_SNAPSHOTS, (compact ? 'en' : 'zh') + index + '.png'),
     })
   }
+  await id('settings-browser').click()
+  const changeBrowser = id('browser-set-default')
+  const browserState = id('browser-default-state')
+  await expect(changeBrowser).toBeEnabled()
+  await changeBrowser.scrollIntoViewIfNeeded()
+  await expect(page.locator('.browser-preferences')).toContainText(compact ? 'Desktop & Dock' : '桌面与程序坞')
+  if (process.env.TITORA_TOOLS_SNAPSHOTS) await page.locator('.settings-panel').screenshot({
+    path: resolve(process.env.TITORA_TOOLS_SNAPSHOTS, compact ? 'mac-browser-en.png' : 'mac-browser-zh.png'),
+  })
+  await changeBrowser.click()
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(changeBrowser).toBeDisabled()
+  await page.evaluate(() => window.confirmBrowser(false))
+  await expect(changeBrowser).toBeEnabled()
+  await changeBrowser.click()
+  await page.evaluate(() => window.confirmBrowser(true))
+  await expect(browserState).toHaveAttribute('data-state', 'current')
+  await expect(changeBrowser).toHaveCount(0)
+  await page.evaluate(() => {
+    window.defaultBrowser = false
+    window.dispatchEvent(new Event('focus'))
+  })
+  await expect(changeBrowser).toBeEnabled()
   await id('settings-cli').click()
   await expect(id('source-codex')).toContainText(compact ? 'Using local CLI' : '正在使用本机版本')
   await expect(id('source-claude')).toContainText(compact ? 'Using app-managed CLI' : '正在使用应用内版本')
@@ -344,6 +380,8 @@ async function toolbar(browser, compact) {
   const page = await workspace(browser, compact, true)
   const id = name => page.getByTestId(name)
   const latency = id('network-latency')
+  await expect(id('network-up')).toHaveText('↑126 KB/s')
+  await expect(id('network-down')).toHaveText('↓3.4 MB/s')
   await expect(latency).toHaveText(compact ? '1234 ms' : '81 ms')
   const checkBounds = async () => {
     assert(await latency.evaluate(el => {
@@ -352,12 +390,24 @@ async function toolbar(browser, compact) {
       const network = bounds('[data-testid="network-indicator"]')
       const check = bounds('[data-testid="network-check"]')
       const browser = bounds('[data-testid="open-browser"]')
-      return ms.width > 0 && ms.left >= network.left && ms.right <= network.right &&
+      const rates = bounds('.network-rates')
+      return rates.width > 0 && rates.left >= network.left && rates.right <= ms.left &&
+        rates.top >= network.top && rates.bottom <= network.bottom && ms.width > 0 && ms.right <= network.right &&
         network.right <= check.left && check.width > 0 && check.right <= browser.left &&
         browser.right <= innerWidth && ms.bottom <= bounds('.titlebar-drag').bottom && el.scrollWidth <= el.clientWidth + 1
     }))
   }
   await checkBounds()
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect(id('network-up')).toHaveText('↑—')
+  await page.evaluate(() => {
+    delete document.hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await expect(id('network-down')).toHaveText('↓3.4 MB/s')
   await id('network-indicator').click()
   await expect(id('scope-system')).toHaveAttribute('aria-pressed', 'true')
   if (process.env.TITORA_NETWORK_SNAPSHOTS) await page.screenshot({

@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { onEvent } from './events'
-import type { ServiceAction, ServiceStatus, NetworkAccess, NetworkPolicy, NetworkEnvironment, NetworkProfile, NodeChoice, NodeCatalog, NodeGroup, NodeDelay, ProfileKey, ProfileList } from '../../shared/network'
+import type { ServiceAction, ServiceStatus, NetworkAccess, NetworkPolicy, NetworkRate, NetworkEnvironment, NetworkProfile, NodeChoice, NodeCatalog, NodeGroup, NodeDelay, ProfileKey, ProfileList } from '../../shared/network'
 import { getT, type TranslationKey } from '../i18n'
 
 const errors: Record<string, TranslationKey> = {
@@ -15,6 +15,14 @@ const errors: Record<string, TranslationKey> = {
   browser_unavailable: 'browser.unavailable',
   network_busy: 'nodes.busy', refresh_subscription: 'nodes.invalid', missing_node: 'nodes.missing',
   tunnel_unavailable: 'nodes.deviceMissing', tunnel_failed: 'nodes.deviceFailure', tunnel_cleanup: 'nodes.deviceCleanup',
+  service_pending: 'policy.approval', service_unregistered: 'nodes.enableService',
+  service_version: 'nodes.serviceVersion', service_legacy: 'policy.conflict', service_repair: 'policy.repair',
+  tunnel_proxy: 'nodes.deviceProxy',
+  tunnel_prepare: 'nodes.devicePrepare',
+  tunnel_launch: 'nodes.deviceLaunch',
+  tunnel_routes: 'nodes.deviceRoutes',
+  tunnel_dns_setup: 'nodes.deviceDns',
+  tunnel_files: 'nodes.deviceFiles',
   tunnel_conflict: 'nodes.deviceConflict', tunnel_lost: 'nodes.deviceLost', network_unavailable: 'nodes.deviceLost',
   invalid_port: 'policy.badPort', port_unavailable: 'policy.occupied', rule_limit: 'policy.limit', lan_invalid: 'policy.badLan',
   invalid_address: 'nodes.hint', cancelled: 'nodes.cancelled',
@@ -76,6 +84,7 @@ const network = {
   copy: (kind: 'command' | 'secret' | 'lanKey', version: number) => request<void>('network_copy', { kind, version }),
   stop: () => action('stop'),
   testConnectivity: () => action('test'),
+  traffic: (version: number) => invoke<NetworkRate | null>('network_traffic', { version }),
   state: () => invoke<NetworkEnvironment>('network_state').then(decode),
   profiles: () => invoke<ProfileList>('network_profiles').catch(code => { throw new Error(message(code)) }),
   switchProfile: (key: ProfileKey, route?: RouteEdit) => action('switch', undefined, undefined, key, route),

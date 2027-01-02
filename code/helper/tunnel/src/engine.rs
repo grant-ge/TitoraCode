@@ -213,11 +213,14 @@ impl Engine {
     }
 
     pub fn start(port: u16, password: &str, current: impl Fn() -> bool) -> Result<Self, Refusal> {
-        let dir = Self::prepare(port, password).ok_or(Refusal::Failed)?;
+        let dir = Self::prepare(port, password).ok_or(Refusal::Prepare)?;
         let engine_path = dir.path().join(ENGINE_FILE);
         let path = dir.path().join(CONFIG_FILE);
         // Re-check after the potentially slow copy, immediately before spawning.
-        if !available() || !system::available() || !current() {
+        if !system::available() {
+            return Err(Refusal::Proxy);
+        }
+        if !available() || !current() {
             return Err(Refusal::Conflict);
         }
         // Keep launchd's process group. A killed service cannot leave a
@@ -225,6 +228,9 @@ impl Engine {
         let child = Command::new(&engine_path)
             .env_clear()
             .env("HOME", dir.path())
+            // Mihomo otherwise drops inet6-address on IPv4-only uplinks.
+            // Require both route families on one utun even on those networks.
+            .env("SKIP_SYSTEM_IPV6_CHECK", "1")
             .current_dir(dir.path())
             .arg("-d")
             .arg(dir.path())
@@ -234,27 +240,27 @@ impl Engine {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| Refusal::Failed)?;
+            .map_err(|_| Refusal::Launch)?;
         let mut engine = Self {
             child,
             dir,
             device: String::new(),
         };
-        if engine.wait_ready(current, paths) {
-            return Ok(engine);
+        match engine.wait_ready(current, paths) {
+            Ok(()) => Ok(engine),
+            Err(reason) => Err(if engine.stop() {
+                reason
+            } else {
+                Refusal::Cleanup
+            }),
         }
-        Err(if engine.stop() {
-            Refusal::Failed
-        } else {
-            Refusal::Cleanup
-        })
     }
 
     fn wait_ready(
         &mut self,
         current: impl Fn() -> bool,
         mut lookup: impl FnMut() -> Option<Vec<String>>,
-    ) -> bool {
+    ) -> Result<(), Refusal> {
         // Gatekeeper can reopen the executable after spawn returns. Keep both
         // files until the child has actually established the dual-stack tunnel.
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -262,15 +268,25 @@ impl Engine {
             if let Some(routes) = lookup() {
                 if let Some(device) = tunnel(&routes) {
                     self.device = device.to_owned();
-                    return std::fs::remove_file(self.dir.path().join(CONFIG_FILE)).is_ok()
-                        && std::fs::remove_file(self.dir.path().join(ENGINE_FILE)).is_ok()
-                        && self.running()
-                        && current();
+                    for file in [CONFIG_FILE, ENGINE_FILE] {
+                        std::fs::remove_file(self.dir.path().join(file))
+                            .map_err(|_| Refusal::Files)?;
+                    }
+                    if !self.running() {
+                        return Err(Refusal::Launch);
+                    }
+                    return current().then_some(()).ok_or(Refusal::Conflict);
                 }
             }
             sleep(Duration::from_millis(120));
         }
-        false
+        Err(if !self.running() {
+            Refusal::Launch
+        } else if !current() {
+            Refusal::Conflict
+        } else {
+            Refusal::Routes
+        })
     }
 
     pub fn running(&mut self) -> bool {
@@ -360,18 +376,20 @@ mod tests {
         let binary = engine.dir.path().join(ENGINE_FILE);
         let config = engine.dir.path().join(CONFIG_FILE);
         let mut polls = 0;
-        assert!(engine.wait_ready(
-            || true,
-            || {
-                assert!(binary.is_file() && config.is_file());
-                polls += 1;
-                let mut routes = vec!["utun7".into(); CHECKS.len()];
-                if polls == 1 {
-                    routes[3] = "en0".into();
-                }
-                Some(routes)
-            }
-        ));
+        engine
+            .wait_ready(
+                || true,
+                || {
+                    assert!(binary.is_file() && config.is_file());
+                    polls += 1;
+                    let mut routes = vec!["utun7".into(); CHECKS.len()];
+                    if polls == 1 {
+                        routes[3] = "en0".into();
+                    }
+                    Some(routes)
+                },
+            )
+            .unwrap();
         assert_eq!(polls, 2);
         assert_eq!(engine.device, "utun7");
         assert!(!binary.exists() && !config.exists());
@@ -383,7 +401,10 @@ mod tests {
         let binary = engine.dir.path().join(ENGINE_FILE);
         std::fs::remove_file(&binary).unwrap();
         std::fs::create_dir(&binary).unwrap();
-        assert!(!engine.wait_ready(|| true, || Some(vec!["utun7".into(); CHECKS.len()])));
+        assert_eq!(
+            engine.wait_ready(|| true, || Some(vec!["utun7".into(); CHECKS.len()])),
+            Err(Refusal::Files)
+        );
         assert_eq!(engine.device, "utun7");
         drop(engine);
         assert!(!binary.exists());
@@ -393,9 +414,22 @@ mod tests {
     fn cancelled_startup_removes_private_files_on_drop() {
         let mut engine = starting_engine();
         let dir = engine.dir.path().to_owned();
-        assert!(!engine.wait_ready(|| false, || panic!("cancelled before lookup")));
+        assert_eq!(
+            engine.wait_ready(|| false, || panic!("cancelled before lookup")),
+            Err(Refusal::Conflict)
+        );
         drop(engine);
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn early_exit_is_distinct_from_a_route_timeout() {
+        let mut engine = starting_engine();
+        assert!(engine.terminate());
+        assert_eq!(
+            engine.wait_ready(|| true, || panic!("exited")),
+            Err(Refusal::Launch)
+        );
     }
 
     #[test]

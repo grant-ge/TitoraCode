@@ -133,12 +133,7 @@ pub struct Probe {
     pub latency: u64,
 }
 pub async fn verify(proxy: Option<&str>, expected: &str) -> Result<Probe, String> {
-    verify_exit(
-        proxy,
-        expected,
-        cfg!(any(windows, target_os = "linux")) && proxy.is_none(),
-    )
-    .await
+    verify_exit(proxy, expected, proxy.is_none()).await
 }
 
 pub(super) async fn verify_exit(

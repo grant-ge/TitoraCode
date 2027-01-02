@@ -13,6 +13,12 @@ pub const STOPPED: u8 = b'.';
 pub const CHANGED: u8 = b'~';
 pub const FAILURE: u8 = b'!';
 pub const CONFLICT: u8 = b'#';
+pub const PROXY_BUSY: u8 = b'P';
+pub const PREPARE_FAILED: u8 = b'F';
+pub const LAUNCH_FAILED: u8 = b'E';
+pub const ROUTES_FAILED: u8 = b'V';
+pub const DNS_FAILED: u8 = b'D';
+pub const FILES_FAILED: u8 = b'C';
 pub const RELEASED: u8 = b'R';
 pub const CLEANUP_UNKNOWN: u8 = b'X';
 

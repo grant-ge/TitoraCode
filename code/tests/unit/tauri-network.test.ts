@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 import { deviceTunnel, networkBridge } from '../../src/renderer/tauri/network'
+import { formatRate } from '../../src/renderer/views/network/TrafficRate'
 import { systemEnvironment } from '../../src/shared/network'
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }))
@@ -10,6 +11,32 @@ vi.mock('../../src/renderer/i18n', () => ({ getT: () => (key: string) => key }))
 
 const { network, nodes } = networkBridge
 afterEach(() => vi.resetAllMocks())
+
+it('reads rates only for the requested workspace version and distinguishes idle from unavailable', async () => {
+  vi.mocked(invoke).mockResolvedValueOnce({ up: 0, down: 3100 }).mockResolvedValueOnce(null)
+  expect(await network.traffic(42)).toEqual({ up: 0, down: 3100 })
+  expect(invoke).toHaveBeenCalledWith('network_traffic', { version: 42 })
+  expect(await network.traffic(41)).toBeNull()
+  expect([undefined, -1, NaN, 0, 999, 1000, 126000, 3400000, 1000000000].map(formatRate))
+    .toEqual(['—', '—', '—', '0 B/s', '999 B/s', '1.0 KB/s', '126 KB/s', '3.4 MB/s', '1.0 GB/s'])
+})
+
+it('keeps macOS TUN activation failures separate from exit verification', async () => {
+  for (const [error, key] of [
+    ['service_version', 'nodes.serviceVersion'], ['service_pending', 'policy.approval'],
+    ['service_unregistered', 'nodes.enableService'], ['service_repair', 'policy.repair'],
+    ['tunnel_proxy', 'nodes.deviceProxy'],
+    ['tunnel_prepare', 'nodes.devicePrepare'],
+    ['tunnel_launch', 'nodes.deviceLaunch'],
+    ['tunnel_routes', 'nodes.deviceRoutes'],
+    ['tunnel_dns_setup', 'nodes.deviceDns'],
+    ['tunnel_files', 'nodes.deviceFiles'],
+    ['tun_dns', 'linux.dns'], ['tun_timeout', 'linux.timeout'], ['tunnel_cleanup', 'nodes.deviceCleanup'],
+  ]) {
+    vi.mocked(invoke).mockResolvedValueOnce({ ...systemEnvironment, appProxy: { tunnel: { phase: 'error', error } } })
+    expect((await network.state()).appProxy?.tunnel?.error).toBe(key)
+  }
+})
 
 it('requires a valid legacy port for a confirmed GNOME takeover and never passes it to TUN', async () => {
   vi.stubGlobal('window', { api: { platform: 'linux' } })

@@ -90,17 +90,27 @@ mod mac {
         }
     }
 
-    pub(in crate::network) fn connect() -> Result<UnixStream, String> {
-        if operation(Action::Inspect) != Status::Enabled {
-            return Err("tunnel_unavailable".into());
+    fn check_registration(state: Status) -> Result<(), &'static str> {
+        match state {
+            Status::Enabled => Ok(()),
+            Status::Pending => Err("service_pending"),
+            Status::Unregistered => Err("service_unregistered"),
+            Status::Conflict => Err("service_legacy"),
+            Status::Repair => Err("service_repair"),
+            _ => Err("tunnel_unavailable"),
         }
+    }
+
+    pub(in crate::network) fn connect() -> Result<UnixStream, String> {
+        check_registration(operation(Action::Inspect))?;
         let build = concat!(env!("CARGO_PKG_VERSION"), "\0");
         // SAFETY: build is a static NUL-terminated string. Only a successful
         // authenticated handoff transfers ownership of one descriptor.
         match unsafe { tt_connect(build.as_ptr().cast()) } {
+            -3 => Err("service_version".into()),
             -2 => Err("network_busy".into()),
             fd if fd >= 0 => Ok(unsafe { UnixStream::from_raw_fd(fd) }),
-            _ => Err("tunnel_unavailable".into()),
+            _ => Err("service_repair".into()),
         }
     }
 
@@ -182,6 +192,11 @@ mod mac {
 
     #[test]
     fn approval_and_unknown_records_do_not_imply_readiness() {
+        assert_eq!(check_registration(status(1)), Ok(()));
+        assert_eq!(check_registration(status(2)), Err("service_pending"));
+        assert_eq!(check_registration(status(3)), Err("service_unregistered"));
+        assert_eq!(check_registration(status(-4)), Err("service_repair"));
+        assert_eq!(check_registration(Status::Conflict), Err("service_legacy"));
         assert_eq!(status(3), Status::Unregistered);
         assert_eq!(status(2), Status::Pending);
         assert_eq!(status(1), Status::Enabled);

@@ -1,6 +1,6 @@
 # TitoraCode 桌面版
 
-[1.4.35 更新说明](releases/1.4.35.zh-CN.md) · [查看 CLI 来源、新建浏览器窗口与独立实例](reviews/browser-and-cli.zh-CN.md)
+[1.4.36 开发记录与界面预览](releases/1.4.36.zh-CN.md) · [1.4.35 更新说明](releases/1.4.35.zh-CN.md) · [查看 CLI 来源、新建浏览器窗口与独立实例](reviews/browser-and-cli.zh-CN.md)
 
 ## macOS 正式版 1.4.35
 
@@ -58,6 +58,8 @@ Titora Browser 和新 Shell 启动时读取已验证线路的地区设置。已�
 ### 测试全机 TUN
 
 「全局代理」决定请求如何分流，「全机 TUN」决定哪些程序受影响。仅选择「全局代理」时，代理范围仍可能是「仅应用」。要测试整机接管，先关闭其他系统代理和 VPN，按[完整安装与复测步骤](releases/1.4.35.zh-CN.md#完整安装与复测)验证外部应用出口、内网访问和关闭后的网络恢复。
+
+1.4.36 开发版会区分网络服务、代理冲突、内核启动、双栈路由、DNS 和出口验证等阶段。见[按错误提示排查](releases/1.4.36.zh-CN.md#macos-全机-tun-开启失败)。
 
 ### 核对首页结果
 

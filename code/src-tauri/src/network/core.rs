@@ -90,8 +90,9 @@ fn encode(s: &str) -> String {
 }
 
 pub struct Core {
+    pub(super) traffic: super::traffic::Meter,
     child: Mutex<Option<Supervisor>>,
-    control: u16,
+    pub(super) control: u16,
     secret: String,
     probe_key: String,
     pub port: u16,
@@ -217,6 +218,7 @@ impl Core {
         )
         .map_err(|_| "core_failed")?;
         Ok(Self {
+            traffic: Default::default(),
             child: Mutex::new(Some(child)),
             control,
             exports,
@@ -224,6 +226,23 @@ impl Core {
             secret,
             port,
         })
+    }
+
+    pub(super) fn request(
+        &self,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Request<Full<Bytes>>, String> {
+        Request::builder()
+            .method(if body.is_some() { "PUT" } else { "GET" })
+            .uri(path)
+            .header("Host", format!("127.0.0.1:{}", self.control))
+            .header("Authorization", format!("Bearer {}", self.secret))
+            .header("Content-Type", "application/json")
+            .body(Full::new(Bytes::from(
+                body.map(|b| b.to_string()).unwrap_or_default(),
+            )))
+            .map_err(|_| "controller".into())
     }
 
     async fn call(&self, path: &str, body: Option<Value>) -> Result<Value, String> {
@@ -234,16 +253,7 @@ impl Core {
             let (mut tx, connection) = http1::handshake(TokioIo::new(stream))
                 .await
                 .map_err(|_| "controller")?;
-            let request = Request::builder()
-                .method(if body.is_some() { "PUT" } else { "GET" })
-                .uri(path)
-                .header("Host", format!("127.0.0.1:{}", self.control))
-                .header("Authorization", format!("Bearer {}", self.secret))
-                .header("Content-Type", "application/json")
-                .body(Full::new(Bytes::from(
-                    body.map(|b| b.to_string()).unwrap_or_default(),
-                )))
-                .map_err(|_| "controller")?;
+            let request = self.request(path, body)?;
             let read = async {
                 let res = tx.send_request(request).await.map_err(|_| "controller")?;
                 if !res.status().is_success() {

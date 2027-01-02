@@ -59,7 +59,11 @@ fn host_info(
     let interrupted = app.state::<desktop::Workspace>().interrupted();
     #[cfg(not(target_os = "macos"))]
     let interrupted = false;
-    serde_json::json!({"platform":platform,"browserProfiles":browser::profiles_enabled(&app),"interrupted":interrupted,"appUpdates":updates::SUPPORTED,"cliVersions":versions::SUPPORTED,"homedir":std::env::home_dir(),"mihomo":network.available(),"tunnelCapable":network.tunnel_capable()})
+    #[cfg(target_os = "macos")]
+    let can_set_default = browser::macos::supported(&app);
+    #[cfg(not(target_os = "macos"))]
+    let can_set_default = cfg!(any(windows, target_os = "linux"));
+    serde_json::json!({"platform":platform,"browserProfiles":browser::profiles_enabled(&app),"canSetDefaultBrowser":can_set_default,"interrupted":interrupted,"appUpdates":updates::SUPPORTED,"cliVersions":versions::SUPPORTED,"homedir":std::env::home_dir(),"mihomo":network.available(),"tunnelCapable":network.tunnel_capable()})
 }
 
 #[cfg(target_os = "macos")]
@@ -147,6 +151,8 @@ fn main() {
             browser::linux::browser_default,
             #[cfg(windows)]
             browser::windows::browser_default,
+            #[cfg(target_os = "macos")]
+            browser::macos::browser_default,
             browser::browser_open,
             browser::browser_instances,
             browser::browser_remove_instance,
@@ -161,6 +167,7 @@ fn main() {
             network::network_tunnel,
             network::service::network_service,
             network::network_state,
+            network::traffic::network_traffic,
             network::network_cancel,
             network::network_profile,
             network::network_profiles,
@@ -380,7 +387,13 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("failed to initialize TitoraCode");
-    app.run(|app, event| match event {
+    #[cfg(target_os = "macos")]
+    let mut links = browser::macos::Links::new(app.handle());
+    app.run(move |app, event| match event {
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => links.enqueue(urls),
+        #[cfg(target_os = "macos")]
+        RunEvent::Ready => links.start(app),
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
             if let Some(window) = app.get_webview_window("main") {
@@ -388,6 +401,8 @@ fn main() {
             }
         }
         RunEvent::Exit => {
+            #[cfg(target_os = "macos")]
+            links.stop();
             #[cfg(target_os = "macos")]
             desktop::shutdown();
             login::shutdown();

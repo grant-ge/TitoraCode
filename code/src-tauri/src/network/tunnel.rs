@@ -432,6 +432,22 @@ impl Transport {
         Self::request(socket, frame, cancel).await
     }
 
+    // These replies mean that no lease remains. Unknown replies must still
+    // block a new takeover until cleanup is confirmed.
+    fn refusal(reply: u8) -> Option<&'static str> {
+        Some(match reply {
+            wire::CONFLICT => "tunnel_conflict",
+            wire::FAILURE => "tunnel_failed",
+            wire::PROXY_BUSY => "tunnel_proxy",
+            wire::PREPARE_FAILED => "tunnel_prepare",
+            wire::LAUNCH_FAILED => "tunnel_launch",
+            wire::ROUTES_FAILED => "tunnel_routes",
+            wire::DNS_FAILED => "tunnel_dns_setup",
+            wire::FILES_FAILED => "tunnel_files",
+            _ => return None,
+        })
+    }
+
     async fn request(
         mut socket: tokio::net::UnixStream,
         frame: &[u8; wire::LEN],
@@ -456,7 +472,8 @@ impl Transport {
                         first
                     };
                     return Err(match last {
-                        wire::STOPPED | wire::RELEASED | wire::CONFLICT | wire::FAILURE => "cancelled",
+                        wire::STOPPED | wire::RELEASED => "cancelled",
+                        code if Self::refusal(code).is_some() => "cancelled",
                         _ => UNCONFIRMED,
                     }.into());
                 }
@@ -464,9 +481,7 @@ impl Transport {
             };
             match reply {
                 wire::READY => Ok(Self::new(socket)),
-                wire::CONFLICT => Err("tunnel_conflict".into()),
-                wire::FAILURE => Err("tunnel_failed".into()),
-                _ => Err(UNCONFIRMED.into()),
+                code => Err(Self::refusal(code).unwrap_or(UNCONFIRMED).into()),
             }
         };
         timeout(Duration::from_secs(14), start)
@@ -570,6 +585,7 @@ mod tests {
     async fn cancellation_after_start_waits_for_cleanup() {
         for (reply, expected) in [
             (wire::STOPPED, "cancelled"),
+            (wire::ROUTES_FAILED, "cancelled"),
             (wire::CLEANUP_UNKNOWN, UNCONFIRMED),
         ] {
             let (client, mut peer) = UnixStream::pair().unwrap();
@@ -593,6 +609,12 @@ mod tests {
         for (reply, expected) in [
             (wire::CONFLICT, "tunnel_conflict"),
             (wire::FAILURE, "tunnel_failed"),
+            (wire::PROXY_BUSY, "tunnel_proxy"),
+            (wire::PREPARE_FAILED, "tunnel_prepare"),
+            (wire::LAUNCH_FAILED, "tunnel_launch"),
+            (wire::ROUTES_FAILED, "tunnel_routes"),
+            (wire::DNS_FAILED, "tunnel_dns_setup"),
+            (wire::FILES_FAILED, "tunnel_files"),
             (wire::CLEANUP_UNKNOWN, UNCONFIRMED),
             (0, UNCONFIRMED),
         ] {

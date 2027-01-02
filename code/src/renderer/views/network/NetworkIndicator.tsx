@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { testConnection, useNetworkStore } from '../../stores/network'
 import { useI18n } from '../../i18n'
 import { NetworkPopover } from './NetworkPopover'
+import { TrafficRate } from './TrafficRate'
 import './network.css'
 
 export type NetworkPanel = 'overview' | 'nodes' | null
@@ -30,7 +31,7 @@ export function NetworkIndicator({ panel, setPanel, onSettings }: {
   const changing = tunnel?.phase === 'starting' || tunnel?.phase === 'stopping'
   const state = changing ? t('nodes.deviceBusy') : stage ? t(`network.stage.${stage}`) : !active ? t(`network.phase.${phase}`)
     : testing ? t('network.testing') : !actualIp ? t('network.unverified') : scope
-  const latency = active && actualIp && latencyMs != null ? latencyMs + ' ms' : null
+  const latency = active ? (actualIp && latencyMs != null ? latencyMs : '—') + ' ms' : null
   const policy = active && mode && t(mode === 'rules' ? 'policy.rules' : 'policy.global')
   const status = error ? 'error' : !active || testing ? 'idle' : !actualIp ? 'warning' : 'connected'
   const check = async () => {
@@ -52,12 +53,13 @@ export function NetworkIndicator({ panel, setPanel, onSettings }: {
   return <>
     <button className="network-indicator" aria-expanded={!!panel} aria-haspopup="dialog"
       ref={anchor} data-testid="network-indicator" onClick={() => setPanel(panel ? null : 'overview')}
-      title={title} aria-label={title}>
+      title={title} aria-label={title} aria-describedby={active ? 'network-rates' : undefined}>
       <span className="network-light" data-status={status} />
       {error && <b className="network-warning">!</b>}
       {access?.lan && <span>LAN</span>}
       <span className="network-state">{state}</span>
       {policy && <span className="network-mode">· {policy}</span>}
+      {active && <TrafficRate key={environment.version} version={environment.version} />}
       {latency && <span className="network-latency" data-testid="network-latency">{latency}</span>}
       <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="m2 4 4 4 4-4" /></svg>
     </button>

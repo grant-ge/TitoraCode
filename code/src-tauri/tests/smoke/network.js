@@ -230,6 +230,13 @@ window.checkNetwork = async waitFor => {
   assert(await ip() === '198.51.100.1', 'exit 1')
   await checkProfiles()
   const first = await network.state()
+  assert(await network.traffic(first.version + 1) === null, 'no stale rate sample')
+  if (!document.hidden) {
+    const rate = name => field(name)?.textContent || ''
+    await waitFor(() => ['network-up', 'network-down'].every(name => rate(name).endsWith('B/s')), 'live Mihomo rates')
+    await success(network.testConnectivity(), 'local traffic for meter')
+    await waitFor(() => ['network-up', 'network-down'].every(name => /[1-9]/.test(rate(name))), 'traffic in both directions')
+  }
   assert(first.regional.source === 'exit' && first.regional.locale === 'ja-JP' &&
     first.regional.timeZone === 'Asia/Tokyo' && first.regional.id === 'jp', 'verified regional settings')
   const blocked = new URL(window.testSubscription).port

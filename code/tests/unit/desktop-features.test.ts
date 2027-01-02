@@ -27,7 +27,7 @@ const shared = {
   clipboard: 'writeText saveImage',
   fs: 'isDirectory directoryPage closeDirectory preview',
   log: 'error',
-  network: 'service access policy share copy stop testConnectivity state profiles switchProfile remove profile enable save cancel onChange',
+  network: 'service access policy share copy stop testConnectivity traffic state profiles switchProfile remove profile enable save cancel onChange',
   nodes: 'get import measure cancel select resume',
   deviceRoute: '',
 }
@@ -49,11 +49,11 @@ it.each(Object.values(targets))('checks the $platform desktop API against the sh
   vi.stubGlobal('window', {})
   const { platform, network, macIntegration: mac } = target
   vi.mocked(invoke).mockResolvedValueOnce({
-    platform, mihomo: network, tunnelCapable: network, appUpdates: mac, cliVersions: mac,
+    platform, mihomo: network, tunnelCapable: network, appUpdates: mac, cliVersions: mac, canSetDefaultBrowser: true,
   })
   await import('../../src/renderer/tauri/entry')
   expect(invoke).toHaveBeenCalledWith('host_info')
-  const features = { ...shared, ...((platform === 'linux' || platform === 'win32') && { defaultBrowser: 'check set' }), ...(network && withNetwork), ...(mac && macOnly) }
+  const features = { ...shared, defaultBrowser: 'check set', ...(network && withNetwork), ...(mac && macOnly) }
   const methods = Object.entries(window.api).flatMap(([key, value]) => {
     if (typeof value === 'function') return [key]
     if (!value || typeof value !== 'object') return []
@@ -65,12 +65,10 @@ it.each(Object.values(targets))('checks the $platform desktop API against the sh
   expect(invoke).toHaveBeenLastCalledWith('cli_choose', { engine: 'claude', reset: false })
   await window.api.cli.diagnose('codex')
   expect(invoke).toHaveBeenLastCalledWith('cli_diagnose', { engine: 'codex' })
-  if (platform === 'linux' || platform === 'win32') {
-    await window.api.defaultBrowser!.check()
-    expect(invoke).toHaveBeenLastCalledWith('browser_default', { set: false })
-    await window.api.defaultBrowser!.set()
-    expect(invoke).toHaveBeenLastCalledWith('browser_default', { set: true })
-  }
+  await window.api.defaultBrowser!.check()
+  expect(invoke).toHaveBeenLastCalledWith('browser_default', { set: false })
+  await window.api.defaultBrowser!.set()
+  expect(invoke).toHaveBeenLastCalledWith('browser_default', { set: true })
   if (network) {
     expect(window.api.mihomo).toBe(true)
     for (const system of [true, false]) {
@@ -78,6 +76,18 @@ it.each(Object.values(targets))('checks the $platform desktop API against the sh
       expect(invoke).toHaveBeenLastCalledWith('network_tunnel', { enabled: true, system })
     }
   }
+})
+
+it('only offers the macOS default browser action in a capable bundle', async () => {
+  vi.resetModules()
+  vi.stubGlobal('window', {})
+  vi.mocked(invoke).mockResolvedValueOnce({ platform: 'darwin', canSetDefaultBrowser: false })
+  await import('../../src/renderer/tauri/entry')
+  expect(window.api.defaultBrowser).toBeUndefined()
+  const plist = readFileSync('src-tauri/' + stable.bundle.macOS.infoPlist, 'utf8')
+  expect(plist).toContain('<key>CFBundleURLSchemes</key>')
+  expect(plist.match(/<string>https?<\/string>/g)).toEqual(['<string>http</string>', '<string>https</string>'])
+  expect(plist).not.toContain('CFBundleDocumentTypes')
 })
 
 it('ships the proxy core, desktop dependencies and the matching privileged helper', () => {

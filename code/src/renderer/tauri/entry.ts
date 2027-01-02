@@ -15,7 +15,7 @@ type Preview = { kind: 'text'; text: string; next: number | null }
   | { kind: 'image'; bytes: Uint8Array; mime: string }
   | { kind: 'binary' | 'tooLarge' | 'unavailable' }
 type DirectoryPage = { entries: { name: string; path: string; isDirectory: boolean }[]; more: boolean }
-type Host = { browserProfiles: boolean; interrupted: boolean; appUpdates: boolean; cliVersions: boolean; tunnelCapable: boolean; mihomo: boolean; platform: string; homedir: string }
+type Host = { browserProfiles: boolean; canSetDefaultBrowser: boolean; interrupted: boolean; appUpdates: boolean; cliVersions: boolean; tunnelCapable: boolean; mihomo: boolean; platform: string; homedir: string }
 type Exit = { id: string; exitCode: number }
 
 function isDirectory(path: string) {
@@ -85,7 +85,7 @@ const desktop = {
   ...host,
   updates: host.appUpdates ? updates : undefined,
   cliVersions: host.cliVersions ? cliVersions : undefined,
-  defaultBrowser: ['linux', 'win32'].includes(host.platform) ? defaultBrowser : undefined,
+  defaultBrowser: host.canSetDefaultBrowser ? defaultBrowser : undefined,
   browser: ['darwin', 'linux', 'win32'].includes(host.platform) ? browser : undefined,
   ...(host.platform === 'darwin' ? { login, system } : {}),
   ...networkBridge,

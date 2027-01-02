@@ -19,6 +19,12 @@ enum Refusal {
     Released,
     Failed,
     Conflict,
+    Proxy,
+    Prepare,
+    Launch,
+    Routes,
+    Dns,
+    Files,
     Cleanup,
 }
 
@@ -151,7 +157,7 @@ fn serve(owner: u32, socket: &mut UnixStream) -> Result<(), Refusal> {
         return socket.write_all(&[READY]).map_err(|_| Refusal::Failed);
     }
     if !system::available() {
-        return Err(Refusal::Conflict);
+        return Err(Refusal::Proxy);
     }
     if let Some(port) = system_port(&frame) {
         if !engine::available() {
@@ -172,7 +178,7 @@ fn serve(owner: u32, socket: &mut UnixStream) -> Result<(), Refusal> {
     }
     let Some(dns) = Dns::install() else {
         return Err(if engine.stop() && Dns::absent() {
-            Refusal::Failed
+            Refusal::Dns
         } else {
             Refusal::Cleanup
         });
@@ -197,6 +203,12 @@ fn main() {
             Ok(()) => STOPPED,
             Err(Refusal::Released) => RELEASED,
             Err(Refusal::Conflict) => CONFLICT,
+            Err(Refusal::Proxy) => PROXY_BUSY,
+            Err(Refusal::Prepare) => PREPARE_FAILED,
+            Err(Refusal::Launch) => LAUNCH_FAILED,
+            Err(Refusal::Routes) => ROUTES_FAILED,
+            Err(Refusal::Dns) => DNS_FAILED,
+            Err(Refusal::Files) => FILES_FAILED,
             Err(Refusal::Cleanup) => CLEANUP_UNKNOWN,
             Err(Refusal::Failed) => FAILURE,
         });

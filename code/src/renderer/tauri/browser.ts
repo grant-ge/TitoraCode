@@ -49,7 +49,7 @@ export const browser = {
   closeAll: () => invoke<void>('browser_close_all'),
 }
 
-// Linux only. Reading the current handler must never change it.
+// Reading the current handler must never change it.
 export const defaultBrowser = {
   check: () => invoke<boolean>('browser_default', { set: false }),
   set: () => invoke<boolean>('browser_default', { set: true }),

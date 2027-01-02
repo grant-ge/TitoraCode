@@ -26,6 +26,17 @@
 .network-light[data-status=error] { background: var(--error); }
 .network-warning { color: var(--error-text); }
 .network-state { max-width: 16vw; overflow: hidden; text-overflow: ellipsis; }
+.network-rates {
+  display: grid;
+  width: 78px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 12px;
+  color: var(--text-primary);
+}
+.network-rates > span { display: flex; justify-content: space-between; align-items: center; }
+.network-rates b { font-size: 13px; color: var(--warning); }
+.network-rates > span + span b { color: var(--success-text); }
 /* Keep the measurement separate from every truncatable label. */
 .network-latency {
   flex: none;
@@ -127,7 +138,8 @@
   .network-check[aria-busy=true] svg { animation: check-connection .8s linear infinite; }
 }
 @keyframes check-connection { to { transform: rotate(360deg); } }
-@media (max-width: 960px) {
+@media (max-width: 760px) {
+  .network-indicator:has(.network-rates) .network-state { max-width: 72px; }
   .network-check span { display: none; }
   .network-check { padding-inline: 6px; }
 }

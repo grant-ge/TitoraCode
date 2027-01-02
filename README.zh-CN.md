@@ -20,6 +20,8 @@ TitoraCode 是用 Tauri 2、Rust 和 React 开发的本地终端工作台。打�
 
 [macOS 1.4.35 全机 TUN 修复与安装复测](docs/releases/1.4.35.zh-CN.md) · [1.4.34 各平台更新记录](docs/releases/1.4.34.zh-CN.md)
 
+[1.4.36 开发记录](docs/releases/1.4.36.zh-CN.md)介绍主窗口实时上下行速率、macOS 默认浏览器设置和全机 TUN 启动故障排查。
+
 ## 启动第一个 AI 会话
 
 1. 打开「设置 → CLI 工具」。工作台会查找已安装的 Codex 和 Claude Code。找不到时，点「选择本机程序」指定可信的可执行文件。macOS 也可在此安装和管理版本。Windows 需[使用本机 CLI](docs/windows.zh-CN.md#使用本机-cli)，Linux 需[自行安装并登录](docs/linux.zh-CN.md#使用本机的-codex-和-claude-code)。

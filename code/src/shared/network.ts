@@ -70,6 +70,9 @@ export type RegionalEnvironment =
   | { source: 'zone'; timeZone: string }
   | { source: 'manual' | 'exit'; id: string; locale: string; timeZone: string }
 
+// Bytes per second through the current workspace core.
+export type NetworkRate = { up: number; down: number }
+
 export interface NetworkEnvironment {
   regional: RegionalEnvironment
   appProxy?: {

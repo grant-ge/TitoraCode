@@ -6,6 +6,24 @@
 #import <stdatomic.h>
 
 extern const char *titora_browser_home(void);
+
+// Ask Launch Services where a link would go. No page is loaded. Compare
+// paths too, since a mounted installer may contain another copy of the app.
+bool tt_handles_web_scheme(bool secure) {
+    @autoreleasepool {
+        NSURL *probe = [NSURL URLWithString:secure ? @"https://example.invalid/" : @"http://example.invalid/"];
+        NSURL *target = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:probe];
+        return [target.URLByResolvingSymlinksInPath.path
+            isEqualToString:NSBundle.mainBundle.bundleURL.URLByResolvingSymlinksInPath.path];
+    }
+}
+
+void tt_request_web_scheme(bool secure, void *context, void (*done)(void *, bool)) {
+    [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:NSBundle.mainBundle.bundleURL
+        toOpenURLsWithScheme:secure ? @"https" : @"http"
+        completionHandler:^(NSError *error) { done(context, error == nil); }];
+}
+
 void titora_browser_preferred_language(char *out, size_t size) {
     @autoreleasepool {
         NSString *language = NSLocale.preferredLanguages.firstObject;

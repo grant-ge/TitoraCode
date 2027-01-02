@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../../i18n'
 import { BrowserInstances } from './BrowserInstances'
 
@@ -14,8 +14,8 @@ export function BrowserSettings() {
       {window.api.browserProfiles && <button className="settings-action" data-testid="browser-window"
         onClick={() => void window.api.browser?.newWindow()}>{t('browser.window')}</button>}
     </div>
-    {window.api.browserProfiles && <BrowserInstances />}
     {window.api.defaultBrowser && <DefaultBrowser />}
+    {window.api.browserProfiles && <BrowserInstances />}
   </div>
 }
 
@@ -23,22 +23,35 @@ function DefaultBrowser() {
   const { t } = useI18n()
   const [status, setStatus] = useState<'loading' | 'current' | 'other' | 'error'>('loading')
   const defaults = window.api.defaultBrowser!
+  const mac = window.api.platform === 'darwin'
+  const pending = useRef(false)
+  const revision = useRef(0)
 
   useEffect(() => {
-    let active = true
-    const check = () => defaults.check().then(current => {
-      if (active) setStatus(current ? 'current' : 'other')
-    }).catch(() => { if (active) setStatus('error') })
+    const check = async () => {
+      if (pending.current) return
+      const id = ++revision.current
+      try {
+        const current = await defaults.check()
+        if (id === revision.current) setStatus(current ? 'current' : 'other')
+      } catch {
+        if (id === revision.current) setStatus('error')
+      }
+    }
     void check()
     window.addEventListener('focus', check)
-    return () => { active = false; window.removeEventListener('focus', check) }
+    return () => { revision.current++; window.removeEventListener('focus', check) }
   }, [defaults])
 
   const update = async () => {
+    if (pending.current) return
+    pending.current = true
+    revision.current++
     setStatus('loading')
     try {
-      setStatus(await defaults.set() ? 'current' : window.api.platform === 'win32' ? 'other' : 'error')
+      setStatus(await defaults.set() ? 'current' : window.api.platform === 'linux' ? 'error' : 'other')
     } catch { setStatus('error') }
+    finally { pending.current = false }
   }
 
   return <>
@@ -49,6 +62,6 @@ function DefaultBrowser() {
     <p role="status" data-testid="browser-default-state" data-state={status}>
       {status === 'current' ? t('browser.current') : status === 'error' ? t('browser.defaultError') : ''}
     </p>
-    <p>{t('browser.changeHint')}</p>
+    <p>{t(mac ? 'browser.macChangeHint' : 'browser.changeHint')}</p>
   </>
 }

@@ -22,6 +22,8 @@ Save your work and quit the previous version. All three platforms use the filena
 
 [macOS 1.4.35 TUN startup fix and installation checks](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.35) · [1.4.34 release notes for all platforms (Chinese)](docs/releases/1.4.34.zh-CN.md)
 
+[1.4.36 in development (Chinese)](docs/releases/1.4.36.zh-CN.md) adds live upload and download rates to the toolbar. On macOS it also adds a default browser setting and more specific TUN startup errors.
+
 ## Start an AI session
 
 1. Open **Settings → CLI tools** to find Codex and Claude Code on your machine. If discovery misses an installation, use **Choose executable** to select a trusted file. On macOS you can also install and manage versions here. On Windows and Linux, install and sign in to each CLI separately.

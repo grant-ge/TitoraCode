@@ -12,6 +12,7 @@ mod region;
 pub mod service;
 pub(crate) mod supervisor;
 mod system;
+pub(crate) mod traffic;
 mod tunnel;
 #[cfg(any(windows, target_os = "linux", test))]
 mod uplink;
@@ -133,7 +134,7 @@ impl Network {
                         && std::path::Path::new(titora_tunnel::SERVICE).exists()))
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn browser_needs_choice(&self) -> bool {
         let d = self.data.lock().unwrap();
         d.live.is_none()
