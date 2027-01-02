@@ -6,13 +6,13 @@
 
 TitoraCode is a local terminal workspace built with Tauri 2, Rust and React. Open projects, browse files, switch between terminals and revisit earlier sessions. Claude Code and Codex handle their own authentication. No workspace account is required.
 
-## Download and install · 1.4.34
+## Download and install
 
 | Platform | Stable installer | Installation |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon | [Download DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/TitoraCode-stable-1.4.34-arm64.dmg) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/SHA256SUMS.txt) | [Signed and notarized release](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.34) |
-| Ubuntu / Debian · Intel or AMD 64-bit | [Download DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/TitoraCode-1.4.34-linux-amd64.deb) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/SHA256SUMS.txt) | [Linux installation and upgrades](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.34) |
-| Windows 10 22H2 / 11 · Intel or AMD 64-bit | [Download EXE](https://github.com/grant-ge/TitoraCode/releases/download/windows-v1.4.34/TitoraCode-1.4.34-windows-x64-setup.exe) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/windows-v1.4.34/SHA256SUMS.txt) | [Unsigned installer](https://github.com/grant-ge/TitoraCode/releases/tag/windows-v1.4.34) |
+| macOS 13+ · Apple Silicon · 1.4.35 | [Download DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.35/TitoraCode-stable-1.4.35-arm64.dmg) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.35/SHA256SUMS.txt) | [Signed and notarized release](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.35) |
+| Ubuntu / Debian · Intel or AMD 64-bit · 1.4.34 | [Download DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/TitoraCode-1.4.34-linux-amd64.deb) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/SHA256SUMS.txt) | [Linux installation and upgrades](https://github.com/grant-ge/TitoraCode/releases/tag/linux-v1.4.34) |
+| Windows 10 22H2 / 11 · Intel or AMD 64-bit · 1.4.34 | [Download EXE](https://github.com/grant-ge/TitoraCode/releases/download/windows-v1.4.34/TitoraCode-1.4.34-windows-x64-setup.exe) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/windows-v1.4.34/SHA256SUMS.txt) | [Unsigned installer](https://github.com/grant-ge/TitoraCode/releases/tag/windows-v1.4.34) |
 
 Save your work and quit the previous version. All three platforms use the filename `SHA256SUMS.txt`. Put the matching installer and checksum file together in an empty directory.
 
@@ -20,7 +20,7 @@ Save your work and quit the previous version. All three platforms use the filena
 - **Ubuntu and Debian** · Run `sha256sum -c SHA256SUMS.txt && sudo apt install ./TitoraCode-1.4.34-linux-amd64.deb`.
 - **The Windows installer is unsigned.** Windows may display a SmartScreen warning or block installation on managed devices. In PowerShell, run `Get-FileHash .\TitoraCode-1.4.34-windows-x64-setup.exe -Algorithm SHA256` and compare the result with the Windows checksum file before running setup. Installation requires administrator approval and may download WebView2. See [Windows setup and validation (Chinese)](docs/windows.zh-CN.md).
 
-[1.4.34 release notes and verification results (Chinese)](docs/releases/1.4.34.zh-CN.md)
+[macOS 1.4.35 TUN startup fix and installation checks](https://github.com/grant-ge/TitoraCode/releases/tag/macos-v1.4.35) · [1.4.34 release notes for all platforms (Chinese)](docs/releases/1.4.34.zh-CN.md)
 
 ## Start an AI session
 

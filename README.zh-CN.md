@@ -6,19 +6,19 @@
 
 TitoraCode 是用 Tauri 2、Rust 和 React 开发的本地终端工作台。打开项目即可使用 Shell、浏览文件、切换终端并查看历史。Claude Code 与 Codex 各自处理登录，无需注册工作台账号。
 
-## 下载与安装 · 1.4.34
+## 下载与安装
 
 | 平台 | 正式安装包 | 安装说明 |
 | --- | --- | --- |
-| macOS 13 及以上 · Apple Silicon | [下载 DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/TitoraCode-stable-1.4.34-arm64.dmg) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.34/SHA256SUMS.txt) | [签名、公证与升级](docs/tauri-preview.zh-CN.md) |
-| Ubuntu / Debian · Intel 或 AMD 64 位 | [下载 DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/TitoraCode-1.4.34-linux-amd64.deb) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/SHA256SUMS.txt) | [终端安装与升级](docs/linux.zh-CN.md#安装或升级) |
-| Windows 10 22H2 / 11 · Intel 或 AMD 64 位 | [下载 EXE](https://github.com/grant-ge/TitoraCode/releases/download/windows-v1.4.34/TitoraCode-1.4.34-windows-x64-setup.exe) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/windows-v1.4.34/SHA256SUMS.txt) | [未签名，安装与网络设置](docs/windows.zh-CN.md) |
+| macOS 13 及以上 · Apple Silicon · 1.4.35 | [下载 DMG](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.35/TitoraCode-stable-1.4.35-arm64.dmg) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/macos-v1.4.35/SHA256SUMS.txt) | [签名、公证与升级](docs/tauri-preview.zh-CN.md) |
+| Ubuntu / Debian · Intel 或 AMD 64 位 · 1.4.34 | [下载 DEB](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/TitoraCode-1.4.34-linux-amd64.deb) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/linux-v1.4.34/SHA256SUMS.txt) | [终端安装与升级](docs/linux.zh-CN.md#安装或升级) |
+| Windows 10 22H2 / 11 · Intel 或 AMD 64 位 · 1.4.34 | [下载 EXE](https://github.com/grant-ge/TitoraCode/releases/download/windows-v1.4.34/TitoraCode-1.4.34-windows-x64-setup.exe) · [SHA-256](https://github.com/grant-ge/TitoraCode/releases/download/windows-v1.4.34/SHA256SUMS.txt) | [未签名，安装与网络设置](docs/windows.zh-CN.md) |
 
 **Windows 版未进行代码签名。** 请先[核对校验值](docs/windows.zh-CN.md#下载和安装)，再运行安装程序。Windows 可能提示未知发布者，部分受管设备可能限制安装。
 
 升级前请保存任务并退出旧版。三个平台的校验文件都叫 `SHA256SUMS.txt`，请和对应的安装包放在同一空目录。校验通过后，在 Mac 上打开 DMG，把 TitoraCode 拖入「应用程序」。在 Ubuntu 或 Debian 上运行 `sudo apt install ./TitoraCode-1.4.34-linux-amd64.deb`。
 
-查看 [1.4.34 更新摘要与验收记录](docs/releases/1.4.34.zh-CN.md)。
+[macOS 1.4.35 全机 TUN 修复与安装复测](docs/releases/1.4.35.zh-CN.md) · [1.4.34 各平台更新记录](docs/releases/1.4.34.zh-CN.md)
 
 ## 启动第一个 AI 会话
 
